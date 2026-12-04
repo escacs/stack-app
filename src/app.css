@@ -1461,8 +1461,11 @@ a.browse__crumb:hover { color: var(--on-surface); text-decoration: underline; }
 .browse[data-open] .epv { height: 100%; border-left: 0; padding-left: 0; }
 .epv__foot { background: var(--surface); }
 
-/* Rounded window: the frameless window is transparent; the shell clips itself. Square when maximized or fullscreen. */
+/* Window corners (see windowShape.ts): the window is opaque, so html[data-square] is always set and the shell
+   is square. With a transparent window the shell clips itself to this radius, square when maximized or fullscreen. */
 :root { --window-radius: var(--radius-xl); }
 html, body { background: transparent; }
 #shell { border-radius: var(--window-radius); overflow: hidden; background: var(--background); box-shadow: inset 0 0 0 1px rgb(var(--shadow-rgb) / 0.14); }
 html[data-square] { --window-radius: 0px; }
+/* Nothing shows through a square window: paint the page itself, so no default webview colour ever peeks out. */
+html[data-square], html[data-square] body { background: var(--background); }
