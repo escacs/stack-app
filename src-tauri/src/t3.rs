@@ -476,12 +476,10 @@ pub fn parse_action_result(raw: &str, fallback_thread_id: Option<&str>) -> T3Thr
     }
 }
 
-#[tauri::command(async)]
 pub fn t3_status() -> T3Status {
     probe_t3_bin()
 }
 
-#[tauri::command(async)]
 pub fn t3_workspace(project_dir: String) -> Result<T3WorkspaceReport, String> {
     let canon = canonical_dir(Path::new(&project_dir), "resolve project dir")?;
     let (main_root, worktrees) = discover_worktrees(&canon);
@@ -557,7 +555,6 @@ pub fn t3_workspace(project_dir: String) -> Result<T3WorkspaceReport, String> {
     })
 }
 
-#[tauri::command(async)]
 pub fn t3_send_thread(thread_id: String, message: String) -> Result<T3ThreadActionResult, String> {
     validate_message(&message)?;
     let args = build_send_argv(&thread_id)?;
@@ -590,7 +587,6 @@ pub fn t3_send_thread(thread_id: String, message: String) -> Result<T3ThreadActi
     Ok(parse_action_result(&stdout_s, Some(&thread_id)))
 }
 
-#[tauri::command(async)]
 pub fn t3_start_thread(
     project_dir: String,
     message: String,

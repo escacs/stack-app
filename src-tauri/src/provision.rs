@@ -586,7 +586,6 @@ fn home_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// Provision the stack checkout from the app (see [`provision_with`]).
 /// Never throws: failure is `status: "manual"` with the one actionable
 /// error.
-#[tauri::command(async)]
 pub fn provision_stack(app: AppHandle) -> ProvisionReport {
     let home = match home_dir(&app) {
         Ok(h) => h,

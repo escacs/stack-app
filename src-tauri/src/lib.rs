@@ -7,6 +7,7 @@
 //! fixed `gh`/`git` clone commands with a fixed repo and destination — see
 //! `provision`), never commits or pushes, and handles no credentials.
 
+mod commands;
 mod config;
 pub mod paths;
 pub mod project;
@@ -120,17 +121,17 @@ pub fn run() {
             project::read_project_file,
             scan::scan_projects,
             scan::default_scan_roots,
-            stack::node_status,
+            commands::node_status,
             stack::stack_location,
-            stack::validate_stack,
-            stack::stack_run,
-            provision::provision_stack,
+            commands::validate_stack,
+            commands::stack_run,
+            commands::provision_stack,
             provision::stack_cli_status,
             provision::link_stack_cli,
-            t3::t3_status,
-            t3::t3_workspace,
-            t3::t3_send_thread,
-            t3::t3_start_thread,
+            commands::t3_status,
+            commands::t3_workspace,
+            commands::t3_send_thread,
+            commands::t3_start_thread,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");
