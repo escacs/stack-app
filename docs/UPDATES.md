@@ -74,6 +74,40 @@ Watch the `release` workflow, then install the previous bundle somewhere
 and press `check for updates` in the footer. The version in the tag and the
 three version fields must agree, otherwise the updater sees no newer release.
 
+## Nightly builds
+
+A nightly is a release cut from `main` ahead of the next stable one. It is
+built, signed and published exactly like a stable release; only the version
+and the release flags differ.
+
+- Version: the next stable number with a `-nightly.N` suffix, e.g.
+  `0.2.1-nightly.1`, then `0.2.1-nightly.2`. Bump it in the same three files
+  (plus the `stack-app` entry in `src-tauri/Cargo.lock` and the two root
+  entries in `package-lock.json`) and tag `v0.2.1-nightly.1`.
+- The release workflow sees `-nightly` in the tag and publishes a GitHub
+  **pre-release** named `Stack v0.2.1-nightly.1 (nightly)`. Pre-releases are
+  never `releases/latest`, so stable installs keep polling the last stable
+  `latest.json` and are never offered a nightly.
+- A nightly install polls the same stable endpoint. Its version sorts below
+  the stable release it leads up to (`0.2.1-nightly.1 < 0.2.1`) and above the
+  one before (`> 0.2.0`), so it is offered nothing until `0.2.1` ships, and
+  then updates to it like any other install. Moving from one nightly to a
+  newer nightly is a manual download from the releases page (there is no
+  nightly channel endpoint).
+- The app shows it is a nightly: a `nightly` badge next to the titlebar mark,
+  the full version in the sidebar footer, and `Stack Nightly` as the window
+  title (taskbar, window switcher).
+- RPM versions cannot contain `-`; the Tauri bundler writes the RPM version as
+  `0.2.1~nightly.1`, which RPM also sorts below `0.2.1`.
+
+```sh
+# set version 0.2.1-nightly.1 in package.json, src-tauri/tauri.conf.json and
+# src-tauri/Cargo.toml (and the lockfiles), then:
+git commit -am "release 0.2.1-nightly.1"
+git tag v0.2.1-nightly.1
+git push origin main v0.2.1-nightly.1
+```
+
 ## Key rotation
 
 Installed apps verify new artifacts with the public key baked into them at
