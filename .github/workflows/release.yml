@@ -3,9 +3,10 @@ name: release
 # Cut a release by bumping `version` in package.json, src-tauri/tauri.conf.json
 # and src-tauri/Cargo.toml to the same number, then pushing a matching tag:
 #   git tag v0.2.0 && git push origin v0.2.0
-# A nightly is the same with a `-nightly.N` version (v0.2.1-nightly.1): it is
-# published as a GitHub pre-release, so `releases/latest` (what every install
-# polls) keeps pointing at the last stable release.
+# A nightly is the same with a `+nightly.N` version on top of the last stable
+# one (v0.2.0+nightly.1; RPM versions cannot contain `-`, so not 0.2.1-nightly.1).
+# It is published as a GitHub pre-release, so `releases/latest` (what every
+# install polls) keeps pointing at the last stable release.
 # See docs/UPDATES.md. Needs the TAURI_SIGNING_PRIVATE_KEY repo secret.
 on:
   push:
@@ -74,8 +75,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: ${{ contains(github.ref_name, '-nightly') && format('Stack {0} (nightly)', github.ref_name) || format('Stack {0}', github.ref_name) }}
-          releaseBody: ${{ contains(github.ref_name, '-nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'See the assets below to download and install this version.' }}
+          releaseName: ${{ contains(github.ref_name, 'nightly') && format('Stack {0} (nightly)', github.ref_name) || format('Stack {0}', github.ref_name) }}
+          releaseBody: ${{ contains(github.ref_name, 'nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'See the assets below to download and install this version.' }}
           releaseDraft: false
           # A nightly must never become the "latest" release every install polls.
-          prerelease: ${{ contains(github.ref_name, '-nightly') }}
+          prerelease: ${{ contains(github.ref_name, 'nightly') }}
