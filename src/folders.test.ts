@@ -16,6 +16,7 @@ import {
   pickableMembers,
   rowIds,
   selectionLabel,
+  stableRows,
 } from './folders';
 
 const lib = (name: string, o: { extends?: string | null; default?: boolean } = {}) => ({ name, extends: o.extends ?? null, default: o.default ?? false });
@@ -83,6 +84,45 @@ describe('folder rows from entries', () => {
     expect(isFolderKey('components/base/card')).toBe(false);
     expect(memberCountLabel(1)).toBe('1 component');
     expect(memberCountLabel(3)).toBe('3 components');
+  });
+});
+
+describe('stable rows', () => {
+  it('returns the previous list when nothing changed', () => {
+    const a = listRows(comps, true);
+    expect(stableRows(a, listRows(comps, true))).toBe(a);
+    const flat = listRows(comps, false);
+    expect(stableRows(flat, listRows(comps, false))).toBe(flat);
+  });
+  it('keeps the row objects that survive a filter, in the new order', () => {
+    const a = listRows(comps, false);
+    const narrowed = listRows([comps[3], comps[0]], false);
+    const b = stableRows(a, narrowed);
+    expect(b).not.toBe(a);
+    expect(b.map((r) => r.key)).toEqual([comps[3].id, comps[0].id]);
+    expect(b[0]).toBe(a[3]);
+    expect(b[1]).toBe(a[0]);
+  });
+  it('replaces an entry row whose entry object changed (a catalog reload)', () => {
+    const a = listRows(comps, false);
+    const reloaded = comps.map((x, i) => (i === 1 ? { ...x, summary: 'new' } : x));
+    const b = stableRows(a, listRows(reloaded, false));
+    expect(b[0]).toBe(a[0]);
+    expect(b[1]).not.toBe(a[1]);
+    expect(b[1].kind === 'entry' && b[1].entry.summary).toBe('new');
+  });
+  it('keeps a folder row only while its members are the same', () => {
+    const a = listRows(comps, true);
+    const lessBase = comps.filter((x) => x.id !== 'components/base/avatar');
+    const b = stableRows(a, listRows(lessBase, true));
+    expect(b[0]).not.toBe(a[0]);
+    expect(b[0].kind === 'folder' && b[0].folder.members).toHaveLength(1);
+    expect(b[1]).toBe(a[1]);
+    expect(b[2]).toBe(a[2]);
+  });
+  it('passes the first list through', () => {
+    const next = listRows(comps, true);
+    expect(stableRows([], next)).toBe(next);
   });
 });
 

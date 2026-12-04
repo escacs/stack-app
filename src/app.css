@@ -841,6 +841,12 @@ mark { background: var(--selection-bg); color: inherit; border-radius: var(--rad
 .erow[data-selected]::before, .erow[data-selected] + .erow::before { display: none; }
 .browse__rows:focus-visible .erow[data-cursor] { box-shadow: inset 0 0 0 1px var(--outline-variant), 0 0 0 var(--focus-ring-width) var(--focus-ring-color); }
 .browse__rows:focus-visible .erow[data-selected][data-cursor] { box-shadow: inset 0 0 0 1px rgb(var(--tertiary-rgb) / .28), 0 0 0 var(--focus-ring-width) var(--focus-ring-color); }
+/* Off-screen rows skip style, layout and paint until they scroll near the view (a long "All" list stays cheap).
+   Containment clips what a row draws outside its box, so the separator moves from the gap to the row's top edge. */
+@supports (content-visibility: auto) {
+  .browse__rows > .erow { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+  .browse__rows > .erow + .erow::before { top: 0; }
+}
 .erow__lead { position: relative; display: grid; place-items: center; width: 20px; height: 20px; color: var(--on-surface-variant); }
 .erow__lead > * { grid-area: 1 / 1; }
 .erow__lead .sp { width: 20px; }

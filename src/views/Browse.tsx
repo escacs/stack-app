@@ -101,7 +101,7 @@ import { scoreEntries } from '../site';
 import { refreshErrorText, RefreshButton, type RefreshState } from './BrowseRefresh';
 import { EntryRow } from './EntryRow';
 import { FolderRow } from './FolderRow';
-import { expandFolder, folderChecked, folderImport, folderKey, foldersTouched, listRows, rowIds, selectionLabel, type Folder, type ListRow } from '../folders';
+import { expandFolder, folderChecked, folderImport, folderKey, foldersTouched, listRows, rowIds, selectionLabel, stableRows, type Folder, type ListRow } from '../folders';
 import { EntryPreview } from './EntryPreview';
 import { ImportPlan, type PlanView } from './ImportPlan';
 import { PresetList } from './PresetList';
@@ -274,7 +274,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
    * entries, other kinds) is a flat list of entries.
    */
   const folderMode = createMemo(() => !presetsMode() && kind() === 'component' && !library() && !searching());
-  const rows = createMemo<ListRow[]>(() => listRows(visible(), folderMode()));
+  const rows = createMemo<ListRow[]>((prev) => stableRows(prev, listRows(visible(), folderMode())), []);
   const folderRows = createMemo<Folder[]>(() => rows().flatMap((r) => (r.kind === 'folder' ? [r.folder] : [])));
   const selIdx = createMemo(() => {
     const key = curId();
