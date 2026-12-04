@@ -170,28 +170,25 @@ let homeProject: string | null = null;
 
 let booted = false;
 
-// Startup: node_status → get_config → validate_stack → validate selected
-// project → workers → lock. An unusable stack blocks the views (see
-// StackSetup): every stack_run would fail without it. Runs once per session:
-// the update listener must not be registered twice.
+// Startup: get_config → (validate_stack ‖ validate selected project) →
+// workers → shell renders → (cli status ‖ lock ‖ T3). An unusable stack
+// blocks the views (see StackSetup): every stack_run would fail without it.
+// Runs once per session: the update listener must not be registered twice.
+// Independent reads run side by side; validate_stack's report carries the
+// node probe, so node is not started a second time just to check it.
 export async function boot(): Promise<void> {
   if (booted) return;
   booted = true;
   try {
-    const n = await nodeStatus();
-    setNode(n);
-    try {
-      setAppVersion(await getVersion());
-    } catch {
-      setAppVersion(null);
-    }
-    try {
-      await listen<{ version: string }>('stack://update-available', (e) => {
-        setAppUpdate(e.payload.version);
-      });
-    } catch {
+    const versionP = getVersion().then(
+      (v) => v,
+      () => null,
+    );
+    const listenP = listen<{ version: string }>('stack://update-available', (e) => {
+      setAppUpdate(e.payload.version);
+    }).catch(() => {
       // Plain-browser fixture has no event bridge; the badge just never fires.
-    }
+    });
     const c = await getConfig();
     // Older configs predate scanRoots; normalize so views can rely on it.
     if (!Array.isArray(c.scanRoots)) c.scanRoots = [];
@@ -200,14 +197,20 @@ export async function boot(): Promise<void> {
     // config, so it must never render against a half-loaded state. The
     // remembered worker and project are checked here, so a stale one shows
     // only its own onboarding step and the rest opens straight in.
-    const s = await validateStack(c.stackPath);
+    const [s, rep] = await Promise.all([
+      validateStack(c.stackPath),
+      c.project ? checkProject(c.project) : Promise.resolve(null),
+    ]);
+    const n = s.node ?? (await nodeStatus());
+    setNode(n);
     setStack(s);
+    setAppVersion(await versionP);
+    await listenP;
     let workerNames: string[] | null = null;
     if (s.valid) {
       await refreshWorkers(c);
       if (!workersError()) workerNames = workers().map((w) => w.name);
     }
-    const rep = c.project ? await checkProject(c.project) : null;
     const kept = reconcileRemembered({
       worker: c.worker,
       project: c.project,
@@ -228,19 +231,22 @@ export async function boot(): Promise<void> {
     setReport(c.project && rep?.valid ? rep : null);
     setConfig(c);
     if (!s.valid) return;
+    // The slow T3 read starts first; the cli line and the lock read run beside it.
+    if (c.project) void refreshT3Workspace(c.project);
     // A valid stack whose `stack` command is not linked gets one quiet line
     // offering to add it. Advisory only: never blocks boot.
-    try {
-      const cli = await stackCliStatus(c.stackPath);
-      if (cli.status !== 'linked-ok') {
-        // Only a missing link is fixable in-app; conflicts just explain.
-        setCliNote({ text: cliStatusText(cli), offerLink: cli.status === 'missing' });
-      }
-    } catch {
-      // No cli state (older shell, odd checkout): stay quiet.
-    }
-    if (c.project && n.ok) await refreshLock();
-    if (c.project) void refreshT3Workspace(c.project);
+    const cliP = stackCliStatus(c.stackPath).then(
+      (cli) => {
+        if (cli.status !== 'linked-ok') {
+          // Only a missing link is fixable in-app; conflicts just explain.
+          setCliNote({ text: cliStatusText(cli), offerLink: cli.status === 'missing' });
+        }
+      },
+      () => {
+        // No cli state (older shell, odd checkout): stay quiet.
+      },
+    );
+    await Promise.all([cliP, c.project && n.ok ? refreshLock() : null]);
   } catch (err) {
     setBootError(errText(err));
   }
