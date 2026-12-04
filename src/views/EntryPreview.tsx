@@ -187,7 +187,7 @@ export function EntryPreview(props: {
   );
 
   return (
-    <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details" data-lenis-prevent="">
+    <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details">
       <div class="epv__scroll">
         <Show
           when={props.narrow}

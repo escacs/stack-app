@@ -4,7 +4,6 @@ import { actionError, addStackCommand, backgroundRefresh, revalidateStack, setSh
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
 import { runShortcut } from './commands';
-import { attachSmooth } from './smooth';
 import { DialogHost } from './dialog';
 import { openPalette, paletteOpen, setPaletteOpen } from './overlays';
 import { modalOpen } from './modal';
@@ -45,7 +44,6 @@ export default function App() {
     runShortcut(ev);
   };
   onMount(() => {
-    onCleanup(attachSmooth());
     // Land on the last route when the URL names none.
     const back = restoreRoute(parseHash(location.hash).segs, readSavedRoute());
     if (back) {

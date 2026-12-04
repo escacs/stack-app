@@ -1369,7 +1369,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     <div class="browse" data-narrow={narrow() ? '' : undefined} data-open={openEntry() ? '' : undefined}>
       <p class="visually-hidden" role="status" aria-live="polite">{announce()}</p>
       <p class="visually-hidden" role="status" aria-live="polite">{rs()?.phase === 'done' ? (rs() as { line: string }).line : ''}</p>
-      <div class="browse__list" data-lenis-prevent="">
+      <div class="browse__list">
         <div class="browse__head" role="toolbar" aria-label="Search and filter" ref={rovingBar}>
           <div class="browse__bar">
             <div class="browse__search">

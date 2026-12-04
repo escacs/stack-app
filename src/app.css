@@ -56,7 +56,7 @@ a:hover { text-decoration: none; }
   .sa-shell__sheet, .sa-shell__sidebar-body, .browse__list, .epv__scroll { scrollbar-gutter: stable both-edges; }
 }
 
-/* shell: a window-sized frame that never scrolls. The sheet (main#app) is the page scroller (Lenis drives it,
+/* shell: a window-sized frame that never scrolls. The sheet (main#app) is the page scroller (natively scrolled,
    see smooth.ts); Browse's list and the entry detail scroll inside it and the sidebar body scrolls on its own,
    so the titlebar and the sidebar never move when content overflows. ---------------------------------- */
 html, body { overflow: hidden; }
