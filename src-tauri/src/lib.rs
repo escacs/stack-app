@@ -16,7 +16,7 @@ pub mod scan;
 pub mod stack;
 pub mod t3;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -28,6 +28,22 @@ pub const UPDATE_AVAILABLE_EVENT: &str = "stack://update-available";
 /// Payload for [`UPDATE_AVAILABLE_EVENT`], kept pure for tests.
 pub fn update_available_payload(version: &str) -> serde_json::Value {
     serde_json::json!({ "version": version })
+}
+
+/// Window title of a nightly build, so the taskbar and window switcher say so too.
+pub const NIGHTLY_TITLE: &str = "Stack Nightly";
+
+/// True for a nightly build: a `-nightly` pre-release version such as
+/// `0.2.1-nightly.1` (see docs/UPDATES.md). Mirrors `isNightly` in
+/// src/updater.ts, which badges the titlebar.
+pub fn is_nightly(version: &str) -> bool {
+    const TAG: &str = "-nightly";
+    version.find(TAG).is_some_and(|i| {
+        matches!(
+            version[i + TAG.len()..].chars().next(),
+            None | Some('.') | Some('+')
+        )
+    })
 }
 
 /// Native folder picker. Runs on a blocking thread so the webview stays
@@ -82,6 +98,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            if is_nightly(env!("CARGO_PKG_VERSION")) {
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Err(e) = window.set_title(NIGHTLY_TITLE) {
+                        eprintln!("stack: could not title the nightly window: {e}");
+                    }
+                }
+            }
             // Non-blocking update check at startup. Failures go to stderr
             // (a 404 here once meant the releases page was unreachable, and
             // swallowing it hid that for a whole release); a newer release
@@ -163,5 +186,15 @@ mod tests {
             update_available_payload("0.1.2"),
             serde_json::json!({ "version": "0.1.2" })
         );
+    }
+
+    #[test]
+    fn nightly_versions_are_spotted() {
+        assert!(is_nightly("0.2.1-nightly.1"));
+        assert!(is_nightly("0.2.1-nightly"));
+        assert!(is_nightly("1.0.0-nightly.12+build.5"));
+        assert!(!is_nightly("0.2.0"));
+        assert!(!is_nightly("0.3.0-beta.1"));
+        assert!(!is_nightly("0.3.0-nightlyish"));
     }
 }

@@ -2,7 +2,22 @@
 // error). The check/install/relaunch calls themselves need the native
 // updater plugin and are not covered here.
 import { describe, expect, it } from 'vitest';
-import { formatUpdateProgress, shortenError } from './updater';
+import { formatUpdateProgress, isNightly, shortenError } from './updater';
+
+describe('isNightly', () => {
+  it('spots a -nightly pre-release', () => {
+    expect(isNightly('0.2.1-nightly.1')).toBe(true);
+    expect(isNightly('0.2.1-nightly')).toBe(true);
+    expect(isNightly('1.0.0-nightly.12+build.5')).toBe(true);
+  });
+  it('is false for stable, other pre-releases and no version', () => {
+    expect(isNightly('0.2.0')).toBe(false);
+    expect(isNightly('0.3.0-beta.1')).toBe(false);
+    expect(isNightly('0.3.0-nightlyish')).toBe(false);
+    expect(isNightly(null)).toBe(false);
+    expect(isNightly(undefined)).toBe(false);
+  });
+});
 
 describe('formatUpdateProgress', () => {
   it('is null until the first event', () => {
