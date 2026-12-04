@@ -800,7 +800,7 @@ mark { background: var(--selection-bg); color: inherit; border-radius: var(--rad
 #app.sa-shell__sheet:has(> .browse) { padding-block: var(--space-5); }
 .browse { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-6); height: calc(100vh - var(--titlebar-h) - var(--space-8) - var(--space-5) * 2); }
 .browse[data-open] { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); }
-.browse__list { container: blist / inline-size; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; padding: 0 var(--space-1); }
+.browse__list { container: blist / inline-size; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; display: flex; flex-direction: column; padding: 0 var(--space-1); }
 .browse__head { position: sticky; top: 0; z-index: 6; padding-top: var(--space-1); background: var(--surface); }
 /* Rows fade out under the search and filters (the sticky head sits flush with the list's top edge, so nothing shows above it). */
 .browse__head::after { content: ""; position: absolute; inset-inline: 0; top: 100%; height: var(--space-3); background: linear-gradient(to bottom, var(--surface), transparent); pointer-events: none; }
@@ -911,7 +911,7 @@ a.browse__crumb:hover { color: var(--on-surface); text-decoration: underline; }
 .epv { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--outline-variant); padding-left: var(--space-6); }
 .epv:focus { outline: none; }
 .epv:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-card); }
-.epv__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--space-1) var(--space-2) var(--space-6); margin-inline: calc(var(--space-2) * -1); }
+.epv__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: var(--space-1) var(--space-2) var(--space-6); margin-inline: calc(var(--space-2) * -1); }
 .epv__foot:not(:empty) { background: var(--surface); border-top: 1px solid var(--outline-variant); }
 .navgroup__logo { width: 14px; height: 14px; margin-right: var(--space-1); border-radius: 3px; vertical-align: -2px; }
 .epv__foot { container: epvfoot / inline-size; flex: none; padding: var(--space-2) var(--space-2) var(--space-1); margin-inline: calc(var(--space-2) * -1); max-height: 45%; overflow-y: auto; min-height: 0; }
