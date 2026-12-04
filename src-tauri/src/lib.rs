@@ -33,16 +33,18 @@ pub fn update_available_payload(version: &str) -> serde_json::Value {
 /// Window title of a nightly build, so the taskbar and window switcher say so too.
 pub const NIGHTLY_TITLE: &str = "Stack Nightly";
 
-/// True for a nightly build: a `-nightly` pre-release version such as
-/// `0.2.1-nightly.1` (see docs/UPDATES.md). Mirrors `isNightly` in
-/// src/updater.ts, which badges the titlebar.
+/// True for a nightly build: a `+nightly.N` version on top of the last stable
+/// one, such as `0.2.0+nightly.1` (see docs/UPDATES.md); the `-nightly`
+/// pre-release spelling counts too. Mirrors `isNightly` in src/updater.ts,
+/// which badges the titlebar.
 pub fn is_nightly(version: &str) -> bool {
-    const TAG: &str = "-nightly";
-    version.find(TAG).is_some_and(|i| {
-        matches!(
-            version[i + TAG.len()..].chars().next(),
-            None | Some('.') | Some('+')
-        )
+    const TAG: &str = "nightly";
+    version.match_indices(TAG).any(|(i, _)| {
+        matches!(version[..i].chars().next_back(), Some('-') | Some('+'))
+            && matches!(
+                version[i + TAG.len()..].chars().next(),
+                None | Some('.') | Some('+')
+            )
     })
 }
 
@@ -190,11 +192,14 @@ mod tests {
 
     #[test]
     fn nightly_versions_are_spotted() {
+        assert!(is_nightly("0.2.0+nightly.1"));
+        assert!(is_nightly("0.2.0+nightly"));
         assert!(is_nightly("0.2.1-nightly.1"));
         assert!(is_nightly("0.2.1-nightly"));
         assert!(is_nightly("1.0.0-nightly.12+build.5"));
         assert!(!is_nightly("0.2.0"));
         assert!(!is_nightly("0.3.0-beta.1"));
         assert!(!is_nightly("0.3.0-nightlyish"));
+        assert!(!is_nightly("0.3.0+build.nightly"));
     }
 }
