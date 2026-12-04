@@ -862,7 +862,6 @@ fn probe_uncached() -> NodeStatus {
     failure
 }
 
-#[tauri::command(async)]
 pub fn node_status() -> NodeStatus {
     probe_node_fresh()
 }
@@ -1032,7 +1031,6 @@ pub fn stack_location(stack_dir: Option<String>) -> StackLocation {
 /// First-run validation: the dir must be a git checkout with HEAD, contain
 /// `tools/stack/cli.mjs`, and node 22+ must be present. Anything missing
 /// yields `valid: false` with exactly one actionable `error`.
-#[tauri::command(async)]
 pub fn validate_stack(stack_dir: Option<String>) -> StackReport {
     let node = probe_node_fresh();
     let (path, source) = match resolve_stack_dir(stack_dir.as_deref()) {
@@ -1065,7 +1063,6 @@ pub fn validate_stack(stack_dir: Option<String>) -> StackReport {
 
 /// Flat args (Tauri maps camelCase JS keys to these): invoke as
 /// `{ subcommand, args, projectDir, stackDir? }`.
-#[tauri::command(async)]
 pub fn stack_run(
     subcommand: String,
     args: Option<Vec<String>>,

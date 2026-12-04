@@ -24,7 +24,7 @@ import {
   matchAdoptCandidates,
   type AdoptCandidate,
 } from '../adopt';
-import { catalogs, sourceKey, type CatalogData } from '../browseData';
+import { CATALOG_FRESH_MS, catalogs, loadCatalog, sourceKey } from '../browseData';
 import {
   describeImport,
   describeInit,
@@ -41,7 +41,6 @@ import {
   type ImportJson,
   type InitJson,
   type JsonEntry,
-  type ListJson,
   type OpSection,
   type RemoveJson,
   type SyncJson,
@@ -101,6 +100,14 @@ type OverflowItem = import('./Sidebar').OverflowItem;
 
 /** The states the summary can count, in reading order (zero counts hide, except Up to date). */
 const SUMMARY_STATES: readonly RowState[] = ['imported', 'update', 'edited', 'missing', 'gone'];
+
+/**
+ * Adopt dry-run hints outlive the page (one cold CLI call per candidate is too
+ * much to repeat on every visit): keyed by project + stack checkout + the
+ * candidate list, kept two minutes, dropped after any op on the project.
+ */
+const HINT_TTL_MS = 120_000;
+const hintCache = new Map<string, { at: number; found: Record<string, 'identical' | 'differs'> }>();
 
 /** One summary stat: the count big, the state word under it, in the state's tone. */
 function StatChip(props: { state: RowState; n: number; active?: boolean; onToggle?: () => void }) {
@@ -183,9 +190,11 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   let pickedHintedKey = '';
 
   // True once the first lock read has settled: a deep link to an import must
-  // not flash "not tracked" while the rows are still loading.
+  // not flash "not tracked" while the rows are still loading. A lock read in
+  // the last few seconds (boot, an import, the previous visit) is used as is;
+  // a re-read behind rows already showing stays quiet (no busy text).
   const [lockSettled, setLockSettled] = createSignal(lock().rows.length > 0);
-  onMount(() => void refreshLock().finally(() => setLockSettled(true)));
+  onMount(() => void refreshLock({ maxAge: 10_000, silent: lock().rows.length > 0 }).finally(() => setLockSettled(true)));
 
   // The rows that need attention, and why, for the summary.
   const attentionRows = (): StatusRow[] => lock().rows.filter((r) => rowState(r) !== 'imported');
@@ -284,39 +293,36 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       (r) => r.folders,
       () => [] as string[],
     );
-    const listP = stackRun('list', ['--json'], proj, c?.stackPath).then(
-      (out) => out,
+    // The shared catalog read (Browse and the sidebar use it too): a recent one is reused as is.
+    const listP = loadCatalog(key, () => stackRun('list', ['--json'], proj, c?.stackPath), { maxAge: CATALOG_FRESH_MS }).then(
+      (data) => data,
       () => null,
     );
-    const [found, out] = await Promise.all([foldersP, listP]);
+    const [found, data] = await Promise.all([foldersP, listP]);
     if (gen !== adoptGen) return;
     setFolders(found);
-    if (out && !(cached && cached.raw === out.stdout)) {
-      try {
-        const data = fromStackOut<ListJson>(out);
-        const next: CatalogData = {
-          raw: out.stdout,
-          entries: data.entries,
-          uncommitted: new Set<string>(data.uncommitted ?? []),
-        };
-        catalogs.set(key, next);
-        setEntries(next.entries);
-      } catch {
-        // Keep the cached (or empty) catalog: the page works without hints.
-      }
-    }
+    // Keep the cached (or empty) catalog on a failed read: the page works without hints.
+    if (data && data !== cached) setEntries(data.entries);
   }
 
   // One dry run per candidate: collisions under its destination mean its
   // files differ, none mean they match the stack entry. Pooled four at a
   // time, so a long candidate list never spawns a hundred node processes at
   // once. Skipped while an op runs; the lock refresh after it re-triggers
-  // this through candidatesKey.
+  // this through candidatesKey. Answers are kept across visits (hintCache),
+  // so coming back to the page does not run every dry run again.
   async function loadHints(key: string, busy: string | null): Promise<void> {
     if (busy || !key || key === hintedKey) return;
     const gen = ++hintGen;
     const c = config();
     if (!c?.project) return;
+    const cacheKey = `${sourceKey(c)}\n${key}`;
+    const hit = hintCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < HINT_TTL_MS) {
+      hintedKey = key;
+      setHints(hit.found);
+      return;
+    }
     const proj = c.project;
     const stackPath = c.stackPath;
     const found: Record<string, 'identical' | 'differs'> = {};
@@ -331,6 +337,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       }
     });
     if (gen !== hintGen) return;
+    hintCache.set(cacheKey, { at: Date.now(), found });
     hintedKey = key;
     setHints(found);
   }
@@ -415,6 +422,8 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       if (op.sub === 'import' || op.sub === 'preset') setLookalikes(refusalFiles(text));
       return false;
     } finally {
+      // The op may have changed the project's files: earlier dry-run answers no longer hold.
+      hintCache.clear();
       await refreshLock();
       // Import, adopt (an import) and preset apply create stack.toml
       // implicitly, so the set-up slot must re-check after them, not just

@@ -1,0 +1,83 @@
+//! Async entry points for the commands that start subprocesses (node, t3,
+//! gh/git). `#[tauri::command(async)]` on a plain `fn` runs the body on a
+//! tokio worker, and these bodies block for the whole child run (polling
+//! `try_wait`, joining the drain threads). A few at once (the Project page's
+//! pooled dry runs, the T3 read, a lock refresh) could occupy every worker on
+//! a 4-8 core machine and stall even trivial IPC such as `get_config`. Each
+//! wrapper runs the blocking body on the blocking pool instead, the same way
+//! the folder pickers do. The sync functions stay as they are: tests and the
+//! e2e suite call them directly.
+
+use tauri::AppHandle;
+
+use crate::provision::ProvisionReport;
+use crate::stack::{NodeStatus, StackReport, StackRunOutput};
+use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
+
+/// Run `f` on the blocking pool; a panicked task becomes an error string.
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("background task failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn node_status() -> Result<NodeStatus, String> {
+    blocking(crate::stack::node_status).await
+}
+
+#[tauri::command]
+pub async fn validate_stack(stack_dir: Option<String>) -> Result<StackReport, String> {
+    blocking(move || crate::stack::validate_stack(stack_dir)).await
+}
+
+/// Flat args (Tauri maps camelCase JS keys to these): invoke as
+/// `{ subcommand, args, projectDir, stackDir? }`.
+#[tauri::command]
+pub async fn stack_run(
+    subcommand: String,
+    args: Option<Vec<String>>,
+    project_dir: String,
+    stack_dir: Option<String>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::stack::stack_run(subcommand, args, project_dir, stack_dir)).await?
+}
+
+#[tauri::command]
+pub async fn provision_stack(app: AppHandle) -> Result<ProvisionReport, String> {
+    blocking(move || crate::provision::provision_stack(app)).await
+}
+
+#[tauri::command]
+pub async fn t3_status() -> Result<T3Status, String> {
+    blocking(crate::t3::t3_status).await
+}
+
+#[tauri::command]
+pub async fn t3_workspace(project_dir: String) -> Result<T3WorkspaceReport, String> {
+    blocking(move || crate::t3::t3_workspace(project_dir)).await?
+}
+
+#[tauri::command]
+pub async fn t3_send_thread(
+    thread_id: String,
+    message: String,
+) -> Result<T3ThreadActionResult, String> {
+    blocking(move || crate::t3::t3_send_thread(thread_id, message)).await?
+}
+
+#[tauri::command]
+pub async fn t3_start_thread(
+    project_dir: String,
+    message: String,
+    title: Option<String>,
+    worktree: Option<String>,
+    branch: Option<String>,
+) -> Result<T3ThreadActionResult, String> {
+    blocking(move || crate::t3::t3_start_thread(project_dir, message, title, worktree, branch))
+        .await?
+}

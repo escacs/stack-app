@@ -63,6 +63,36 @@ export function listRows(entries: readonly JsonEntry[], folders: boolean): ListR
   ];
 }
 
+const sameFolder = (a: Folder, b: Folder): boolean =>
+  a.name === b.name &&
+  a.extends === b.extends &&
+  a.isDefault === b.isDefault &&
+  a.members.length === b.members.length &&
+  a.members.every((m, i) => m === b.members[i]);
+
+/**
+ * Reuse the previous row objects wherever a row still means the same thing
+ * (same entry object, or a folder with the same members), so a keyed `<For>`
+ * keeps those rows' DOM instead of rebuilding the whole list on each keystroke,
+ * chip or sort. Returns `prev` itself when nothing changed.
+ */
+export function stableRows(prev: readonly ListRow[], next: readonly ListRow[]): ListRow[] {
+  if (!prev.length) return next as ListRow[];
+  const old = new Map(prev.map((r) => [r.key, r]));
+  let same = prev.length === next.length;
+  const out = next.map((r, i) => {
+    const p = old.get(r.key);
+    const keep =
+      p &&
+      ((p.kind === 'entry' && r.kind === 'entry' && p.entry === r.entry) ||
+        (p.kind === 'folder' && r.kind === 'folder' && sameFolder(p.folder, r.folder)));
+    const row = keep ? p : r;
+    if (row !== prev[i]) same = false;
+    return row;
+  });
+  return same ? (prev as ListRow[]) : out;
+}
+
 export type FolderImport = {
   /** `import`: Import all N; `imported`: every importable member is in; `none`: nothing can be imported. */
   state: 'import' | 'imported' | 'none';

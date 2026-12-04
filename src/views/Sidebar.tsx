@@ -177,7 +177,8 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
   const onBrowse = () => props.segs[0] === 'browse';
   // While a query is on, each kind shows how many of its entries match.
   const searching = () => onBrowse() && catalogQuery().trim().length > 0;
-  const matchCounts = createMemo(() => (searching() ? countByKind(scoreEntries([...catalogEntries()], catalogQuery())) : new Map<string, number>()));
+  // Same question Browse just asked of the same catalog, so scoreEntries answers from its last result.
+  const matchCounts = createMemo(() => (searching() ? countByKind(scoreEntries(catalogEntries(), catalogQuery())) : new Map<string, number>()));
   const kindMeta = (k: string): string | undefined => (loaded() ? String(searching() ? matchCounts().get(k) ?? 0 : kindCount(k)) : undefined);
   const allMeta = (): string | undefined => (loaded() ? String(searching() ? [...matchCounts().values()].reduce((a, b) => a + b, 0) : catalogEntries().length) : undefined);
   // Tracked imports sit next to the project routes only.

@@ -60,6 +60,16 @@ describe('scoreEntries', () => {
     ];
     expect(scoreEntries(tied, 'same').map((e) => e.id)).toEqual(['skills/a', 'skills/b']);
   });
+
+  it('answers a repeated question from the last result, and a new catalog afresh', () => {
+    const first = scoreEntries(entries, 'pr');
+    expect(scoreEntries(entries, 'pr')).toBe(first);
+    // Same tokens, different spelling of the query: still the same question.
+    expect(scoreEntries(entries, ' PR ')).toBe(first);
+    const reloaded = entries.map((e) => (e.id === 'systems/b' ? { ...e, name: 'pr-b' } : e));
+    expect(scoreEntries(reloaded, 'pr').map((e) => e.id)).toEqual(['skills/file-pr', 'skills/leaving-pr-comments', 'systems/b']);
+    expect(scoreEntries(entries, 'comment').map((e) => e.id)).toEqual(['skills/leaving-pr-comments']);
+  });
 });
 
 describe('mdLink', () => {

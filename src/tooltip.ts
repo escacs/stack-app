@@ -1,9 +1,12 @@
 // One custom tooltip for the whole app, in place of the webview's native `title` bubble (slow, unstyled, never
-// themed, and absent for keyboard focus). Every `title` is moved to `data-tip` the moment it is set, whether by
-// markup or by Solid calling setAttribute/removeAttribute, so the native bubble can never appear (not even while
-// the pointer rests on an element after a click) and a cleared title clears its tip. An icon-only control keeps its
-// accessible name through aria-label. The bubble shows after a short delay on hover and on keyboard focus; a click,
-// scrolling and a key press hide it (Esc is never swallowed).
+// themed, and absent for keyboard focus). A `title` set at runtime (Solid calling setAttribute/removeAttribute) is
+// moved to `data-tip` the moment it is set, so the native bubble can never appear for it (not even while the
+// pointer rests on an element after a click) and a cleared title clears its tip. A `title` written in markup
+// (templates, innerHTML) is moved the moment the pointer or focus reaches its element, which is before the
+// native bubble's hover delay can run out; until then the plain attribute keeps naming the element for assistive
+// tech. Nothing watches the DOM. An icon-only control keeps its accessible name through aria-label. The bubble
+// shows after a short delay on hover and on keyboard focus; a click, scrolling and a key press hide it (Esc is
+// never swallowed).
 const SHOW_MS = 800;
 const WARM_MS = 300;
 const GAP = 8;
@@ -33,8 +36,17 @@ const ensure = (): HTMLDivElement => {
   return tip;
 };
 
-const titled = (el: EventTarget | null): HTMLElement | null =>
-  el instanceof Element ? el.closest<HTMLElement>('[data-tip]:not([data-tip=""])') : null;
+/**
+ * The element whose tip `el` should show: the nearest one with a tip or a markup title. A markup title found here
+ * is adopted on the spot (moved to data-tip), so its native bubble never gets the chance to appear.
+ */
+const titled = (el: EventTarget | null): HTMLElement | null => {
+  if (!(el instanceof Element)) return null;
+  const hit = el.closest<HTMLElement>('[data-tip]:not([data-tip=""]), [title]:not([title=""])');
+  if (!hit) return null;
+  if (hit.hasAttribute('title')) setTip(hit, hit.getAttribute('title') ?? '');
+  return hit.dataset.tip ? hit : null;
+};
 
 /** Give `el` a tip (replacing any title). aria-label is filled in only for controls with no other name, and kept in step. */
 function setTip(el: Element, text: string) {
@@ -57,11 +69,6 @@ function clearTip(el: Element) {
     delete h.dataset.tipAria;
   }
   if (el === target) hideTip();
-}
-
-function adoptTree(root: Element) {
-  if (root.hasAttribute('title')) setTip(root, root.getAttribute('title') ?? '');
-  root.querySelectorAll('[title]').forEach((el) => setTip(el, el.getAttribute('title') ?? ''));
 }
 
 function place(el: HTMLElement, box: HTMLElement) {
@@ -138,19 +145,8 @@ export function initTooltips(): () => void {
     if (name.toLowerCase() === 'title') clearTip(this);
     return nativeRemove.call(this, name);
   };
-  adoptTree(document.documentElement);
-  // Titles that arrive in markup (templates, innerHTML) rather than through setAttribute.
-  const mo = new MutationObserver((records) => {
-    for (const r of records) {
-      if (r.type === 'attributes') {
-        const el = r.target as Element;
-        if (el.hasAttribute('title')) setTip(el, el.getAttribute('title') ?? '');
-      } else {
-        r.addedNodes.forEach((n) => n instanceof Element && adoptTree(n));
-      }
-    }
-  });
-  mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+  // Markup titles are adopted lazily by `titled`, when the pointer or focus reaches them: no document-wide
+  // MutationObserver re-scanning every inserted subtree.
 
   const over = (ev: PointerEvent) => {
     pointer = { x: ev.clientX, y: ev.clientY };
@@ -185,7 +181,6 @@ export function initTooltips(): () => void {
   return () => {
     proto.setAttribute = nativeSet;
     proto.removeAttribute = nativeRemove;
-    mo.disconnect();
     document.removeEventListener('pointerover', over, true);
     document.removeEventListener('pointerout', out, true);
     document.removeEventListener('focusin', focus, true);
