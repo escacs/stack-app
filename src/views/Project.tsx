@@ -101,6 +101,14 @@ type OverflowItem = import('./Sidebar').OverflowItem;
 /** The states the summary can count, in reading order (zero counts hide, except Up to date). */
 const SUMMARY_STATES: readonly RowState[] = ['imported', 'update', 'edited', 'missing', 'gone'];
 
+/**
+ * Adopt dry-run hints outlive the page (one cold CLI call per candidate is too
+ * much to repeat on every visit): keyed by project + stack checkout + the
+ * candidate list, kept two minutes, dropped after any op on the project.
+ */
+const HINT_TTL_MS = 120_000;
+const hintCache = new Map<string, { at: number; found: Record<string, 'identical' | 'differs'> }>();
+
 /** One summary stat: the count big, the state word under it, in the state's tone. */
 function StatChip(props: { state: RowState; n: number; active?: boolean; onToggle?: () => void }) {
   const body = (
@@ -301,12 +309,20 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   // files differ, none mean they match the stack entry. Pooled four at a
   // time, so a long candidate list never spawns a hundred node processes at
   // once. Skipped while an op runs; the lock refresh after it re-triggers
-  // this through candidatesKey.
+  // this through candidatesKey. Answers are kept across visits (hintCache),
+  // so coming back to the page does not run every dry run again.
   async function loadHints(key: string, busy: string | null): Promise<void> {
     if (busy || !key || key === hintedKey) return;
     const gen = ++hintGen;
     const c = config();
     if (!c?.project) return;
+    const cacheKey = `${sourceKey(c)}\n${key}`;
+    const hit = hintCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < HINT_TTL_MS) {
+      hintedKey = key;
+      setHints(hit.found);
+      return;
+    }
     const proj = c.project;
     const stackPath = c.stackPath;
     const found: Record<string, 'identical' | 'differs'> = {};
@@ -321,6 +337,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       }
     });
     if (gen !== hintGen) return;
+    hintCache.set(cacheKey, { at: Date.now(), found });
     hintedKey = key;
     setHints(found);
   }
@@ -405,6 +422,8 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       if (op.sub === 'import' || op.sub === 'preset') setLookalikes(refusalFiles(text));
       return false;
     } finally {
+      // The op may have changed the project's files: earlier dry-run answers no longer hold.
+      hintCache.clear();
       await refreshLock();
       // Import, adopt (an import) and preset apply create stack.toml
       // implicitly, so the set-up slot must re-check after them, not just
