@@ -182,9 +182,11 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   let pickedHintedKey = '';
 
   // True once the first lock read has settled: a deep link to an import must
-  // not flash "not tracked" while the rows are still loading.
+  // not flash "not tracked" while the rows are still loading. A lock read in
+  // the last few seconds (boot, an import, the previous visit) is used as is;
+  // a re-read behind rows already showing stays quiet (no busy text).
   const [lockSettled, setLockSettled] = createSignal(lock().rows.length > 0);
-  onMount(() => void refreshLock().finally(() => setLockSettled(true)));
+  onMount(() => void refreshLock({ maxAge: 10_000, silent: lock().rows.length > 0 }).finally(() => setLockSettled(true)));
 
   // The rows that need attention, and why, for the summary.
   const attentionRows = (): StatusRow[] => lock().rows.filter((r) => rowState(r) !== 'imported');

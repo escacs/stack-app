@@ -119,6 +119,12 @@ function emptyLock(): LockStatus {
   return { commit: null, rows: [] };
 }
 
+/** Empty the lock view; the next read lands whatever it says, even a reply equal to the last one. */
+function clearLock(): void {
+  lastLock = null;
+  setLock(emptyLock());
+}
+
 // Labels of the operations in flight; the newest one names the busy text.
 // A stack, not a single label, so a finishing op never clears another's.
 const inflight: string[] = [];
@@ -272,35 +278,66 @@ export async function refreshReport(): Promise<void> {
 }
 
 let lockSeq = 0;
+// The last lock read that landed: which project, when, and the raw reply, so
+// a repeat with nothing new neither re-renders nor asks the CLI too often.
+let lastLock: { proj: string; at: number; raw: string; diskChecked: boolean } | null = null;
 
+/** Background reads (focus, visibility, the timer) wait at least this long after the last read. */
+const BACKGROUND_MIN_MS = 30_000;
+
+let backgroundRunning = false;
 /**
  * Quiet refresh for the Project tab badge: on focus / visibility and every few
- * minutes. Skips while any operation runs (a read mid-import would lie) and
- * never shows the busy text.
+ * minutes. Skips while any operation runs (a read mid-import would lie), when
+ * the lock was read in the last half minute (an alt-tab burst fires focus and
+ * visibility together), and never shows the busy text.
  */
 export async function backgroundRefresh(): Promise<void> {
-  if (busy() !== null || inflight.length || !config()?.project || stack()?.valid === false) return;
-  await refreshLock({ silent: true });
+  if (backgroundRunning || busy() !== null || inflight.length || !config()?.project || stack()?.valid === false) return;
+  if (lastLock && lastLock.proj === config()?.project && Date.now() - lastLock.at < BACKGROUND_MIN_MS) return;
+  backgroundRunning = true;
+  try {
+    await refreshLock({ silent: true });
+  } finally {
+    backgroundRunning = false;
+  }
 }
 
-export async function refreshLock(opts: { silent?: boolean } = {}): Promise<void> {
+/**
+ * Read the lock status. `maxAge` skips the read when this project's lock was
+ * read that recently (a view opening right after boot or an import).
+ */
+export async function refreshLock(opts: { silent?: boolean; maxAge?: number } = {}): Promise<void> {
   const c = config();
-  const seq = ++lockSeq;
   const proj = c?.project ?? null;
+  if (opts.maxAge !== undefined && proj && lastLock?.proj === proj && Date.now() - lastLock.at < opts.maxAge && !lockError()) return;
+  const seq = ++lockSeq;
   if (!c || !proj) {
-    setLock(emptyLock());
+    clearLock();
     setLockError(null);
     return;
   }
   let rows: LockStatus;
   let err: string | null = null;
+  let raw: string | null = null;
+  let diskChecked = false;
   try {
     const read = () => stackRun('status', ['--json'], proj, c.stackPath);
     const out = await (opts.silent ? read() : guard('status', read));
+    // Same reply as the last read of this project, and no file check behind it: nothing changed.
+    if (out.code === 0 && !out.truncated && lastLock?.proj === proj && !lastLock.diskChecked && lastLock.raw === out.stdout) {
+      if (seq === lockSeq && config()?.project === proj) {
+        lastLock = { ...lastLock, at: Date.now() };
+        setLockError(null);
+      }
+      return;
+    }
+    raw = out.stdout;
     const parsed = toStatusRows(fromStackOut<StatusJson>(out));
     // An older CLI counts a deleted file as a local change only; those rows are checked on disk.
     // Newer CLIs name each row's missing files; only an older CLI (no `missing` field) needs the file check.
-    rows = lacksMissing(parsed.rows)
+    diskChecked = lacksMissing(parsed.rows);
+    rows = diskChecked
       ? { ...parsed, rows: await withMissing(parsed.rows, async (p) => (await readProjectFile(proj, p)).exists) }
       : parsed;
   } catch (e) {
@@ -311,6 +348,7 @@ export async function refreshLock(opts: { silent?: boolean } = {}): Promise<void
   if (seq === lockSeq && config()?.project === proj) {
     setLock(rows);
     setLockError(err);
+    lastLock = raw !== null && !err ? { proj, at: Date.now(), raw, diskChecked } : null;
   }
 }
 
@@ -332,7 +370,7 @@ export async function revalidateStack(): Promise<void> {
     setWorkers([]);
     setWorkersError(null);
     setWorkersLoaded(false);
-    setLock(emptyLock());
+    clearLock();
     return;
   }
   await refreshWorkers();
@@ -494,7 +532,7 @@ export async function chooseProject(path: string | null): Promise<void> {
   if (!path) {
     const next = { ...c, project: null };
     setReport(null);
-    setLock(emptyLock());
+    clearLock();
     setProjectDone(false);
     clearT3Workspace();
     setConfig(next);
@@ -514,7 +552,7 @@ export async function chooseProject(path: string | null): Promise<void> {
   // A mid-session config reset surfaces its notice here, as at boot.
   setConfigNotice(cfg.notice ?? null);
   setReport(rep);
-  setLock(emptyLock());
+  clearLock();
   setProjectDone(true);
   setConfig({ ...cfg, worker: next.worker, project: rep.path });
   // Opening a project lands on the project page, whatever route was showing.
@@ -542,7 +580,7 @@ export async function switchTargetDir(path: string, opts: { quiet?: boolean } = 
   }
   const branch = t3Info()?.worktrees.find((w) => w.path === path || w.path === rep.path)?.branch ?? null;
   setReport(rep);
-  setLock(emptyLock());
+  clearLock();
   setConfig({ ...(config() ?? c), project: rep.path });
   void refreshT3Workspace(rep.path);
   await refreshLock();
