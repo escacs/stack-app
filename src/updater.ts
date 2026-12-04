@@ -18,6 +18,13 @@ export type UpdateProgress = {
 /** Check for updates; resolves to null when already up to date. */
 export const checkForUpdate = (): Promise<Update | null> => check();
 
+/**
+ * True for a nightly build: a `-nightly` pre-release version such as
+ * `0.2.1-nightly.1` (see docs/UPDATES.md). Mirrors `is_nightly` in
+ * src-tauri/src/lib.rs, which titles the window.
+ */
+export const isNightly = (version: string | null | undefined): boolean => !!version && /-nightly(?:[.+]|$)/.test(version);
+
 /** Download and install a previously checked update, reporting progress. */
 export async function downloadAndInstallUpdate(
   update: Update,

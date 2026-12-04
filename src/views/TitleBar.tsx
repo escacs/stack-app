@@ -5,8 +5,12 @@
 // Always rendered, even during onboarding: a frameless window needs its
 // close button. Under the mock bridge the window calls resolve to no-ops.
 import type { JSX } from 'solid-js';
+import { Show } from 'solid-js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BrandMark } from '../icons';
+import { appVersion } from '../store';
+import { Badge } from '../ui';
+import { isNightly } from '../updater';
 
 function current() {
   try {
@@ -59,6 +63,13 @@ export default function TitleBar(props: { center?: JSX.Element; right?: JSX.Elem
         <div class="sa-shell__brand" data-tauri-drag-region>
           <BrandMark />
           <span class="sa-shell__brand-title">stack</span>
+          <Show when={isNightly(appVersion())}>
+            <span class="sa-shell__channel">
+              <Badge tone="warning" size="xs" title={`Nightly build v${appVersion()}: ahead of the next stable release, expect rough edges. It updates itself to the next stable release.`}>
+                nightly
+              </Badge>
+            </span>
+          </Show>
         </div>
       </div>
       <div class="sa-shell__titlebar-center" data-tauri-drag-region>{props.center}</div>

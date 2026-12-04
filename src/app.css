@@ -71,6 +71,8 @@ html, body { overflow: hidden; }
 #shell[data-nosidebar] .sa-shell__sheet { max-height: 100%; }
 
 /* titlebar tools --------------------------------------------------------- */
+/* A nightly build says so next to the wordmark (see isNightly in updater.ts). */
+.sa-shell__channel { display: inline-flex; flex: none; align-items: center; font-weight: var(--font-weight-medium); letter-spacing: normal; }
 .busytxt { font-size: var(--font-size-xs); color: var(--on-surface-variant); white-space: nowrap; }
 .searchwell {
   display: inline-flex; align-items: center; justify-content: space-between; gap: var(--space-3);
