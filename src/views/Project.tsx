@@ -24,7 +24,7 @@ import {
   matchAdoptCandidates,
   type AdoptCandidate,
 } from '../adopt';
-import { catalogs, sourceKey, type CatalogData } from '../browseData';
+import { CATALOG_FRESH_MS, catalogs, loadCatalog, sourceKey } from '../browseData';
 import {
   describeImport,
   describeInit,
@@ -41,7 +41,6 @@ import {
   type ImportJson,
   type InitJson,
   type JsonEntry,
-  type ListJson,
   type OpSection,
   type RemoveJson,
   type SyncJson,
@@ -284,27 +283,16 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       (r) => r.folders,
       () => [] as string[],
     );
-    const listP = stackRun('list', ['--json'], proj, c?.stackPath).then(
-      (out) => out,
+    // The shared catalog read (Browse and the sidebar use it too): a recent one is reused as is.
+    const listP = loadCatalog(key, () => stackRun('list', ['--json'], proj, c?.stackPath), { maxAge: CATALOG_FRESH_MS }).then(
+      (data) => data,
       () => null,
     );
-    const [found, out] = await Promise.all([foldersP, listP]);
+    const [found, data] = await Promise.all([foldersP, listP]);
     if (gen !== adoptGen) return;
     setFolders(found);
-    if (out && !(cached && cached.raw === out.stdout)) {
-      try {
-        const data = fromStackOut<ListJson>(out);
-        const next: CatalogData = {
-          raw: out.stdout,
-          entries: data.entries,
-          uncommitted: new Set<string>(data.uncommitted ?? []),
-        };
-        catalogs.set(key, next);
-        setEntries(next.entries);
-      } catch {
-        // Keep the cached (or empty) catalog: the page works without hints.
-      }
-    }
+    // Keep the cached (or empty) catalog on a failed read: the page works without hints.
+    if (data && data !== cached) setEntries(data.entries);
   }
 
   // One dry run per candidate: collisions under its destination mean its

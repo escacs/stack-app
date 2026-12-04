@@ -46,7 +46,6 @@ import {
   type BatchPlan,
   type ImportJson,
   type JsonEntry,
-  type ListJson,
 } from '../json';
 import { config, lock, refreshLock, refreshReport } from '../store';
 import { t3Info } from '../t3';
@@ -61,9 +60,11 @@ import { batchOutcome, importOutcome } from '../undo';
 import { mapPooled } from '../adopt';
 import {
   buildIndex,
+  CATALOG_FRESH_MS,
   catalogs,
   clearCatalogs,
   clearPreviews,
+  loadCatalog,
   notImportedIds,
   pruneSelection,
   selectClick,
@@ -71,7 +72,6 @@ import {
   resolveRoute,
   sameRoute,
   sourceKey,
-  type CatalogData,
   type CatalogIndex,
   type Route,
   crumbParts,
@@ -945,7 +945,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
    * load superseded this one).
    */
   async function load(
-    opts?: { silent?: boolean; keepStale?: boolean },
+    opts?: { silent?: boolean; keepStale?: boolean; maxAge?: number },
   ): Promise<{ ok: true; count: number } | { ok: false; err: string } | null> {
     const c = config();
     const key = sourceKey(c);
@@ -960,22 +960,12 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       setNote(null);
     }
     try {
-      const out = await stackRun('list', ['--json'], c?.project ?? '.', c?.stackPath);
+      // Shared with the sidebar counts and the Project page: one CLI call per source at a time.
+      const data = await loadCatalog(key, () => stackRun('list', ['--json'], c?.project ?? '.', c?.stackPath), { maxAge: opts?.maxAge });
       if (gen !== listGen) return null;
-      if (cached && cached.raw === out.stdout) {
-        setNote(null);
-        return { ok: true, count: cached.entries.length };
-      }
-      const data = fromStackOut<ListJson>(out);
-      const next: CatalogData = {
-        raw: out.stdout,
-        entries: data.entries,
-        uncommitted: new Set<string>(data.uncommitted ?? []),
-      };
-      catalogs.set(key, next);
-      setEntries(next.entries);
+      setEntries(data.entries);
       setNote(null);
-      return { ok: true, count: next.entries.length };
+      return { ok: true, count: data.entries.length };
     } catch (err) {
       if (gen !== listGen) return null;
       const text = errText(err);
@@ -1190,9 +1180,11 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   // ------------------------------------------------------------------ effects
 
   // Catalog loads for this source; a project or stack switch reloads, nothing else does.
+  // A catalog read in the last half minute (the sidebar's, the Project page's, a
+  // previous visit) is shown as is instead of starting another CLI call.
   createEffect(() => {
     source();
-    untrack(() => void load());
+    untrack(() => void load({ maxAge: CATALOG_FRESH_MS }));
   });
 
   let leftFolder: string | null = null;

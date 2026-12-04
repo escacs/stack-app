@@ -13,6 +13,7 @@ import {
   createFetchCache,
   createLimiter,
   crumbParts,
+  loadCatalog,
   pruneSelection,
   mayMoveFocusToImport,
   notImportedIds,
@@ -214,6 +215,93 @@ describe('sourceKey and previewKey', () => {
   it('preview keys separate entry, file and source', () => {
     expect(previewKey('s', 'skills/a', 'x.png')).not.toBe(previewKey('s', 'skills/a', 'y.png'));
     expect(previewKey('s1', 'skills/a', 'x.png')).not.toBe(previewKey('s2', 'skills/a', 'x.png'));
+  });
+});
+
+describe('loadCatalog', () => {
+  const reply = (ids: string[], code = 0) => ({
+    stdout: JSON.stringify({ command: 'list', kind: null, count: ids.length, entries: ids.map((id) => entry({ id })) }),
+    stderr: code ? 'boom' : '',
+    code,
+    truncated: false,
+  });
+  const counted = (out: () => ReturnType<typeof reply>) => {
+    let calls = 0;
+    let release: () => void = () => {};
+    const read = () => {
+      calls++;
+      return new Promise<ReturnType<typeof reply>>((res) => {
+        release = () => res(out());
+      });
+    };
+    return { read, calls: () => calls, release: () => release() };
+  };
+
+  it('shares one CLI call between overlapping asks for a source', async () => {
+    clearCatalogs();
+    const r = counted(() => reply(['skills/a']));
+    const a = loadCatalog('s', r.read);
+    const b = loadCatalog('s', r.read);
+    r.release();
+    const [x, y] = await Promise.all([a, b]);
+    expect(r.calls()).toBe(1);
+    expect(x).toBe(y);
+    expect(catalogs.get('s')).toBe(x);
+  });
+
+  it('returns a fresh read without a call, and reads again once it is old', async () => {
+    clearCatalogs();
+    let t = 1000;
+    const now = () => t;
+    const r = counted(() => reply(['skills/a']));
+    const first = loadCatalog('s', r.read, { now });
+    r.release();
+    const data = await first;
+    t += 5000;
+    expect(await loadCatalog('s', r.read, { maxAge: 10_000, now })).toBe(data);
+    expect(r.calls()).toBe(1);
+    t += 10_000;
+    const again = loadCatalog('s', r.read, { maxAge: 10_000, now });
+    r.release();
+    // The reply did not change: the cached object (same entries array) comes back.
+    expect(await again).toBe(data);
+    expect(r.calls()).toBe(2);
+  });
+
+  it('replaces the cache when the reply changes, and always reads without maxAge', async () => {
+    clearCatalogs();
+    let ids = ['skills/a'];
+    const r = counted(() => reply(ids));
+    const p1 = loadCatalog('s', r.read);
+    r.release();
+    const one = await p1;
+    ids = ['skills/a', 'skills/b'];
+    const p2 = loadCatalog('s', r.read);
+    r.release();
+    const two = await p2;
+    expect(two).not.toBe(one);
+    expect(two.entries.map((e) => e.id)).toEqual(['skills/a', 'skills/b']);
+    expect(catalogs.get('s')).toBe(two);
+  });
+
+  it('rejects a failed read, keeps the old cache, and lets the next ask retry', async () => {
+    clearCatalogs();
+    let code = 0;
+    const r = counted(() => reply(['skills/a'], code));
+    const p1 = loadCatalog('s', r.read);
+    r.release();
+    const ok = await p1;
+    code = 1;
+    const p2 = loadCatalog('s', r.read);
+    r.release();
+    await expect(p2).rejects.toThrow();
+    expect(catalogs.get('s')).toBe(ok);
+    code = 0;
+    const p3 = loadCatalog('s', r.read);
+    r.release();
+    await p3;
+    expect(r.calls()).toBe(3);
+    clearCatalogs();
   });
 });
 

@@ -5,7 +5,8 @@
 // counts, once per project / stack checkout.
 import { createSignal } from 'solid-js';
 import { stackRun, type AppConfig } from './bridge';
-import { fromStackOut, type JsonEntry, type ListJson } from './json';
+import type { JsonEntry } from './json';
+import { CATALOG_FRESH_MS, loadCatalog, sourceKey } from './browseData';
 
 const [entries, setEntries] = createSignal<readonly JsonEntry[]>([]);
 
@@ -38,10 +39,11 @@ export async function ensureCatalog(c: AppConfig | null): Promise<void> {
   if (key === asked) return;
   asked = key;
   try {
-    const out = await stackRun('list', ['--json'], c.project ?? '.', c.stackPath);
+    // The shared read: at boot this is the same CLI call Browse or the Project page makes.
+    const data = await loadCatalog(sourceKey(c), () => stackRun('list', ['--json'], c.project ?? '.', c.stackPath), { maxAge: CATALOG_FRESH_MS });
     if (key !== asked) return;
     // Always replace: a changed stack path must not keep the old checkout's counts.
-    setEntries(fromStackOut<ListJson>(out).entries);
+    setEntries(data.entries);
   } catch {
     asked = '';
   }

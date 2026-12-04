@@ -4,7 +4,8 @@
 // shared visibility watcher). No Solid and no bridge import, so node tests
 // cover all of it.
 import { KINDS, kindOf, pluralOf } from './parse';
-import type { JsonEntry } from './json';
+import { fromStackOut, type JsonEntry, type ListJson } from './json';
+import type { StackOut } from './bridge';
 
 // ------------------------------------------------------------------ routes
 
@@ -160,6 +161,50 @@ export function previewKey(source: string, id: string, file: string): string {
 /** Last list result per source, with the raw stdout so an unchanged refresh is a no-op. */
 export type CatalogData = { raw: string; entries: JsonEntry[]; uncommitted: Set<string> };
 export const catalogs = new Map<string, CatalogData>();
+/** When each source's catalog was last read from the CLI (ms). */
+const catalogReadAt = new Map<string, number>();
+const catalogReads = new Map<string, Promise<CatalogData>>();
+
+/** A read this recent is fresh: opening a view shows it without asking the CLI again. */
+export const CATALOG_FRESH_MS = 30_000;
+
+/**
+ * The one way the catalog is read (`list --json` through `read`), shared by
+ * Browse, the Project page and the sidebar counts. Asks for one source that
+ * overlap share a single CLI call; with `maxAge`, a cached read younger than
+ * that is returned without a call. An unchanged reply keeps the cached
+ * object (the same entries array), so nothing downstream re-renders.
+ */
+export function loadCatalog(
+  source: string,
+  read: () => Promise<StackOut>,
+  opts: { maxAge?: number; now?: () => number } = {},
+): Promise<CatalogData> {
+  const now = opts.now ?? Date.now;
+  const cached = catalogs.get(source);
+  const at = catalogReadAt.get(source);
+  if (cached && opts.maxAge !== undefined && at !== undefined && now() - at < opts.maxAge) return Promise.resolve(cached);
+  const pending = catalogReads.get(source);
+  if (pending) return pending;
+  const p = read()
+    .then((out): CatalogData => {
+      const prev = catalogs.get(source);
+      if (prev && out.code === 0 && !out.truncated && prev.raw === out.stdout) {
+        catalogReadAt.set(source, now());
+        return prev;
+      }
+      const data = fromStackOut<ListJson>(out);
+      const next: CatalogData = { raw: out.stdout, entries: data.entries, uncommitted: new Set<string>(data.uncommitted ?? []) };
+      catalogs.set(source, next);
+      catalogReadAt.set(source, now());
+      return next;
+    })
+    .finally(() => {
+      if (catalogReads.get(source) === p) catalogReads.delete(source);
+    });
+  catalogReads.set(source, p);
+  return p;
+}
 
 /**
  * Drop cached catalogs so the next load re-reads the checkout from
@@ -167,8 +212,13 @@ export const catalogs = new Map<string, CatalogData>();
  * is visible under any project that points at the checkout).
  */
 export function clearCatalogs(source?: string): void {
-  if (source === undefined) catalogs.clear();
-  else catalogs.delete(source);
+  if (source === undefined) {
+    catalogs.clear();
+    catalogReadAt.clear();
+  } else {
+    catalogs.delete(source);
+    catalogReadAt.delete(source);
+  }
 }
 
 /** Short dim result after a catalog refresh: `refreshed · 93 entries`. */
