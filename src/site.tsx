@@ -104,29 +104,48 @@ export function mimeFor(path: string): string {
 
 // ------------------------------------------------------------------ search
 
+/** Each entry's searchable fields, lowercased once per entry object (a catalog reload brings new objects). */
+const haystacks = new WeakMap<JsonEntry, [string, number][]>();
+function haystackOf(e: JsonEntry): [string, number][] {
+  let h = haystacks.get(e);
+  if (!h) {
+    const f: [string | undefined, number][] = [
+      [e.name, 5],
+      [e.tags.join(' '), 3],
+      [e.id, 2],
+      [e.summary, 2],
+      [e.targets.join(' '), 1],
+    ];
+    h = f.flatMap(([text, w]): [string, number][] => (text ? [[text.toLowerCase(), w]] : []));
+    haystacks.set(e, h);
+  }
+  return h;
+}
+
+// The last answer: Browse and the sidebar's per-kind counts ask the same
+// question of the same catalog on every keystroke; the second ask is free.
+let lastScore: { entries: readonly JsonEntry[]; key: string; out: JsonEntry[] } | null = null;
+
 /**
  * Ranked client-side search, same weights as the website: name 5, tags 3,
- * id 2, summary 2, targets 1, id tiebreak. Zero-score rows drop out.
+ * id 2, summary 2, targets 1, id tiebreak. Zero-score rows drop out. The
+ * result is shared between callers asking the same question: do not mutate it.
  */
-export function scoreEntries(entries: JsonEntry[], query: string): JsonEntry[] {
+export function scoreEntries(entries: readonly JsonEntry[], query: string): JsonEntry[] {
   const toks = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (!toks.length) return entries;
-  return entries
-    .map((e) => {
-      const f: [string | undefined, number][] = [
-        [e.name, 5],
-        [e.tags.join(' '), 3],
-        [e.id, 2],
-        [e.summary, 2],
-        [e.targets.join(' '), 1],
-      ];
-      let n = 0;
-      for (const t of toks) for (const [text, w] of f) if (text?.toLowerCase().includes(t)) n += w;
-      return [n, e] as const;
-    })
-    .filter(([n]) => n > 0)
-    .sort((a, b) => b[0] - a[0] || a[1].id.localeCompare(b[1].id))
-    .map(([, e]) => e);
+  if (!toks.length) return entries as JsonEntry[];
+  const key = toks.join(' ');
+  if (lastScore && lastScore.entries === entries && lastScore.key === key) return lastScore.out;
+  const scored: [number, JsonEntry][] = [];
+  for (const e of entries) {
+    const hay = haystackOf(e);
+    let n = 0;
+    for (const t of toks) for (const [text, w] of hay) if (text.includes(t)) n += w;
+    if (n > 0) scored.push([n, e]);
+  }
+  const out = scored.sort((a, b) => b[0] - a[0] || a[1].id.localeCompare(b[1].id)).map(([, e]) => e);
+  lastScore = { entries, key, out };
+  return out;
 }
 
 // ------------------------------------------------------------------ kind rollup

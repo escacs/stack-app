@@ -18,6 +18,7 @@ import {
   Switch,
   createEffect,
   createMemo,
+  createSelector,
   createSignal,
   on,
   onCleanup,
@@ -169,6 +170,7 @@ const endOp = (): void => {
 
 const NARROW = '(max-width: 899.98px)';
 const SINGLE_DEBOUNCE_MS = 350;
+const QUERY_DEBOUNCE_MS = 60;
 
 export default function Browse(props: { scenario: string; segs: string[] }) {
   const [entries, setEntries] = createSignal<JsonEntry[]>([]);
@@ -263,9 +265,17 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   /** The catalog narrowed by the sidebar's kind, before chips, search and sort. */
   const scoped = createMemo(() => (presetsMode() ? [] : inLibrary(inKind(entries(), kind()), library())));
+  // One scored pass over the whole catalog per query: the scoped list, the
+  // matches elsewhere and the sidebar's per-kind counts all read it.
   const allMatches = createMemo(() => (searching() ? scoreEntries(entries(), q()) : []));
   const elsewhere = createMemo(() => matchesOutsideScope(allMatches(), kind(), library()));
-  const base = createMemo(() => (searching() ? scoreEntries(scoped(), q()) : sortEntries(scoped(), 'name', importedAt())));
+  const base = createMemo(() =>
+    searching()
+      ? presetsMode()
+        ? []
+        : inLibrary(inKind(allMatches(), kind()), library())
+      : sortEntries(scoped(), 'name', importedAt()),
+  );
   const visible = createMemo(() => filterEntries(base(), chips()));
   const counts = createMemo(() => chipCounts(base()));
   /**
@@ -281,6 +291,9 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     const i = key ? rows().findIndex((r) => r.key === key) : -1;
     return i >= 0 ? i : rows().length ? 0 : -1;
   });
+  // A cursor move or a selection edit touches only the rows whose state flips, not every row.
+  const isCursor = createSelector(selIdx);
+  const isSelected = createSelector<Set<string>, string>(selected, (id, s) => s.has(id));
   const cursorRow = (): ListRow | null => rows()[selIdx()] ?? null;
   const cursorEntry = (): JsonEntry | null => {
     const r = cursorRow();
@@ -890,7 +903,33 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   // ------------------------------------------------------------------ search, filters
 
+  // The box shows each key at once; the list follows once typing pauses, so a
+  // fast burst costs one filter pass instead of one per key.
+  let qTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelQueryTimer = (): void => {
+    if (qTimer !== undefined) {
+      clearTimeout(qTimer);
+      qTimer = undefined;
+    }
+  };
+  onCleanup(cancelQueryTimer);
+  const onQueryInput = (value: string): void => {
+    cancelQueryTimer();
+    // An emptied box restores the full list at once.
+    if (!value.trim()) return void setQ(value);
+    qTimer = setTimeout(() => {
+      qTimer = undefined;
+      setQ(value);
+    }, QUERY_DEBOUNCE_MS);
+  };
+  /** Keys that act on the list (arrows, Enter) see everything typed so far. */
+  const flushQuery = (): void => {
+    if (qTimer === undefined) return;
+    cancelQueryTimer();
+    setQ(inputEl?.value ?? '');
+  };
   const clearQuery = (): void => {
+    cancelQueryTimer();
     setQ('');
     if (inputEl) inputEl.value = '';
   };
@@ -1001,6 +1040,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       // Inside the search box only the cursor keys act; every letter, space
       // included, is text (never i / a / r / j / k hotkeys).
       if (t === inputEl && !['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)) return;
+      if (t === inputEl) flushQuery();
       // Buttons and links keep Enter and Space for their own activation.
       if (t && ['BUTTON', 'A', 'SUMMARY'].includes(t.tagName) && (ev.key === 'Enter' || ev.key === ' ')) return;
       // Keys typed inside the diff or the plan belong to them.
@@ -1218,7 +1258,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       () => {
         setCurId(null);
         anchor = null;
-        setSelected(new Set<string>());
+        // A fresh empty Set would still wake every row; only a real selection is cleared.
+        if (untrack(selected).size) setSelected(new Set<string>());
       },
       { defer: true },
     ),
@@ -1344,7 +1385,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck={false}
-                onInput={(e) => setQ(e.currentTarget.value)}
+                onInput={(e) => onQueryInput(e.currentTarget.value)}
               />
             </div>
             <RefreshButton state={rs()} disabled={importBusy()} onRefresh={() => void refresh()} />
@@ -1502,7 +1543,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                         id={`opt-${i()}`}
                         index={i()}
                         total={rows().length}
-                        cursor={selIdx() === i()}
+                        cursor={isCursor(i())}
                         selected={folderChecked(r.folder, selected())}
                         imp={folderImport(r.folder.members, isImported)}
                         busy={importBusy()}
@@ -1516,8 +1557,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                         id={`opt-${i()}`}
                         index={i()}
                         total={rows().length}
-                        cursor={selIdx() === i()}
-                        selected={selected().has(r.entry.id)}
+                        cursor={isCursor(i())}
+                        selected={isSelected(r.entry.id)}
                         query={q()}
                         showId={searching() || !kind()}
                         inLibrary={!!library()}
