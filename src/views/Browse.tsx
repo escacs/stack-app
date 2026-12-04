@@ -103,7 +103,7 @@ import { refreshErrorText, RefreshButton, type RefreshState } from './BrowseRefr
 import { EntryRow } from './EntryRow';
 import { FolderRow } from './FolderRow';
 import { expandFolder, folderChecked, folderImport, folderKey, foldersTouched, listRows, rowIds, selectionLabel, stableRows, type Folder, type ListRow } from '../folders';
-import { EntryPreview } from './EntryPreview';
+import { EntryPreview, clearEntryCache } from './EntryPreview';
 import { ImportPlan, type PlanView } from './ImportPlan';
 import { PresetList } from './PresetList';
 import { ensurePresets } from '../presets';
@@ -983,6 +983,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     setRs({ phase: 'working' });
     clearCatalogs(sourceKey(config()));
     clearPreviews();
+    clearEntryCache();
     clearListings();
     const r = await load({ silent: true, keepStale: true });
     if (!r) {

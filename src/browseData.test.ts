@@ -10,6 +10,7 @@ import {
   catalogs,
   clearCatalogs,
   clearPreviews,
+  createAnswerCache,
   createFetchCache,
   createLimiter,
   crumbParts,
@@ -215,6 +216,45 @@ describe('sourceKey and previewKey', () => {
   it('preview keys separate entry, file and source', () => {
     expect(previewKey('s', 'skills/a', 'x.png')).not.toBe(previewKey('s', 'skills/a', 'y.png'));
     expect(previewKey('s1', 'skills/a', 'x.png')).not.toBe(previewKey('s2', 'skills/a', 'x.png'));
+  });
+});
+
+describe('createAnswerCache', () => {
+  it('shares one call, then answers synchronously once settled', async () => {
+    const c = createAnswerCache<number>(10);
+    let calls = 0;
+    const run = () => {
+      calls++;
+      return Promise.resolve(7);
+    };
+    const a = c.get('k', run);
+    const b = c.get('k', run);
+    expect(a).toBe(b);
+    expect(c.peek('k')).toBeUndefined();
+    expect(await a).toBe(7);
+    expect(c.peek('k')).toBe(7);
+    expect(calls).toBe(1);
+  });
+
+  it('forgets a failure so the next ask retries', async () => {
+    const c = createAnswerCache<number>(10);
+    await expect(c.get('k', () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    await Promise.resolve();
+    expect(c.has('k')).toBe(false);
+    expect(await c.get('k', () => Promise.resolve(1))).toBe(1);
+  });
+
+  it('drops the least recently used key past its size, and clears', async () => {
+    const c = createAnswerCache<string>(2);
+    await c.get('a', () => Promise.resolve('a'));
+    await c.get('b', () => Promise.resolve('b'));
+    await c.get('a', () => Promise.resolve('x'));
+    await c.get('c', () => Promise.resolve('c'));
+    expect(c.has('a')).toBe(true);
+    expect(c.has('b')).toBe(false);
+    expect(c.peek('a')).toBe('a');
+    c.clear();
+    expect(c.has('a')).toBe(false);
   });
 });
 

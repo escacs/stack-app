@@ -303,6 +303,51 @@ export function createFetchCache<V>(limit: number) {
 /** Module-wide preview cache: data URLs (or null when the file has no image bytes). */
 export const previewCache = createFetchCache<string | null>(3);
 
+/**
+ * A bounded promise cache for read-only CLI answers (an entry's doc, a file
+ * body): overlapping asks share one call, a settled answer can be read back
+ * synchronously (no loading flash when it is already known), failures are
+ * forgotten so the next ask retries, and the oldest key goes past `max`.
+ */
+export function createAnswerCache<V>(max: number) {
+  const m = new Map<string, { p: Promise<V>; done: boolean; v?: V }>();
+  return {
+    /** The settled answer for `key`, if there is one. */
+    peek(key: string): V | undefined {
+      const hit = m.get(key);
+      return hit?.done ? hit.v : undefined;
+    },
+    has(key: string): boolean {
+      return m.has(key);
+    },
+    get(key: string, run: () => Promise<V>): Promise<V> {
+      const hit = m.get(key);
+      if (hit) {
+        // Most recently used goes last, so the eviction below drops the coldest.
+        m.delete(key);
+        m.set(key, hit);
+        return hit.p;
+      }
+      const slot: { p: Promise<V>; done: boolean; v?: V } = { p: run(), done: false };
+      slot.p.then(
+        (v) => {
+          slot.done = true;
+          slot.v = v;
+        },
+        () => {
+          if (m.get(key) === slot) m.delete(key);
+        },
+      );
+      m.set(key, slot);
+      while (m.size > max) m.delete(m.keys().next().value as string);
+      return slot.p;
+    },
+    clear(): void {
+      m.clear();
+    },
+  };
+}
+
 /** Empty the module-wide preview cache (row thumbnails, entry previews). */
 export function clearPreviews(): void {
   previewCache.clear();

@@ -4,7 +4,7 @@
 // cursor without navigating. An import plan, when one is open, replaces the
 // facts under the header (single entry) or the whole card (batch).
 import type { JSX } from 'solid-js';
-import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { errText, stackRun, type AppConfig } from '../bridge';
 import { fmtBytes, pluralOf, rowState } from '../parse';
 import {
@@ -18,7 +18,7 @@ import {
   type ShowFileJson,
   type ShowJson,
 } from '../json';
-import { previewCache, previewKey, type CatalogIndex } from '../browseData';
+import { createAnswerCache, previewCache, previewKey, type CatalogIndex } from '../browseData';
 import { config, lock, switchTargetDir } from '../store';
 import { fileCountLabel } from '../plan';
 import { t3Info, worktreeLabel } from '../t3';
@@ -47,6 +47,19 @@ async function showFile(c: AppConfig | null, id: string, file: string): Promise<
   const out = await stackRun('show', showFileArgs(id, file), c?.project ?? '.', c?.stackPath);
   return toShowFile(fromStackOut<ShowFileJson>(out));
 }
+
+// Entry docs and file bodies already read, per stack checkout + project (both
+// read-only stack answers), so going back to an entry is instant. A catalog
+// refresh empties them (clearEntryCache).
+const docCache = createAnswerCache<Doc>(100);
+const bodyCache = createAnswerCache<FileBody>(100);
+export function clearEntryCache(): void {
+  docCache.clear();
+  bodyCache.clear();
+}
+
+/** A cursor moving faster than this between entries waits for it to settle before asking the CLI. */
+const DETAIL_SETTLE_MS = 120;
 
 export function EntryPreview(props: {
   scenario: string;
@@ -80,6 +93,20 @@ export function EntryPreview(props: {
   const [tab, setTab] = createSignal<'overview' | 'files'>('overview');
   let docGen = 0;
   let bodyGen = 0;
+  let docTimer: ReturnType<typeof setTimeout> | undefined;
+  let bodyTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    clearTimeout(docTimer);
+    clearTimeout(bodyTimer);
+  });
+  // When each kind of fetch was last asked for: a second ask this soon means the cursor is moving.
+  const lastAsk = { doc: 0, body: 0 };
+  const rapid = (k: 'doc' | 'body'): boolean => {
+    const now = Date.now();
+    const fast = now - lastAsk[k] < DETAIL_SETTLE_MS * 2;
+    lastAsk[k] = now;
+    return fast;
+  };
 
   const id = () => props.entry?.id ?? '';
   const e = () => props.entry;
@@ -123,55 +150,71 @@ export function EntryPreview(props: {
   createEffect(on([id, () => props.file], ([, f]) => setTab(f ? 'files' : 'overview')));
 
   // The doc and its image previews: only for this id and source, never for config edits.
+  // A doc already read shows at once; a cursor walking the list with the detail
+  // open only asks the CLI once it pauses on an entry.
   createEffect(
     on([id, () => props.source], ([entryId, source]) => {
       const c = config();
       const gen = ++docGen;
-      setDoc(null);
+      clearTimeout(docTimer);
       setError(null);
       setPreviews([]);
-      if (!entryId) return;
-      stackRun('show', [entryId, '--json'], c?.project ?? '.', c?.stackPath).then(
-        (out) => {
-          if (gen !== docGen) return;
-          try {
-            const d = toShowDoc(fromStackOut<ShowJson>(out));
-            setDoc(d);
-            const imgs = d.files.filter((f) => IMG_RE.test(f.path)).slice(0, 4);
-            void Promise.all(
-              imgs.map((f) =>
-                previewCache
-                  .load(previewKey(source, entryId, f.path), () => fetchImageUrl(c, entryId, f.path), () => gen === docGen)
-                  .then((url) => (url ? { path: f.path, url } : null)),
-              ),
-            ).then((got) => {
-              if (gen === docGen) setPreviews(got.filter((g): g is { path: string; url: string } => g !== null));
-            });
-          } catch (err) {
-            setError(errText(err));
-          }
-        },
-        (err) => {
-          if (gen === docGen) setError(errText(err));
-        },
-      );
+      if (!entryId) return setDoc(null);
+      const key = `${source}\n${entryId}`;
+      const apply = (d: Doc): void => {
+        if (gen !== docGen) return;
+        setDoc(d);
+        const imgs = d.files.filter((f) => IMG_RE.test(f.path)).slice(0, 4);
+        void Promise.all(
+          imgs.map((f) =>
+            previewCache
+              .load(previewKey(source, entryId, f.path), () => fetchImageUrl(c, entryId, f.path), () => gen === docGen)
+              .then((url) => (url ? { path: f.path, url } : null)),
+          ),
+        ).then((got) => {
+          if (gen === docGen) setPreviews(got.filter((g): g is { path: string; url: string } => g !== null));
+        });
+      };
+      const known = docCache.peek(key);
+      if (known) return apply(known);
+      setDoc(null);
+      const ask = (): void => {
+        if (gen !== docGen) return;
+        docCache
+          .get(key, () => stackRun('show', [entryId, '--json'], c?.project ?? '.', c?.stackPath).then((out) => toShowDoc(fromStackOut<ShowJson>(out))))
+          .then(apply, (err) => {
+            if (gen === docGen) setError(errText(err));
+          });
+      };
+      if (rapid('doc')) docTimer = setTimeout(ask, DETAIL_SETTLE_MS);
+      else ask();
     }),
   );
 
   createEffect(
-    on([bodyPath, id, () => props.source], ([p, entryId]) => {
+    on([bodyPath, id, () => props.source], ([p, entryId, source]) => {
       const gen = ++bodyGen;
-      setFileBody(null);
+      clearTimeout(bodyTimer);
       setFileNote(null);
-      if (!p || !entryId) return;
-      showFile(config(), entryId, p).then(
-        (b) => {
-          if (gen === bodyGen) setFileBody(b);
-        },
-        (err) => {
-          if (gen === bodyGen) setFileNote(errText(err));
-        },
-      );
+      if (!p || !entryId) return setFileBody(null);
+      const key = previewKey(source, entryId, p);
+      const known = bodyCache.peek(key);
+      if (known) return setFileBody(known);
+      setFileBody(null);
+      const c = config();
+      const ask = (): void => {
+        if (gen !== bodyGen) return;
+        bodyCache.get(key, () => showFile(c, entryId, p)).then(
+          (b) => {
+            if (gen === bodyGen) setFileBody(b);
+          },
+          (err) => {
+            if (gen === bodyGen) setFileNote(errText(err));
+          },
+        );
+      };
+      if (rapid('body')) bodyTimer = setTimeout(ask, DETAIL_SETTLE_MS);
+      else ask();
     }),
   );
 
