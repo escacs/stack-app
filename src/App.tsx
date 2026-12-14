@@ -1,6 +1,6 @@
 import { Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { setActionRunner } from './humanize';
-import { actionError, addStackCommand, backgroundRefresh, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped } from './store';
+import { actionError, addStackCommand, backgroundRefresh, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
 import { runShortcut } from './commands';
@@ -14,6 +14,7 @@ import { TitleTools, ViewSwitch } from './views/TopBar';
 import Sidebar from './views/Sidebar';
 import Browse from './views/Browse';
 import Project from './views/Project';
+import Settings from './views/Settings';
 import { NotFound } from './views/NotFound';
 import StackSetup from './views/StackSetup';
 import { Alert, Button, CliErr, IconButton, Rich } from './ui';
@@ -112,9 +113,12 @@ export default function App() {
   const blocked = () => (stack() != null && !stack()?.valid) || showSetup();
   // First run: one question per screen (who, then which project) instead
   // of the router. The shell chrome hides until both are answered.
+  // Stacks with 0 workers skip the worker step automatically.
   const step = () => {
     const c = config();
-    return c ? onboardStep(c.worker, c.project, workerSkipped(), whoDone(), projectDone()) : null;
+    if (!c) return null;
+    const hasWorkers = workersLoaded() ? workers().length > 0 || !!workersError() : true;
+    return onboardStep(c.worker, c.project, workerSkipped(), whoDone(), projectDone(), hasWorkers);
   };
   // The sidebar and the titlebar tools only exist once first-run questions are answered.
   const chrome = () => !step() && !!config();
@@ -195,6 +199,9 @@ export default function App() {
             </Match>
             <Match when={view() === 'browse'}>
               <Browse scenario={hash().scenario} segs={segs()} />
+            </Match>
+            <Match when={view() === 'settings'}>
+              <Settings scenario={hash().scenario} />
             </Match>
             <Match when={true}>
               <NotFound scenario={hash().scenario} segs={segs()} />

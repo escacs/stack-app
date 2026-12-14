@@ -4,14 +4,23 @@
 import { invoke } from '@tauri-apps/api/core';
 import { withOffline } from './stackArgs';
 
+export type MarketplaceSource = {
+  name: string;
+  url: string;
+  kind: 'claude-skills' | 'shadcn' | 'github';
+  enabled?: boolean;
+};
+
 export type AppConfig = {
   recentProjects: string[];
   stackPath: string | null;
+  stackRepo?: string | null;
   scanRoot: string | null;
   /** Extra scan roots beyond scanRoot; round-tripped verbatim by save_config. */
   scanRoots: string[];
   worker: string | null;
   project: string | null;
+  marketplaces?: MarketplaceSource[];
   /** One-line notice when get_config recovered from a corrupt file, else null. Never persisted. */
   notice: string | null;
 };
@@ -156,7 +165,22 @@ export function validateStack(stackDir?: string | null): Promise<StackReport> {
  * scripts/provision-stack.sh): keep an existing checkout, else gh clone,
  * else batch-mode ssh clone. Never throws: failure is status manual.
  */
-export const provisionStack = (): Promise<ProvisionReport> => invoke('provision_stack');
+export function provisionStack(opts?: { repo?: string; dest?: string }): Promise<ProvisionReport> {
+  return invoke('provision_stack', {
+    ...(opts?.repo ? { repo: opts.repo } : {}),
+    ...(opts?.dest ? { dest: opts.dest } : {}),
+  });
+}
+
+/** Pull latest commits in the stack repository checkout. */
+export function pullStack(stackDir?: string): Promise<string> {
+  return invoke('pull_stack', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/** Initialize a new local stack repository in `destDir`. */
+export function initStackRepo(destDir: string): Promise<ProvisionReport> {
+  return invoke('init_stack_repo', { destDir });
+}
 
 /** Where the stack command link stands (never changes anything). */
 export function stackCliStatus(stackDir?: string | null): Promise<CliStatus> {
@@ -197,6 +221,10 @@ export type T3ThreadInfo = {
   worktreePath: string | null;
   link: string | null;
   updatedAt: string | null;
+  settled?: boolean;
+  archived?: boolean;
+  pinned?: boolean;
+  pendingRequestCount?: number;
 };
 
 export type T3WorkspaceReport = {
@@ -222,12 +250,20 @@ export const t3Workspace = (projectDir: string): Promise<T3WorkspaceReport> =>
 export const t3SendThread = (threadId: string, message: string): Promise<T3ThreadActionResult> =>
   invoke('t3_send_thread', { threadId, message });
 
+export const t3RegisterProject = (projectDir: string, title?: string): Promise<string> =>
+  invoke('t3_register_project', { projectDir, ...(title ? { title } : {}) });
+
+export const t3OpenApp = (projectDir: string): Promise<void> =>
+  invoke('t3_open_app', { projectDir });
+
 export function t3StartThread(opts: {
   projectDir: string;
   message: string;
   title?: string | null;
   worktree?: string | null;
   branch?: string | null;
+  provider?: string | null;
+  model?: string | null;
 }): Promise<T3ThreadActionResult> {
   return invoke('t3_start_thread', {
     projectDir: opts.projectDir,
@@ -235,6 +271,8 @@ export function t3StartThread(opts: {
     ...(opts.title ? { title: opts.title } : {}),
     ...(opts.worktree ? { worktree: opts.worktree } : {}),
     ...(opts.branch ? { branch: opts.branch } : {}),
+    ...(opts.provider ? { provider: opts.provider } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
   });
 }
 

@@ -14,7 +14,7 @@
 // run whatever command the cursor happened to sit on.
 import { actionFor } from './actions';
 import { catalogEntries, ensureCatalog } from './catalog';
-import { go, goPresets, goSearch } from './nav';
+import { go, goMarketplaces, goPresets, goSearch } from './nav';
 import { openHelp } from './overlays';
 import { IMPORTS_GROUP, resultRows, type PaletteRow, type Rankable } from './palette';
 import type { IconName } from './icons';
@@ -74,6 +74,8 @@ function build(): Command[] {
   add({ id: 'go-project', title: 'Go to Project', group: 'Navigate', icon: 'folder', shortcut: { mod: true, key: '1' }, keywords: 'imports drift', run: () => go('project'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'layers', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', shortcut: { mod: true, key: '3' }, keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-settings', title: 'Open Settings', group: 'Navigate', icon: 'settings', shortcut: { mod: true, key: ',' }, keywords: 'preferences config stack repo scan roots marketplaces t3', run: () => go('settings') });
   add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
 
   // What the entry or page in front of the user offers, before the app-level switches.

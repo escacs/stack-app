@@ -301,10 +301,12 @@ export function EntryPreview(props: {
                                 </Show>
                               }
                             >
-                              <Button disabled={props.busy} onClick={() => props.onPlan(e() as JsonEntry)} title="See the files this import would write, without writing anything">
-                                {LABEL.previewPlan}
-                              </Button>
-                              <Button variant="obsidian" disabled={props.busy} onClick={() => props.onPlan(e() as JsonEntry)}>
+                              <Button
+                                variant="obsidian"
+                                disabled={props.busy}
+                                title="Preview the import plan and choose where files land"
+                                onClick={() => props.onPlan(e() as JsonEntry)}
+                              >
                                 {props.busy ? 'Working…' : LABEL.importAction}
                               </Button>
                             </Show>

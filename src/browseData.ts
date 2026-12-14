@@ -14,6 +14,7 @@ export type Route =
   | { kind: 'home' }
   | { kind: 'all' }
   | { kind: 'presets' }
+  | { kind: 'marketplaces' }
   | { kind: 'kind'; kindSingular: string; library?: string }
   | { kind: 'entry'; id: string; file: string | null }
   | { kind: 'missing' };
@@ -59,6 +60,7 @@ export function resolveRoute(segs: string[], entries: JsonEntry[]): Route {
   if (rest.length === 1) {
     if (rest[0] === 'all') return { kind: 'all' };
     if (rest[0] === 'presets') return { kind: 'presets' };
+    if (rest[0] === 'marketplaces') return { kind: 'marketplaces' };
     const k = KINDS.find((x) => x === rest[0] || pluralOf(x) === rest[0]);
     if (k) return { kind: 'kind', kindSingular: k };
   }
@@ -102,6 +104,7 @@ export function crumbParts(r: Route, searching: boolean): CrumbPart[] {
   if (searching || r.kind === 'home') return [home];
   if (r.kind === 'all') return [home, { label: 'all', target: null }];
   if (r.kind === 'presets') return [home, { label: 'presets', target: null }];
+  if (r.kind === 'marketplaces') return [home, { label: 'marketplaces', target: null }];
   if (r.kind === 'kind' && r.library) {
     return [home, { label: pluralOf(r.kindSingular), target: { to: 'kind', kindSingular: r.kindSingular } }, { label: r.library, target: null }];
   }

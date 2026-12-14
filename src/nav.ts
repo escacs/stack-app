@@ -5,13 +5,18 @@ import { href, parseHash } from './router';
 
 export const currentScenario = (): string => parseHash(location.hash).scenario;
 
-export function go(view: 'project' | 'browse'): void {
+export function go(view: 'project' | 'browse' | 'settings'): void {
   location.hash = href(currentScenario(), view);
 }
 
 /** Browse, scoped to the Presets kind. */
 export function goPresets(): void {
   location.hash = href(currentScenario(), 'browse', 'presets');
+}
+
+/** Browse, scoped to external Marketplaces. */
+export function goMarketplaces(): void {
+  location.hash = href(currentScenario(), 'browse', 'marketplaces');
 }
 
 export function goSearch(): void {

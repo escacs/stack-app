@@ -114,7 +114,7 @@ export const PATTERNS: readonly Row[] = [
   },
   {
     id: 'cli-not-found',
-    test: /no escacs\/stack checkout|no usable escacs\/stack|cannot find .*cli\.mjs|tools\/stack\/cli\.mjs|stack command not found|spawn .*(?:ENOENT|not found)|failed to run (?:the )?stack/i,
+    test: /no (?:escacs\/stack|stack repository|stack) checkout|no usable (?:escacs\/stack|stack)|cannot find .*cli\.mjs|tools\/stack\/cli\.mjs|stack command not found|spawn .*(?:ENOENT|not found)|failed to run (?:the )?stack/i,
     make: () => ({
       title: 'The stack was not found',
       detail: 'The app could not find a copy of the stack on this computer, so it cannot read the catalog.',
@@ -243,7 +243,7 @@ export const PATTERNS: readonly Row[] = [
   },
   {
     id: 'half-block',
-    test: /half-written escacs block/i,
+    test: /half-written (?:escacs|stack) block/i,
     make: () => ({
       title: 'A managed section is half written',
       detail: 'A file the stack manages (like `.gitignore` or `AGENTS.md`) contains a section that was cut off.',

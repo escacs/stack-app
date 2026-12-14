@@ -35,6 +35,7 @@ const CASES: { name: string; raw: string; pattern: string; title?: RegExp; next?
   { name: 'unknown option', raw: 'Unknown option --x. Run `stack --help` to see the commands, or `stack <command> --help` for that command\'s options.', pattern: 'unknown-kind' },
   { name: 'remove without id', raw: 'stack remove needs exactly one entry id. Run `stack status` to see what is imported.', pattern: 'unknown-kind' },
   { name: 'half-written block', raw: '.gitignore has a half-written escacs block; delete the "# >>> escacs stack" line and run `stack gitignore`', pattern: 'half-block' },
+  { name: 'half-written generic stack block', raw: '.gitignore has a half-written stack block; delete the "# >>> stack" line and run `stack gitignore`', pattern: 'half-block' },
   { name: 'escapes project', raw: '--to "../x" escapes the project', pattern: 'outside-project' },
   { name: 'damaged stack.toml', raw: 'stack.toml line 4: expected a value', pattern: 'toml-damaged' },
   { name: 'worker not in stack', raw: 'workers/zed is not a worker in the stack', pattern: 'worker-unknown' },
