@@ -7,6 +7,16 @@ import { importEntry, syncProject } from './project.mjs';
 
 const MAX_INLINE_DOC_CHARS = 16000;
 
+export function validateCliValue(name, val) {
+  if (typeof val !== 'string' || val.length === 0) {
+    throw new Error(`Invalid --${name} value: must be a non-empty string`);
+  }
+  if (val.startsWith('-') || val.includes('\0') || val.includes('\r') || val.includes('\n')) {
+    throw new Error(`Invalid --${name} value "${val}": must not start with "-" or contain NUL/newline`);
+  }
+  return val;
+}
+
 export function isValidThreadId(id) {
   return (
     typeof id === 'string' &&
@@ -131,40 +141,43 @@ export function buildT3StartArgs(projectRoot, opts = {}) {
   if (!projectRoot) {
     throw new Error('projectRoot is required');
   }
+  if (opts.branch && !opts.worktree) {
+    throw new Error('--branch requires --worktree to be specified');
+  }
   const args = ['thread', 'start', '--json'];
-  if (opts.title) {
-    const clean = String(opts.title).trim();
-    if (!clean || clean.includes('\n') || clean.includes('\r')) {
-      throw new Error('Invalid thread title');
-    }
+  if (opts.title !== undefined && opts.title !== null && opts.title !== '') {
+    const clean = validateCliValue('title', String(opts.title).trim());
     args.push('--title', clean);
   }
-  if (opts.worktree) {
-    if (!isValidGitRef(opts.worktree)) {
-      throw new Error(`Invalid worktree ref: ${opts.worktree}`);
+  if (opts.worktree !== undefined && opts.worktree !== null && opts.worktree !== '') {
+    const wt = validateCliValue('worktree', String(opts.worktree));
+    if (!isValidGitRef(wt)) {
+      throw new Error(`Invalid worktree ref: ${wt}`);
     }
-    args.push('--worktree', opts.worktree);
+    args.push('--worktree', wt);
   }
-  if (opts.branch) {
-    if (!isValidGitRef(opts.branch)) {
-      throw new Error(`Invalid branch name: ${opts.branch}`);
+  if (opts.branch !== undefined && opts.branch !== null && opts.branch !== '') {
+    const br = validateCliValue('branch', String(opts.branch));
+    if (!isValidGitRef(br)) {
+      throw new Error(`Invalid branch name: ${br}`);
     }
-    args.push('--branch', opts.branch);
+    args.push('--branch', br);
   }
-  if (opts.provider) {
-    args.push('--provider', String(opts.provider));
+  if (opts.provider !== undefined && opts.provider !== null && opts.provider !== '') {
+    args.push('--provider', validateCliValue('provider', String(opts.provider)));
   }
-  if (opts.model) {
-    args.push('--model', String(opts.model));
+  if (opts.model !== undefined && opts.model !== null && opts.model !== '') {
+    args.push('--model', validateCliValue('model', String(opts.model)));
   }
   args.push(projectRoot, '-');
   return args;
 }
 
 export function buildT3RegisterArgs(projectRoot, opts = {}) {
-  const args = ['project', 'add', '--json'];
-  if (opts.title) {
-    args.push('--title', String(opts.title).trim());
+  const args = ['project', 'add'];
+  if (opts.title !== undefined && opts.title !== null && opts.title !== '') {
+    const clean = validateCliValue('title', String(opts.title).trim());
+    args.push('--title', clean);
   }
   args.push(projectRoot);
   return args;

@@ -29,13 +29,32 @@ export function getDelegatedCliPath(stackPath) {
 }
 
 /**
- * Delegates a CLI invocation to `<stack>/tools/stack/cli.mjs` if present.
- * Returns `{ delegated: false }` when no delegated CLI exists.
+ * Checks whether `<stack>/tools/stack/cli.mjs` is a generated `@stack-cli-shim`
+ * by reading its first 512 bytes.
+ */
+export function isStackCliShim(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(512);
+      const bytesRead = fs.readSync(fd, buf, 0, 512, 0);
+      return buf.subarray(0, bytesRead).toString('utf8').includes('@stack-cli-shim');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Delegates a CLI invocation to `<stack>/tools/stack/cli.mjs` if present and not a shim.
+ * Returns `{ delegated: false }` when no delegated CLI exists or when it is a `@stack-cli-shim`.
  */
 export function tryDelegateToStackCli(stackPath, argv, opts = {}) {
   if (opts.noDelegate) return { delegated: false };
   const cliPath = getDelegatedCliPath(stackPath);
-  if (!cliPath) return { delegated: false };
+  if (!cliPath || isStackCliShim(cliPath)) return { delegated: false };
 
   try {
     const stdout = execFileSync(process.execPath, [cliPath, ...argv], {

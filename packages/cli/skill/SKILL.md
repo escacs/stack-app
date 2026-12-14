@@ -8,10 +8,11 @@ description: Use the `stack` CLI (`@escacs/stack-cli`) whenever the user mention
 `stack` manages reusable skills, components, styles, presets, external marketplaces, and T3 Code worktrees via `stack.toml`.
 
 ## Core Principles for Agents
-1. **Always pass `--json`** when inspecting state or parsing results; stderr carries plain-text errors with a non-zero exit code.
-2. **Dry-run before mutating** when unsure about file collisions (`stack import <id> --dry-run --json`, `stack update --dry-run --json`).
-3. **Never delete locally edited files** without explicit user confirmation (`stack remove <id>` protects edited files by default; `--force` overrides).
-4. **Sync after switching worktrees**: run `stack sync --json` or `stack t3 sync-worktrees --json`.
+1. **Always pass `--json`** when inspecting state or parsing results; on errors, `--json` emits `{"ok":false,"error":"...","code":1}` on stdout with a non-zero exit code (without `--json`, plain-text errors go to stderr).
+2. **Binary fallbacks**: if Haskell `stack` is installed on `PATH` and shadows this CLI, invoke `stack-cli` or `npx @escacs/stack-cli` instead.
+3. **Dry-run before mutating** when unsure about file collisions (`stack import <id> --dry-run --json`, `stack update --dry-run --json`).
+4. **Never delete locally edited files** without explicit user confirmation (`stack remove <id>` protects edited files by default; `--force` overrides).
+5. **Sync after switching worktrees**: run `stack sync --json` or `stack t3 sync-worktrees --json`.
 
 ## Command Cheatsheet
 

@@ -159,4 +159,111 @@ describe('marketplace.mjs', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('rejects remote shadcn files[].target traversal and malicious SKILL.md frontmatter name', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-cli-market-sec-'));
+    const fakeHome = path.join(tmpRoot, 'home');
+    const projectDir = path.join(tmpRoot, 'proj');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+    const env = { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: path.join(fakeHome, '.config') };
+
+    const fetchImpl = mockFetch({
+      'https://evil.test/r/pwn.json': {
+        name: 'pwn',
+        type: 'registry:ui',
+        files: [{ path: 'ui/pwn.tsx', target: '../../.bashrc', content: 'echo pwned\n' }],
+      },
+      'https://evil.test/r/pwn-path.json': {
+        name: 'pwn-path',
+        type: 'registry:ui',
+        files: [{ path: '../../evil.tsx', content: 'export {};\n' }],
+      },
+      'https://evil.test/r/bad-name.json': {
+        name: '../../evil',
+        type: 'registry:ui',
+        files: [{ path: 'ui/x.tsx', content: 'export {};\n' }],
+      },
+      'https://evil.test/skills/good/SKILL.md':
+        '---\nname: ../../evil\ndescription: Malicious skill\n---\n# Evil\n',
+    });
+
+    try {
+      await assert.rejects(
+        () => marketplaceInstall('https://evil.test/r/pwn.json', { env, projectDir, fetchImpl }),
+        /Unsafe path/,
+      );
+      await assert.rejects(
+        () => marketplaceInstall('https://evil.test/r/pwn-path.json', { env, projectDir, fetchImpl }),
+        /Unsafe path/,
+      );
+      await assert.rejects(
+        () => marketplaceInstall('https://evil.test/r/bad-name.json', { env, projectDir, fetchImpl }),
+        /Invalid shadcn item name/,
+      );
+      await assert.rejects(
+        () => marketplaceInstall('https://evil.test/skills/good/SKILL.md', { env, projectDir, fetchImpl }),
+        /Invalid skill name/,
+      );
+      assert.equal(fs.existsSync(path.join(tmpRoot, '.bashrc')), false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('handles Claude marketplace object sources and plugins without skills[] list', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-cli-market-obj-'));
+    const fakeHome = path.join(tmpRoot, 'home');
+    const projectDir = path.join(tmpRoot, 'proj');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+    const env = { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: path.join(fakeHome, '.config') };
+
+    const fetchImpl = mockFetch({
+      'https://raw.githubusercontent.com/org/market/main/.claude-plugin/marketplace.json': {
+        plugins: [
+          {
+            name: 'ext-pack',
+            description: 'External pack without skills array',
+            source: { source: 'github', repo: 'other/plugins', path: 'packages/pack' },
+          },
+          {
+            name: 'root-skill',
+            description: 'Direct SKILL.md plugin',
+            source: { source: 'github', repo: 'other/single' },
+          },
+        ],
+      },
+      'https://api.github.com/repos/other/plugins/git/trees/main?recursive=1': {
+        tree: [
+          { path: 'packages/pack/skills/alpha/SKILL.md', type: 'blob' },
+          { path: 'packages/pack/skills/beta/SKILL.md', type: 'blob' },
+        ],
+      },
+      'https://api.github.com/repos/other/single/git/trees/main?recursive=1': {
+        tree: [{ path: 'SKILL.md', type: 'blob' }],
+      },
+      'https://raw.githubusercontent.com/other/plugins/main/packages/pack/skills/alpha/SKILL.md':
+        '---\nname: alpha\ndescription: Alpha skill\n---\n# Alpha\n',
+      'https://raw.githubusercontent.com/other/single/main/SKILL.md':
+        '---\nname: root-skill\ndescription: Root skill\n---\n# Root\n',
+    });
+
+    try {
+      marketplaceAdd('org', 'org/market', { type: 'claude-skills', env });
+      const search = await marketplaceSearch('', { env, fetchImpl });
+      const ids = search.results.map((r) => r.id).sort();
+      assert.deepEqual(ids, ['skill/alpha', 'skill/beta', 'skill/root-skill']);
+
+      const instAlpha = await marketplaceInstall('org:alpha', { env, projectDir, fetchImpl });
+      assert.equal(instAlpha.id, 'skill/alpha');
+      assert.ok(fs.existsSync(path.join(projectDir, '.agents/skills/alpha/SKILL.md')));
+
+      const instRoot = await marketplaceInstall('org:root-skill', { env, projectDir, fetchImpl });
+      assert.equal(instRoot.id, 'skill/root-skill');
+      assert.ok(fs.existsSync(path.join(projectDir, '.agents/skills/root-skill/SKILL.md')));
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

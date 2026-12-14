@@ -5,15 +5,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { repoConnect, repoInfo, repoInit } from '../src/repo.mjs';
-import { getEntryPath, listEntries, listPresets, searchEntries, showEntry, showPreset } from '../src/catalog.mjs';
+import {
+  getEntryPath,
+  isStackCliShim,
+  listEntries,
+  listPresets,
+  searchEntries,
+  showEntry,
+  showPreset,
+  tryDelegateToStackCli,
+} from '../src/catalog.mjs';
 import {
   applyPreset,
   importEntry,
   initProject,
+  joinInside,
   removeEntry,
   statusProject,
   syncProject,
   updateProject,
+  validateGitRef,
 } from '../src/project.mjs';
 
 function makeTmpDir(prefix) {
@@ -36,6 +47,13 @@ describe('repo + catalog + project lifecycle', () => {
       assert.equal(initRepo.action, 'init');
       assert.ok(initRepo.commit.length >= 7);
       assert.equal(initRepo.connected, true);
+
+      // Verify desktop-compatible shim was generated and is NOT delegated to (prevents recursion)
+      const shimPath = path.join(stackDir, 'tools', 'stack', 'cli.mjs');
+      assert.ok(fs.existsSync(shimPath));
+      assert.ok(fs.readFileSync(shimPath, 'utf8').includes('@stack-cli-shim'));
+      assert.equal(isStackCliShim(shimPath), true);
+      assert.deepEqual(tryDelegateToStackCli(stackDir, ['list']), { delegated: false });
 
       // Add a component entry and commit it
       const compDir = path.join(stackDir, 'components', 'badge');
@@ -145,6 +163,73 @@ describe('repo + catalog + project lifecycle', () => {
       assert.equal(remSkill.removed, 'skill/starter');
       assert.equal(remSkill.kept.length, 0);
       assert.equal(fs.existsSync(path.join(projectDir, '.agents/skills/starter/SKILL.md')), false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects path traversal, symlink escapes, and unsafe git refs in project operations', () => {
+    const tmpRoot = makeTmpDir('stack-cli-sec-');
+    const fakeHome = path.join(tmpRoot, 'home');
+    const stackDir = path.join(tmpRoot, 'stack');
+    const projectDir = path.join(tmpRoot, 'proj');
+    const outsideDir = path.join(tmpRoot, 'outside');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const env = { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: path.join(fakeHome, '.config') };
+
+    try {
+      repoInit(stackDir, { env });
+      initProject(projectDir);
+
+      // joinInside direct checks
+      assert.throws(() => joinInside(projectDir, '../escaped'), /Unsafe path/);
+      assert.throws(() => joinInside(projectDir, '/etc/passwd'), /Unsafe path/);
+      assert.throws(() => joinInside(projectDir, 'a\\b'), /Unsafe path/);
+      assert.throws(() => joinInside(projectDir, 'a\0b'), /Unsafe path/);
+      assert.throws(() => joinInside(projectDir, ''), /Unsafe path/);
+
+      // Symlink escape check
+      fs.symlinkSync(outsideDir, path.join(projectDir, 'escape-link'), 'dir');
+      assert.throws(() => joinInside(projectDir, 'escape-link/pwn.txt'), /symlink.*escapes/i);
+
+      // importEntry rejects --to ../escaped and symlink escape
+      assert.throws(
+        () => importEntry(stackDir, projectDir, 'skill/starter', { to: '../escaped' }),
+        /Unsafe path/,
+      );
+      assert.throws(
+        () => importEntry(stackDir, projectDir, 'skill/starter', { to: 'escape-link/sub' }),
+        /symlink.*escapes/i,
+      );
+
+      // Malicious preset `to` is rejected
+      fs.writeFileSync(
+        path.join(stackDir, 'presets', 'evil.json'),
+        JSON.stringify({ name: 'evil', imports: [{ id: 'skill/starter', to: '../escaped' }] }),
+      );
+      assert.throws(() => applyPreset(stackDir, projectDir, 'evil'), /Unsafe path/);
+
+      // Unsafe --ref rejected
+      assert.throws(() => validateGitRef('--all'), /Invalid git ref/);
+      assert.throws(() => validateGitRef('HEAD@{0}'), /Invalid git ref/);
+      assert.throws(() => validateGitRef('a..b'), /Invalid git ref/);
+      assert.throws(() => validateGitRef('bad ref'), /Invalid git ref/);
+      assert.throws(
+        () => importEntry(stackDir, projectDir, 'skill/starter', { ref: '--all' }),
+        /Invalid git ref/,
+      );
+
+      // Tampered stack.toml with traversal in imp.path / files[] is rejected by update/remove/sync
+      fs.writeFileSync(
+        path.join(projectDir, 'stack.toml'),
+        `[[imports]]\nid = "skill/starter"\npath = "../escaped"\ncommit = ""\nsource = "stack"\nfiles = ["SKILL.md"]\n`,
+      );
+      assert.throws(() => statusProject(stackDir, projectDir), /Unsafe path/);
+      assert.throws(() => updateProject(stackDir, projectDir), /Unsafe path/);
+      assert.throws(() => syncProject(stackDir, projectDir), /Unsafe path/);
+      assert.throws(() => removeEntry(stackDir, projectDir, 'skill/starter'), /Unsafe path/);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

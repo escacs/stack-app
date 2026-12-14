@@ -32,5 +32,8 @@
     "shadcn",
     "claude"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT"
 }

@@ -10,6 +10,7 @@ import {
   parseThreadActionJson,
   parseThreadListJson,
   parseWorktreeListPorcelain,
+  validateCliValue,
 } from '../src/t3.mjs';
 
 describe('t3.mjs argument building & JSON parsing', () => {
@@ -56,11 +57,38 @@ describe('t3.mjs argument building & JSON parsing', () => {
     assert.deepEqual(buildT3RegisterArgs('/repo/app', { title: 'App' }), [
       'project',
       'add',
-      '--json',
       '--title',
       'App',
       '/repo/app',
     ]);
+  });
+
+  it('rejects flag injection on CLI values and --branch without --worktree', () => {
+    assert.throws(() => validateCliValue('provider', '-x'), /must not start with "-"/);
+    assert.throws(() => validateCliValue('model', '--evil'), /must not start with "-"/);
+    assert.throws(() => validateCliValue('title', 'bad\0title'), /NUL/);
+    assert.throws(() => validateCliValue('title', 'bad\ntitle'), /newline/);
+
+    assert.throws(
+      () => buildT3StartArgs('/repo/app', { provider: '-x' }),
+      /Invalid --provider/,
+    );
+    assert.throws(
+      () => buildT3StartArgs('/repo/app', { model: '--evil' }),
+      /Invalid --model/,
+    );
+    assert.throws(
+      () => buildT3StartArgs('/repo/app', { title: '-bad-title' }),
+      /Invalid --title/,
+    );
+    assert.throws(
+      () => buildT3RegisterArgs('/repo/app', { title: '--bad' }),
+      /Invalid --title/,
+    );
+    assert.throws(
+      () => buildT3StartArgs('/repo/app', { branch: 'feat/foo' }),
+      /--branch requires --worktree/,
+    );
   });
 
   it('parses git worktree porcelain output and t3 thread JSON', () => {
