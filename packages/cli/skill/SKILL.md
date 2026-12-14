@@ -63,6 +63,7 @@ stack auth admins remove <user-or-@org/team> [--stack <dir>] --json
 ```
 - Reads `stack-admins.json` in the stack repository root (`{ version: 1, admins: [...], publish: "pr" | "push" }`).
 - Resolves role (`admin`, `local-owner`, or `member`) via GitHub CLI (`gh`) permissions or local checkout writability.
+- Pass `--stack <dir>` on any command to target a specific stack checkout without changing global config, or run `stack repo connect <dir>` after `stack repo init <dir>` to make it active.
 
 ### External Marketplaces (Claude Skills, shadcn/ui, GitHub)
 ```bash
