@@ -20,12 +20,15 @@ import {
   importEntry,
   initProject,
   joinInside,
+  refreshGitignore,
   removeEntry,
+  restoreProject,
   statusProject,
   syncProject,
   updateProject,
   validateGitRef,
 } from '../src/project.mjs';
+import { parseStackToml } from '../src/toml.mjs';
 
 function makeTmpDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -230,6 +233,53 @@ describe('repo + catalog + project lifecycle', () => {
       assert.throws(() => updateProject(stackDir, projectDir), /Unsafe path/);
       assert.throws(() => syncProject(stackDir, projectDir), /Unsafe path/);
       assert.throws(() => removeEntry(stackDir, projectDir, 'skill/starter'), /Unsafe path/);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves edits across plural/singular ids, missing baselines, and supports restore & gitignore', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-cli-interop-'));
+    try {
+      const stackDir = path.join(tmpRoot, 'my-stack');
+      const projectDir = path.join(tmpRoot, 'my-project');
+      fs.mkdirSync(projectDir, { recursive: true });
+      repoInit(stackDir, { connect: false, env: { HOME: tmpRoot } });
+
+      // Plural alias `skills/starter` resolves cleanly
+      const imp = importEntry(stackDir, projectDir, 'skills/starter');
+      assert.equal(imp.imported.length, 1);
+
+      // Edit imported file locally
+      const skillFile = path.join(projectDir, '.agents', 'skills', 'starter', 'SKILL.md');
+      fs.appendFileSync(skillFile, '\n<!-- local edit -->\n');
+
+      // Simulate a stack.toml written with plural id & no stored hashes (and entry gone upstream)
+      fs.writeFileSync(
+        path.join(projectDir, 'stack.toml'),
+        `[[imports]]\nid = "skills/nonexistent"\npath = ".agents/skills/starter"\ncommit = ""\nsource = "stack"\nfiles = ["SKILL.md"]\n`,
+      );
+      const rm = removeEntry(stackDir, projectDir, 'skills/nonexistent');
+      assert.equal(rm.kept.length, 1, 'must keep files when no baseline exists without --force');
+      assert.ok(fs.existsSync(skillFile), 'edited file must remain on disk');
+
+      // Re-import and verify restore + gitignore
+      fs.unlinkSync(skillFile);
+      importEntry(stackDir, projectDir, 'skills/starter');
+      fs.writeFileSync(skillFile, 'modified');
+      const restored = restoreProject(stackDir, projectDir, 'skills/starter');
+      assert.equal(restored.command, 'restore');
+      assert.ok(restored.restored.length >= 1);
+      assert.notEqual(fs.readFileSync(skillFile, 'utf8'), 'modified');
+
+      const gi = refreshGitignore(projectDir);
+      assert.equal(gi.command, 'gitignore');
+
+      // Malformed TOML inline table (JSON colon instead of '=') fails loudly
+      assert.throws(
+        () => parseStackToml('[[imports]]\nid = "skills/a"\nhashes = {"SKILL.md":"abc"}\n'),
+        /Malformed TOML inline table/,
+      );
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

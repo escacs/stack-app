@@ -946,6 +946,24 @@ function readLock(projectDir) {
     if (eq === -1) continue;
     const k = line.slice(0, eq).trim();
     const v = line.slice(eq + 1).trim();
+    if (k === 'hashes' && v.startsWith('{') && v.endsWith('}')) {
+      const inner = v.slice(1, -1).trim();
+      const map = {};
+      if (inner) {
+        for (const pair of inner.split(',')) {
+          const idx = pair.indexOf('=');
+          if (idx !== -1) {
+            try {
+              map[String(JSON.parse(pair.slice(0, idx).trim()))] = String(JSON.parse(pair.slice(idx + 1).trim()));
+            } catch {}
+          }
+        }
+      }
+      if (Object.keys(map).length > 0 || inner === '') {
+        cur.hashes = map;
+        continue;
+      }
+    }
     try {
       const parsed = JSON.parse(v);
       if (k === 'id' || k === 'path' || k === 'commit') cur[k] = String(parsed);
@@ -956,6 +974,12 @@ function readLock(projectDir) {
   return { exists: true, imports: imports.filter((x) => x.id) };
 }
 
+function formatTomlInlineTable(obj) {
+  const entries = Object.entries(obj || {});
+  if (entries.length === 0) return '{}';
+  return `{ ${entries.map(([k, v]) => `${JSON.stringify(String(k))} = ${JSON.stringify(String(v))}`).join(', ')} }`;
+}
+
 function writeLock(projectDir, imports) {
   const lines = ['# Managed by stack', 'version = 1', ''];
   for (const row of imports) {
@@ -964,7 +988,7 @@ function writeLock(projectDir, imports) {
     lines.push(`path = ${JSON.stringify(row.path)}`);
     lines.push(`commit = ${JSON.stringify(row.commit || '')}`);
     lines.push(`files = ${JSON.stringify(row.files || [])}`);
-    lines.push(`hashes = ${JSON.stringify(row.hashes || {})}`);
+    lines.push(`hashes = ${formatTomlInlineTable(row.hashes || {})}`);
     lines.push('');
   }
   fs.mkdirSync(projectDir, { recursive: true });

@@ -200,7 +200,9 @@ function parseValue(raw) {
       const t = pair.trim();
       if (!t) continue;
       const eq = findTopLevelEquals(t);
-      if (eq === -1) continue;
+      if (eq === -1) {
+        throw new Error(`Malformed TOML inline table entry (missing "="): ${t}`);
+      }
       const k = parseKey(t.slice(0, eq));
       const val = parseValue(t.slice(eq + 1));
       obj[k] = val;

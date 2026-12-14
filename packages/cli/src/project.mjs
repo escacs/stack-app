@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { getGitHead, runGit } from './config.mjs';
-import { findEntry, loadCatalog, showPreset, walkFiles } from './catalog.mjs';
+import { findEntry, loadCatalog, normalizeEntryId, showPreset, walkFiles } from './catalog.mjs';
 import { parseStackToml, serializeToml } from './toml.mjs';
 
 const GITIGNORE_START = '# >>> stack managed >>>';
@@ -497,13 +497,19 @@ export function importEntry(stackPath, projectDir, id, opts = {}) {
   };
 }
 
+function lookupCatalogEntry(catalogById, id) {
+  if (!id) return undefined;
+  return catalogById.get(id) || catalogById.get(normalizeEntryId(id));
+}
+
 function checkImportRow(stackPath, projectDir, imp, catalogById) {
-  const entry = catalogById.get(imp.id);
+  const entry = lookupCatalogEntry(catalogById, imp.id);
   const isExternal = imp.source && imp.source !== 'stack';
   const gone = !isExternal && !entry;
 
   const missing = [];
   const local = [];
+  const noBaseline = [];
   const upstream = [];
 
   const destBase = joinInside(projectDir, imp.path);
@@ -530,7 +536,9 @@ function checkImportRow(stackPath, projectDir, imp, catalogById) {
       if (fs.existsSync(curSrc)) baselineHash = sha256File(curSrc);
     }
 
-    if (baselineHash && diskHash !== baselineHash) {
+    if (!baselineHash) {
+      noBaseline.push(rel);
+    } else if (diskHash !== baselineHash) {
       local.push(rel);
     }
 
@@ -568,6 +576,7 @@ function checkImportRow(stackPath, projectDir, imp, catalogById) {
     path: imp.path,
     commit: imp.commit || '',
     local,
+    noBaseline,
     upstream,
     missing,
     state,
@@ -625,7 +634,7 @@ export function updateProject(stackPath, projectDir, targetId = null, opts = {})
       continue;
     }
 
-    const entry = catalogById.get(imp.id);
+    const entry = lookupCatalogEntry(catalogById, imp.id);
     if (!entry) {
       skipped.push(imp.id);
       continue;
@@ -714,14 +723,15 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
   const force = Boolean(opts.force);
 
   const manifest = readProjectManifest(absProject);
-  const idx = manifest.imports.findIndex((i) => i.id === id);
+  const normId = normalizeEntryId(id);
+  const idx = manifest.imports.findIndex((i) => i.id === id || normalizeEntryId(i.id) === normId);
   if (idx === -1) {
     throw new Error(`Entry is not imported in this project: ${id}`);
   }
 
   const imp = manifest.imports[idx];
   const requiredBy = manifest.imports
-    .filter((other) => other.id !== id && other.required_by === id)
+    .filter((other) => other.id !== imp.id && other.required_by === imp.id)
     .map((other) => other.id);
 
   const { entries } = stackPath ? loadCatalog(stackPath) : { entries: [] };
@@ -737,7 +747,7 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
     joinInside(destBase, rel);
     const full = joinInside(absProject, `${cleanImpPath}/${rel}`);
     if (!fs.existsSync(full)) continue;
-    const isEdited = row.local.includes(rel);
+    const isEdited = row.local.includes(rel) || (row.noBaseline && row.noBaseline.includes(rel));
     if (isEdited && !force) {
       kept.push(`${imp.path}/${rel}`);
       continue;
@@ -749,7 +759,7 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
   pruneEmptyDirs(destBase, absProject);
 
   // Remove skill symlink if present
-  if (imp.id.startsWith('skill/')) {
+  if (imp.id.startsWith('skill/') || imp.id.startsWith('skills/')) {
     const skillName = imp.id.split('/').slice(1).join('/');
     const linkPath = joinInside(absProject, `.claude/skills/${skillName}`);
     try {
@@ -765,7 +775,7 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
   writeProjectManifest(absProject, manifest);
 
   const managedIgnorePaths = manifest.imports
-    .filter((i) => i.id.startsWith('skill/'))
+    .filter((i) => i.id.startsWith('skill/') || i.id.startsWith('skills/'))
     .map((i) => `.claude/skills/${i.id.split('/').slice(1).join('/')}`);
   const gitignore = updateGitignoreManagedBlock(absProject, managedIgnorePaths);
   updateAgentDocsSnippet(absProject, manifest.imports);
@@ -819,7 +829,7 @@ export function syncProject(stackPath, projectDir, opts = {}) {
       skipped.push(imp.id);
       continue;
     }
-    const entry = catalogById.get(imp.id);
+    const entry = lookupCatalogEntry(catalogById, imp.id);
     if (!entry) {
       skipped.push(imp.id);
       continue;
@@ -881,6 +891,54 @@ export function syncProject(stackPath, projectDir, opts = {}) {
   };
   if (dryRun) result.dryRun = true;
   return result;
+}
+
+export function restoreProject(stackPath, projectDir, id, opts = {}) {
+  const absProject = path.resolve(projectDir || process.cwd());
+  if (!id) {
+    return syncProject(stackPath, absProject, { ...opts, restore: true });
+  }
+  const normId = normalizeEntryId(id);
+  const manifest = readProjectManifest(absProject);
+  const imp = manifest.imports.find((i) => i.id === id || normalizeEntryId(i.id) === normId);
+  if (!imp) {
+    throw new Error(`Entry is not imported in this project: ${id}`);
+  }
+  const { entries } = stackPath ? loadCatalog(stackPath) : { entries: [] };
+  const catalogById = new Map(entries.map((e) => [e.id, e]));
+  const entry = lookupCatalogEntry(catalogById, imp.id);
+  if (!entry) {
+    throw new Error(`Entry not found in stack catalog: ${id}`);
+  }
+  const dryRun = Boolean(opts.dryRun);
+  const destBase = joinInside(absProject, imp.path);
+  const cleanImpPath = imp.path.replace(/\/+$/, '');
+  const restored = [];
+  for (const f of entry._fileList) {
+    const rel = typeof f === 'string' ? f : f.path;
+    joinInside(destBase, rel);
+    const dst = joinInside(absProject, `${cleanImpPath}/${rel}`);
+    const src = path.join(entry._dir, rel);
+    if (!fs.existsSync(src)) continue;
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+    restored.push(`${cleanImpPath}/${rel}`);
+  }
+  const out = { command: 'restore', id: imp.id, restored, kept: [], skipped: [] };
+  if (dryRun) out.dryRun = true;
+  return out;
+}
+
+export function refreshGitignore(projectDir) {
+  const absProject = path.resolve(projectDir || process.cwd());
+  const manifest = readProjectManifest(absProject);
+  const managedIgnorePaths = manifest.imports
+    .filter((i) => i.id.startsWith('skill/') || i.id.startsWith('skills/'))
+    .map((i) => `.claude/skills/${i.id.split('/').slice(1).join('/')}`);
+  const gitignore = updateGitignoreManagedBlock(absProject, managedIgnorePaths);
+  return { command: 'gitignore', gitignore };
 }
 
 export function applyPreset(stackPath, projectDir, presetName, opts = {}) {
