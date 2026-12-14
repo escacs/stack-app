@@ -17,33 +17,92 @@
         avatarUrl: null,
         role: "local-owner",
         publishMode: "push",
-        admins: ["vikas"],
         source: "local-owner",
         repoSlug: null,
+        defaultBranch: "main",
+        defaultBranchProtected: false,
+        requiresPullRequest: false,
+        requiredApprovals: 0,
+        enforceAdmins: false,
+        allowForking: false,
+        archived: false,
+        canPushDirect: true,
+        canOpenPr: false,
+        canMerge: true,
+        canManageSettings: true,
+        recommendedWorkflow: "direct-push",
       }
-    : flags.includes("member")
+    : flags.includes("readonly")
       ? {
           signedIn: true,
-          login: "alex",
-          name: "Alex",
-          avatarUrl: "https://avatars.githubusercontent.com/u/2?v=4",
-          role: "member",
+          login: "guest",
+          name: "Guest",
+          avatarUrl: "https://avatars.githubusercontent.com/u/3?v=4",
+          role: "reader",
           publishMode: "pr",
-          admins: ["vikas", "@escacs/core"],
           source: "github",
           repoSlug: "escacs/stack",
+          defaultBranch: "main",
+          defaultBranchProtected: true,
+          requiresPullRequest: true,
+          requiredApprovals: 1,
+          enforceAdmins: false,
+          allowForking: false,
+          archived: false,
+          canPushDirect: false,
+          canOpenPr: false,
+          canMerge: false,
+          canManageSettings: false,
+          recommendedWorkflow: "read-only",
         }
-      : {
-          signedIn: true,
-          login: "vikas",
-          name: "Vikas",
-          avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
-          role: "admin",
-          publishMode: "pr",
-          admins: ["vikas", "@escacs/core"],
-          source: "github",
-          repoSlug: "escacs/stack",
-        };
+      : flags.includes("member")
+        ? {
+            signedIn: true,
+            login: "alex",
+            name: "Alex",
+            avatarUrl: "https://avatars.githubusercontent.com/u/2?v=4",
+            role: "contributor",
+            publishMode: "pr",
+            source: "github",
+            repoSlug: "escacs/stack",
+            defaultBranch: "main",
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: false,
+            canOpenPr: true,
+            canMerge: false,
+            canManageSettings: false,
+            recommendedWorkflow: "pull-request",
+          }
+        : {
+            signedIn: true,
+            login: "vikas",
+            name: "Vikas",
+            avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
+            role: "admin",
+            publishMode: "pr",
+            source: "github",
+            repoSlug: "escacs/stack",
+            defaultBranch: "main",
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: true,
+            canOpenPr: true,
+            canMerge: true,
+            canManageSettings: true,
+            recommendedWorkflow: "pull-request",
+          };
+
+  const canContribute = () =>
+    (authState.canPushDirect || authState.canOpenPr) && authState.recommendedWorkflow !== "read-only";
 
   const FULL = "b51359bfffffffffffffffffffffffffffffffff";
 
@@ -227,21 +286,12 @@
         gitignore: "unchanged",
       }),
     auth_status: async () => structuredClone(authState),
-    repo_manage_admins: async ({ action, target, publishMode } = {}) => {
-      if (authState.role === "member") throw "Forbidden: admin role required";
-      if (action === "add" && target) {
-        if (!authState.admins.includes(target)) authState.admins.push(target);
-      } else if (action === "remove" && target) {
-        authState.admins = authState.admins.filter((a) => a !== target);
-      } else if (action === "set-publish" && (publishMode === "pr" || publishMode === "push")) {
-        authState.publishMode = publishMode;
-      } else {
-        throw `invalid admin action: ${action}`;
-      }
-      return structuredClone(authState);
+    repo_manage_admins: async () => {
+      if (!authState.canManageSettings) throw "Forbidden: admin or maintainer role required";
+      throw "Permissions are managed by GitHub repository settings and branch protection rules.";
     },
     repo_curate_entry: async ({ source, kind, name, summary, tags } = {}) => {
-      if (authState.role === "member") throw "Forbidden: admin role required";
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       const resolvedKind = kind || "skill";
       const resolvedName = name || String(source || "entry").split("/").pop();
       return json({
@@ -256,7 +306,7 @@
       });
     },
     repo_update_entry: async ({ id, summary, tags, status } = {}) => {
-      if (authState.role === "member") throw "Forbidden: admin role required";
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({
         command: "repo",
         action: "update-entry",
@@ -267,7 +317,7 @@
       });
     },
     repo_remove_entry: async ({ id } = {}) => {
-      if (authState.role === "member") throw "Forbidden: admin role required";
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({
         command: "repo",
         action: "remove-entry",

@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { getGitRemoteUrl, resolveStackPath } from './config.mjs';
+import { getGitRemoteUrl, resolveStackPath, runGit } from './config.mjs';
 
-const VALID_ROLES = new Set(['admin', 'member', 'local-owner']);
-const PRINCIPAL_RE = /^@?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/;
+const VALID_ROLES = new Set(['admin', 'maintainer', 'contributor', 'reader', 'local-owner']);
+const VALID_WORKFLOWS = new Set(['direct-push', 'pull-request', 'fork-pr', 'read-only']);
 
 export function parseGitHubOwnerRepo(remoteUrl) {
   if (!remoteUrl || typeof remoteUrl !== 'string') return null;
@@ -17,46 +17,7 @@ export function parseGitHubOwnerRepo(remoteUrl) {
   return null;
 }
 
-export function readStackAdmins(stackPath) {
-  const filePath = stackPath ? path.join(stackPath, 'stack-admins.json') : null;
-  if (!filePath || !fs.existsSync(filePath)) {
-    return {
-      version: 1,
-      admins: [],
-      publish: 'push',
-      exists: false,
-      path: filePath,
-    };
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { version: 1, admins: [], publish: 'push', exists: true, path: filePath };
-    }
-    return {
-      version: Number(parsed.version) || 1,
-      admins: Array.isArray(parsed.admins) ? parsed.admins.map(String).filter(Boolean) : [],
-      publish: parsed.publish === 'pr' ? 'pr' : 'push',
-      exists: true,
-      path: filePath,
-    };
-  } catch {
-    return { version: 1, admins: [], publish: 'push', exists: true, path: filePath };
-  }
-}
-
-export function writeStackAdmins(stackPath, config) {
-  const filePath = path.join(stackPath, 'stack-admins.json');
-  const payload = {
-    version: 1,
-    admins: Array.isArray(config.admins) ? config.admins.map(String).filter(Boolean) : [],
-    publish: config.publish === 'pr' ? 'pr' : 'push',
-  };
-  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-  return { ...payload, exists: true, path: filePath };
-}
-
-function runGh(args, opts = {}) {
+function defaultRunGh(args, opts = {}) {
   try {
     const out = execFileSync('gh', args, {
       encoding: 'utf8',
@@ -94,25 +55,266 @@ function getLocalUsername(env) {
   }
 }
 
-function isListedAdmin(login, admins) {
-  if (!login || !Array.isArray(admins)) return false;
-  const cleanLogin = String(login).replace(/^@/, '').toLowerCase();
-  return admins.some((a) => String(a).replace(/^@/, '').toLowerCase() === cleanLogin);
-}
-
-export function isAdminRole(role) {
-  return role === 'admin' || role === 'local-owner';
+function detectLocalDefaultBranch(stackPath) {
+  if (!stackPath) return null;
+  const originHead = runGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], stackPath);
+  if (originHead.ok && originHead.stdout) {
+    return originHead.stdout.replace(/^origin\//, '').trim() || null;
+  }
+  const head = runGit(['symbolic-ref', '--short', 'HEAD'], stackPath);
+  if (head.ok && head.stdout) {
+    return head.stdout.trim() || null;
+  }
+  return null;
 }
 
 /**
- * Resolves the caller's identity and authorization role for a stack repository.
+ * Inspect classic branch protection (`GET /repos/<o>/<r>/branches/<b>/protection`)
+ * and/or repository rulesets (`GET /repos/<o>/<r>/rules/branches/<b>`).
+ */
+export function parseBranchProtection(protection, rules) {
+  let defaultBranchProtected = false;
+  let requiresPullRequest = false;
+  let requiredApprovals = 0;
+  let enforceAdmins = false;
+
+  if (protection && typeof protection === 'object' && !Array.isArray(protection)) {
+    defaultBranchProtected = true;
+    const prReviews = protection.required_pull_request_reviews;
+    if (prReviews && typeof prReviews === 'object') {
+      requiresPullRequest = true;
+      const count = Number(prReviews.required_approving_review_count);
+      if (Number.isFinite(count) && count > 0) {
+        requiredApprovals = count;
+      }
+    }
+    if (protection.enforce_admins && typeof protection.enforce_admins === 'object') {
+      enforceAdmins = Boolean(protection.enforce_admins.enabled);
+    }
+  }
+
+  if (Array.isArray(rules) && rules.length > 0) {
+    for (const rule of rules) {
+      if (!rule || typeof rule !== 'object') continue;
+      const type = String(rule.type || '');
+      if (type === 'pull_request') {
+        defaultBranchProtected = true;
+        requiresPullRequest = true;
+        const count = Number(rule.parameters?.required_approving_review_count);
+        if (Number.isFinite(count) && count > requiredApprovals) {
+          requiredApprovals = count;
+        }
+      } else if (type === 'non_fast_forward' || type === 'update' || type === 'deletion' || type === 'required_status_checks') {
+        defaultBranchProtected = true;
+      }
+    }
+  }
+
+  return {
+    defaultBranchProtected,
+    requiresPullRequest,
+    requiredApprovals,
+    enforceAdmins,
+  };
+}
+
+/**
+ * Pure GitHub-native permissions resolver.
+ * Computes role, source, capabilities, recommendedWorkflow, and publishMode.
+ */
+export function resolveGitHubAccess({
+  hasGithubRemote = false,
+  signedIn = false,
+  repoMeta = null,
+  branchProtection = null,
+  branchRules = null,
+  localDefaultBranch = null,
+  stackWritable = false,
+} = {}) {
+  if (hasGithubRemote && signedIn && repoMeta && typeof repoMeta === 'object') {
+    const perms = repoMeta.permissions || {};
+    const admin = Boolean(perms.admin);
+    const maintain = Boolean(perms.maintain);
+    const push = Boolean(perms.push);
+    const archived = Boolean(repoMeta.archived);
+    const allowForking = Boolean(repoMeta.allow_forking);
+    const defaultBranch = repoMeta.default_branch ? String(repoMeta.default_branch) : localDefaultBranch;
+
+    const {
+      defaultBranchProtected,
+      requiresPullRequest,
+      requiredApprovals,
+      enforceAdmins,
+    } = parseBranchProtection(branchProtection, branchRules);
+
+    let role = 'reader';
+    let roleReason = 'github-read';
+    if (admin) {
+      role = 'admin';
+      roleReason = 'github-admin';
+    } else if (maintain) {
+      role = 'maintainer';
+      roleReason = 'github-maintain';
+    } else if (push) {
+      role = 'contributor';
+      roleReason = 'github-push';
+    }
+
+    const canPushDirect = !archived && (admin || maintain || push) && (!defaultBranchProtected || (admin && !enforceAdmins));
+    const canOpenPr = !archived && (admin || maintain || push || allowForking);
+    const canMerge = !archived && (admin || maintain || (push && !requiresPullRequest));
+    const canManageSettings = admin || maintain;
+
+    let recommendedWorkflow;
+    if (archived) {
+      recommendedWorkflow = 'read-only';
+    } else if (canPushDirect && !requiresPullRequest) {
+      recommendedWorkflow = 'direct-push';
+    } else if (admin || maintain || push) {
+      recommendedWorkflow = 'pull-request';
+    } else if (allowForking) {
+      recommendedWorkflow = 'fork-pr';
+    } else {
+      recommendedWorkflow = 'read-only';
+    }
+
+    return {
+      role,
+      roleReason,
+      source: 'github',
+      defaultBranch: defaultBranch || null,
+      defaultBranchProtected,
+      requiresPullRequest,
+      requiredApprovals,
+      enforceAdmins,
+      allowForking,
+      archived,
+      canPushDirect,
+      canOpenPr,
+      canMerge,
+      canManageSettings,
+      recommendedWorkflow,
+      publishMode: recommendedWorkflow === 'direct-push' ? 'push' : 'pr',
+    };
+  }
+
+  // Local-only or offline fallback
+  const source = !hasGithubRemote && stackWritable ? 'local-owner' : 'offline';
+  if (stackWritable) {
+    return {
+      role: 'local-owner',
+      roleReason: hasGithubRemote ? 'offline-local-writable' : 'local-writable',
+      source,
+      defaultBranch: localDefaultBranch || null,
+      defaultBranchProtected: false,
+      requiresPullRequest: false,
+      requiredApprovals: 0,
+      enforceAdmins: false,
+      allowForking: false,
+      archived: false,
+      canPushDirect: true,
+      canOpenPr: false,
+      canMerge: true,
+      canManageSettings: true,
+      recommendedWorkflow: 'direct-push',
+      publishMode: 'push',
+    };
+  }
+
+  return {
+    role: 'reader',
+    roleReason: hasGithubRemote ? 'offline-read-only' : 'local-read-only',
+    source: 'offline',
+    defaultBranch: localDefaultBranch || null,
+    defaultBranchProtected: false,
+    requiresPullRequest: false,
+    requiredApprovals: 0,
+    enforceAdmins: false,
+    allowForking: false,
+    archived: false,
+    canPushDirect: false,
+    canOpenPr: false,
+    canMerge: false,
+    canManageSettings: false,
+    recommendedWorkflow: 'read-only',
+    publishMode: 'pr',
+  };
+}
+
+function applyTestOverrides(access, env) {
+  const next = { ...access };
+  const forcedRole = env.STACK_FORCE_ROLE ? String(env.STACK_FORCE_ROLE).trim().toLowerCase() : '';
+  if (forcedRole && VALID_ROLES.has(forcedRole)) {
+    next.role = forcedRole;
+    next.roleReason = 'STACK_FORCE_ROLE';
+    if (forcedRole === 'admin' || forcedRole === 'maintainer') {
+      next.canPushDirect = true;
+      next.canOpenPr = true;
+      next.canMerge = true;
+      next.canManageSettings = true;
+      next.recommendedWorkflow = 'direct-push';
+    } else if (forcedRole === 'contributor') {
+      next.canPushDirect = false;
+      next.canOpenPr = true;
+      next.canMerge = false;
+      next.canManageSettings = false;
+      next.defaultBranchProtected = true;
+      next.requiresPullRequest = true;
+      next.recommendedWorkflow = 'pull-request';
+    } else if (forcedRole === 'reader') {
+      next.canPushDirect = false;
+      next.canOpenPr = false;
+      next.canMerge = false;
+      next.canManageSettings = false;
+      next.recommendedWorkflow = 'read-only';
+    } else if (forcedRole === 'local-owner') {
+      next.canPushDirect = true;
+      next.canOpenPr = false;
+      next.canMerge = true;
+      next.canManageSettings = true;
+      next.recommendedWorkflow = 'direct-push';
+    }
+  }
+
+  const forcedWorkflow = env.STACK_FORCE_WORKFLOW ? String(env.STACK_FORCE_WORKFLOW).trim().toLowerCase() : '';
+  if (forcedWorkflow && VALID_WORKFLOWS.has(forcedWorkflow)) {
+    next.recommendedWorkflow = forcedWorkflow;
+    next.roleReason = forcedRole ? `${next.roleReason}+STACK_FORCE_WORKFLOW` : 'STACK_FORCE_WORKFLOW';
+    if (forcedWorkflow === 'direct-push') {
+      next.canPushDirect = true;
+      next.requiresPullRequest = false;
+    } else if (forcedWorkflow === 'pull-request') {
+      next.canPushDirect = false;
+      next.canOpenPr = true;
+      next.defaultBranchProtected = true;
+      next.requiresPullRequest = true;
+    } else if (forcedWorkflow === 'fork-pr') {
+      next.canPushDirect = false;
+      next.canOpenPr = true;
+      next.allowForking = true;
+    } else if (forcedWorkflow === 'read-only') {
+      next.canPushDirect = false;
+      next.canOpenPr = false;
+      next.canMerge = false;
+    }
+  }
+
+  next.publishMode = next.recommendedWorkflow === 'direct-push' ? 'push' : 'pr';
+  return next;
+}
+
+/**
+ * Resolves the caller's GitHub identity, repository permissions, branch protection /
+ * rulesets, and derived capabilities for a stack repository.
  */
 export function resolveAuth(stackPath, opts = {}) {
   const env = opts.env || process.env;
+  const runGh = opts.runGh || defaultRunGh;
   const offline = env.STACK_OFFLINE === '1' || env.STACK_OFFLINE === 'true';
-  const adminsConfig = readStackAdmins(stackPath);
   const remote = stackPath ? getGitRemoteUrl(stackPath) : null;
-  const ghRepo = parseGitHubOwnerRepo(remote);
+  const repoSlug = parseGitHubOwnerRepo(remote);
+  const hasGithubRemote = Boolean(repoSlug);
+  const localDefaultBranch = detectLocalDefaultBranch(stackPath);
 
   let user = {
     login: getLocalUsername(env),
@@ -120,7 +322,7 @@ export function resolveAuth(stackPath, opts = {}) {
     avatarUrl: null,
     source: 'local',
   };
-  let ghSignedIn = false;
+  let signedIn = false;
 
   if (env.STACK_FORCE_USER && env.STACK_FORCE_USER.trim()) {
     const forced = env.STACK_FORCE_USER.trim();
@@ -130,102 +332,146 @@ export function resolveAuth(stackPath, opts = {}) {
       avatarUrl: null,
       source: 'env',
     };
-    ghSignedIn = !offline;
+    signedIn = !offline;
   } else if (!offline) {
-    const statusRes = runGh(['auth', 'status'], { env, timeout: 4000 });
-    if (statusRes.ok) {
-      const userRes = runGh(['api', 'user'], { env, timeout: 5000 });
-      if (userRes.ok && userRes.stdout) {
-        try {
-          const parsed = JSON.parse(userRes.stdout);
-          if (parsed && parsed.login) {
-            user = {
-              login: String(parsed.login),
-              name: parsed.name ? String(parsed.name) : null,
-              avatarUrl: parsed.avatar_url ? String(parsed.avatar_url) : null,
-              source: 'gh',
-            };
-            ghSignedIn = true;
-          }
-        } catch {
-          // ignore malformed JSON
-        }
-      }
-    }
-  }
-
-  let role = 'member';
-  let roleReason = 'default';
-
-  const forcedRole = env.STACK_FORCE_ROLE ? String(env.STACK_FORCE_ROLE).trim().toLowerCase() : '';
-  if (forcedRole && VALID_ROLES.has(forcedRole)) {
-    role = forcedRole;
-    roleReason = 'STACK_FORCE_ROLE';
-  } else if (ghRepo && ghSignedIn && !offline) {
-    const permRes = runGh(['api', `repos/${ghRepo}`, '--jq', '.permissions'], { env, timeout: 5000 });
-    if (permRes.ok && permRes.stdout) {
+    const userRes = runGh(['api', 'user', '--jq', '{login,name,avatar_url}'], { env, timeout: 5000 });
+    if (userRes.ok && userRes.stdout) {
       try {
-        const perms = JSON.parse(permRes.stdout);
-        if (perms && (perms.admin || perms.maintain)) {
-          role = 'admin';
-          roleReason = perms.admin ? 'github-admin' : 'github-maintain';
-        } else if (perms && perms.push && isListedAdmin(user.login, adminsConfig.admins)) {
-          role = 'admin';
-          roleReason = 'github-push+stack-admins';
-        } else {
-          role = 'member';
-          roleReason = 'github-permissions';
+        const parsed = JSON.parse(userRes.stdout);
+        if (parsed && parsed.login) {
+          user = {
+            login: String(parsed.login),
+            name: parsed.name ? String(parsed.name) : null,
+            avatarUrl: parsed.avatar_url ? String(parsed.avatar_url) : null,
+            source: 'gh',
+          };
+          signedIn = true;
         }
       } catch {
-        role = 'member';
-        roleReason = 'github-permissions-unavailable';
+        // ignore malformed JSON
       }
-    } else if (isWritableDir(stackPath)) {
-      role = 'local-owner';
-      roleReason = 'local-writable';
-    } else {
-      role = 'member';
-      roleReason = 'github-permissions-unavailable';
     }
-  } else if (isWritableDir(stackPath)) {
-    role = 'local-owner';
-    roleReason = 'local-writable';
-  } else {
-    role = 'member';
-    roleReason = stackPath ? 'read-only' : 'no-stack-repo';
   }
 
+  let repoMeta = null;
+  let branchProtection = null;
+  let branchRules = null;
+
+  if (hasGithubRemote && signedIn && !offline) {
+    const repoRes = runGh(['api', `repos/${repoSlug}`], { env, timeout: 5000 });
+    if (repoRes.ok && repoRes.stdout) {
+      try {
+        const parsed = JSON.parse(repoRes.stdout);
+        if (parsed && typeof parsed === 'object') {
+          repoMeta = parsed;
+          const branch = parsed.default_branch ? String(parsed.default_branch) : localDefaultBranch;
+          if (branch) {
+            const protRes = runGh(
+              ['api', `repos/${repoSlug}/branches/${encodeURIComponent(branch)}/protection`],
+              { env, timeout: 5000 },
+            );
+            if (protRes.ok && protRes.stdout) {
+              try {
+                branchProtection = JSON.parse(protRes.stdout);
+              } catch {
+                branchProtection = null;
+              }
+            } else {
+              // 404/403 (e.g. org uses Repository Rulesets or caller is non-admin):
+              // probe branch rulesets which are readable by anyone with read access.
+              const rulesRes = runGh(
+                ['api', `repos/${repoSlug}/rules/branches/${encodeURIComponent(branch)}`],
+                { env, timeout: 5000 },
+              );
+              if (rulesRes.ok && rulesRes.stdout) {
+                try {
+                  const parsedRules = JSON.parse(rulesRes.stdout);
+                  if (Array.isArray(parsedRules)) {
+                    branchRules = parsedRules;
+                  }
+                } catch {
+                  branchRules = null;
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        repoMeta = null;
+      }
+    }
+  }
+
+  const stackWritable = isWritableDir(stackPath);
+  const baseAccess = resolveGitHubAccess({
+    hasGithubRemote,
+    signedIn,
+    repoMeta,
+    branchProtection,
+    branchRules,
+    localDefaultBranch,
+    stackWritable,
+  });
+  const access = applyTestOverrides(baseAccess, env);
+
   return {
+    signedIn,
+    login: signedIn ? user.login : null,
+    name: user.name,
+    avatarUrl: user.avatarUrl,
+    role: access.role,
+    publishMode: access.publishMode,
+    source: access.source,
+    repoSlug,
+    defaultBranch: access.defaultBranch,
+    defaultBranchProtected: access.defaultBranchProtected,
+    requiresPullRequest: access.requiresPullRequest,
+    requiredApprovals: access.requiredApprovals,
+    enforceAdmins: access.enforceAdmins,
+    allowForking: access.allowForking,
+    archived: access.archived,
+    canPushDirect: access.canPushDirect,
+    canOpenPr: access.canOpenPr,
+    canMerge: access.canMerge,
+    canManageSettings: access.canManageSettings,
+    recommendedWorkflow: access.recommendedWorkflow,
+    // CLI convenience fields
     user,
-    role,
-    roleReason,
-    canMutate: isAdminRole(role),
-    ghSignedIn,
+    roleReason: access.roleReason,
+    canMutate: access.canPushDirect || access.canOpenPr,
+    ghSignedIn: signedIn,
     offline,
     stackPath: stackPath || null,
     remote,
-    githubRepo: ghRepo,
-    publishMode: adminsConfig.publish,
-    admins: adminsConfig.admins,
-    adminsFileExists: adminsConfig.exists,
+    githubRepo: repoSlug,
   };
 }
 
 /**
- * Enforces admin or local-owner role for mutating stack repo commands.
- * Throws an error with `exitCode = 77` when the caller has role `member`.
+ * Enforces that the caller can contribute to the stack repository (either
+ * push directly or open a pull request / fork PR).
+ * Exits with code `77` (Forbidden) if `recommendedWorkflow === 'read-only'`.
  */
-export function requireAdmin(stackPath, opts = {}) {
+export function requireCanContribute(stackPath, opts = {}) {
   const auth = resolveAuth(stackPath, opts);
-  if (!auth.canMutate) {
-    const err = new Error(
-      `Forbidden: admin or local-owner role required (current role: ${auth.role}).`,
-    );
+  if ((!auth.canPushDirect && !auth.canOpenPr) || auth.recommendedWorkflow === 'read-only') {
+    let reason;
+    if (auth.archived) {
+      reason = `repository ${auth.repoSlug || auth.stackPath} is archived on GitHub (read-only).`;
+    } else if (auth.repoSlug) {
+      reason = `GitHub access to ${auth.repoSlug} is read-only (role: ${auth.role}, allowForking: ${auth.allowForking}). Ask a repository admin for write access or enable forking in GitHub repository settings.`;
+    } else {
+      reason = `stack repository checkout is read-only (role: ${auth.role}).`;
+    }
+    const err = new Error(`Forbidden: cannot contribute — ${reason}`);
     err.exitCode = 77;
     throw err;
   }
   return auth;
 }
+
+/** Backwards-compatible alias for `requireCanContribute`. */
+export const requireAdmin = requireCanContribute;
 
 export function authStatus(opts = {}) {
   const resolved = resolveStackPath(opts);
@@ -234,68 +480,5 @@ export function authStatus(opts = {}) {
     command: 'auth',
     action: 'status',
     ...auth,
-  };
-}
-
-export function authAdminsList(stackPath, opts = {}) {
-  const cfg = readStackAdmins(stackPath);
-  const auth = resolveAuth(stackPath, opts);
-  return {
-    command: 'auth',
-    action: 'admins-list',
-    path: cfg.path,
-    exists: cfg.exists,
-    publish: cfg.publish,
-    admins: cfg.admins,
-    role: auth.role,
-    canMutate: auth.canMutate,
-  };
-}
-
-export function authAdminsAdd(stackPath, principal, opts = {}) {
-  if (!principal || !PRINCIPAL_RE.test(String(principal).trim())) {
-    const err = new Error('Usage: stack auth admins add <user-or-@org/team>');
-    err.exitCode = 2;
-    throw err;
-  }
-  requireAdmin(stackPath, opts);
-  const clean = String(principal).trim();
-  const cfg = readStackAdmins(stackPath);
-  const exists = cfg.admins.some((a) => a.toLowerCase() === clean.toLowerCase());
-  const nextAdmins = exists ? cfg.admins : [...cfg.admins, clean];
-  const saved = writeStackAdmins(stackPath, { ...cfg, admins: nextAdmins });
-  return {
-    command: 'auth',
-    action: 'admins-add',
-    principal: clean,
-    added: !exists,
-    admins: saved.admins,
-    path: saved.path,
-  };
-}
-
-export function authAdminsRemove(stackPath, principal, opts = {}) {
-  if (!principal || !String(principal).trim()) {
-    const err = new Error('Usage: stack auth admins remove <user-or-@org/team>');
-    err.exitCode = 2;
-    throw err;
-  }
-  requireAdmin(stackPath, opts);
-  const clean = String(principal).trim();
-  const cfg = readStackAdmins(stackPath);
-  const nextAdmins = cfg.admins.filter((a) => a.toLowerCase() !== clean.toLowerCase());
-  if (nextAdmins.length === cfg.admins.length) {
-    const err = new Error(`Admin not found: ${clean}`);
-    err.exitCode = 4;
-    throw err;
-  }
-  const saved = writeStackAdmins(stackPath, { ...cfg, admins: nextAdmins });
-  return {
-    command: 'auth',
-    action: 'admins-remove',
-    principal: clean,
-    removed: true,
-    admins: saved.admins,
-    path: saved.path,
   };
 }

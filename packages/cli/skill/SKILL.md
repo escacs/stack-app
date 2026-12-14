@@ -52,17 +52,14 @@ stack repo update-entry <id> [--summary "<text>"] [--tags a,b] [--status active|
 stack repo remove-entry <id> --json
 stack repo publish [--message "<msg>"] [--pr] --json
 ```
-- Mutating curation commands (`curate`, `update-entry`, `remove-entry`, `publish`) require `admin` or `local-owner` role (exit code `77` if `member`).
+- Mutating curation commands (`curate`, `update-entry`, `remove-entry`, `publish`) follow GitHub's native repository permissions and branch protection / rulesets (`direct-push`, `pull-request`, `fork-pr`, or exit code `77` if `read-only`).
 
-### Organization Authorization
+### GitHub Auth & Permissions
 ```bash
 stack auth status [--stack <dir>] --json
-stack auth admins list [--stack <dir>] --json
-stack auth admins add <user-or-@org/team> [--stack <dir>] --json
-stack auth admins remove <user-or-@org/team> [--stack <dir>] --json
 ```
-- Reads `stack-admins.json` in the stack repository root (`{ version: 1, admins: [...], publish: "pr" | "push" }`).
-- Resolves role (`admin`, `local-owner`, or `member`) via GitHub CLI (`gh`) permissions or local checkout writability.
+- 100% driven by GitHub repository permissions (`admin`, `maintainer`, `contributor`, `reader`, or `local-owner` offline) and default branch protection / repository rulesets.
+- Reports `defaultBranch`, `defaultBranchProtected`, `requiresPullRequest`, `requiredApprovals`, `canPushDirect`, `canOpenPr`, `canMerge`, `canManageSettings`, and `recommendedWorkflow` (`direct-push` | `pull-request` | `fork-pr` | `read-only`).
 - Pass `--stack <dir>` on any command to target a specific stack checkout without changing global config, or run `stack repo connect <dir>` after `stack repo init <dir>` to make it active.
 
 ### External Marketplaces (Claude Skills, shadcn/ui, GitHub)
