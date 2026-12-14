@@ -13,7 +13,7 @@ import { fmtBytes } from '../parse';
 import { fileCountLabel } from '../plan';
 import { Icon } from '../icons';
 import { Sprite } from '../site';
-import { Badge, Button } from '../ui';
+import { Button } from '../ui';
 
 function Marked(props: { text: string; query: string }) {
   const segs = createMemo(() => markSegments(props.text, highlightRanges(props.query, props.text)));
@@ -68,19 +68,21 @@ export function EntryRow(props: {
       <span class="erow__main">
         <span class="erow__name">
           <span class="erow__nm"><Marked text={props.e.name ?? props.e.id} query={props.query} /></span>
-          <Show when={status()}>
-            {(s) => (
-              <span class="erow__badge">
-                <Badge tone={s().tone} size="xs" title={s().title}>{s().text}</Badge>
-              </span>
-            )}
-          </Show>
         </span>
-        <Show when={kindText()}>
+        <Show when={kindText() || status()}>
           <span class="erow__lib">
-            {kindText().split(' · ')[0]}
-            <Show when={kindText().includes(' · ')}>
-              <span class="erow__lib-x"> · {kindText().split(' · ').slice(1).join(' · ')}</span>
+            <Show when={kindText()}>
+              {kindText().split(' · ')[0]}
+              <Show when={kindText().includes(' · ')}>
+                <span class="erow__lib-x"> · {kindText().split(' · ').slice(1).join(' · ')}</span>
+              </Show>
+            </Show>
+            <Show when={status()}>
+              {(s) => (
+                <span class="erow__status" data-tone={s().tone} title={s().title}>
+                  {kindText() ? ' · ' : ''}{s().text}
+                </span>
+              )}
             </Show>
           </span>
         </Show>
@@ -91,20 +93,24 @@ export function EntryRow(props: {
             when={!props.imported}
             fallback={
               <span class="erow__imported" role="img" aria-label="Imported" title="Already in this project">
-                <Icon name="check" size={15} />
+                <Icon name="check" size={14} />
               </span>
             }
           >
-            <Button
-              size="sm"
-              tabindex={props.cursor ? 0 : -1}
-              disabled={!props.e.committed || props.busy}
-              aria-label={`Import ${props.e.name ?? props.e.id}`}
-              title={!props.e.committed ? 'Not in the stack, so it cannot be imported' : props.busy ? 'Another operation is running' : 'Import into the project (i)'}
-              onClick={() => props.onImport()}
-            >
-              Import
-            </Button>
+            <Show when={props.e.committed}>
+              <Button
+                size="sm"
+                variant="ghost"
+                class="erow__import"
+                tabindex={props.cursor ? 0 : -1}
+                disabled={props.busy}
+                aria-label={`Import ${props.e.name ?? props.e.id}`}
+                title={props.busy ? 'Another operation is running' : 'Import into the project (i)'}
+                onClick={() => props.onImport()}
+              >
+                Import
+              </Button>
+            </Show>
           </Show>
         </span>
     </div>

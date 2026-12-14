@@ -757,15 +757,15 @@ function RepoAccessTab() {
           </div>
         </div>
 
-        <div class="perm-matrix" role="list">
+        <div class="perm-rows" role="list">
           <For each={capabilities()}>
             {(cap) => (
-              <div class="perm-cap" role="listitem" data-allowed={cap.allowed ? '' : undefined}>
-                <span class="perm-cap__indicator" aria-hidden="true">
-                  <Icon name={cap.allowed ? 'check' : 'x'} size={14} />
+              <div class="perm-row" role="listitem">
+                <span class="perm-row__label">{cap.label}</span>
+                <span class="perm-row__value perm-cap-state" data-allowed={cap.allowed ? '' : undefined}>
+                  <Icon name={cap.allowed ? 'check' : 'x'} size={13} />
+                  <span>{cap.allowed ? 'Allowed' : 'Not allowed'}</span>
                 </span>
-                <span class="perm-cap__label">{cap.label}</span>
-                <span class="perm-cap__state">{cap.allowed ? 'Allowed' : 'Not allowed'}</span>
               </div>
             )}
           </For>

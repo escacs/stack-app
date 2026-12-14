@@ -431,7 +431,7 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
                     href={href(props.scenario, 'repo', 'marketplaces')}
                   />
                   <NavItem
-                    label="Access & Permissions"
+                    label="Permissions"
                     icon={<Icon name="shield" size={15} />}
                     state={repoTab() === 'access' ? 'selected' : 'default'}
                     href={href(props.scenario, 'repo', 'access')}
