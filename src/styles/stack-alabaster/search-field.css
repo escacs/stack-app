@@ -13,12 +13,7 @@
   border-radius: var(--radius-control);
   background-color: var(--surface-dim);
   color: var(--on-surface);
-  box-shadow: var(
-    --stack-alabaster-well-recess,
-    inset 0 1px 2px rgb(var(--shadow-rgb) / 0.08),
-    inset 0 0 0 0.5px rgb(var(--shadow-rgb) / 0.07),
-    0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.85)
-  );
+  box-shadow: inset 0 0 0 1px var(--hairline);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     box-shadow var(--duration-fast) var(--ease-standard),
@@ -38,9 +33,8 @@
 .sa-search-field:focus-within:not([data-disabled]) {
   background-color: var(--surface);
   box-shadow:
-    0 0 0 var(--focus-ring-width, 2px) var(--focus-ring-color),
-    0 0 0 calc(var(--focus-ring-width, 2px) + 3px)
-      color-mix(in srgb, var(--focus-ring-color) 18%, transparent);
+    inset 0 0 0 1px var(--focus-ring-color),
+    0 0 0 3px color-mix(in srgb, var(--focus-ring-color) 14%, transparent);
 }
 
 .sa-search-field[data-disabled],

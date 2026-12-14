@@ -15,7 +15,7 @@
 import { actionFor } from './actions';
 import { catalogEntries, ensureCatalog } from './catalog';
 import { go, goMarketplaces, goPresets, goSearch } from './nav';
-import { openHelp } from './overlays';
+import { openHelp, sidebarCollapsed, toggleSidebar } from './overlays';
 import { IMPORTS_GROUP, resultRows, type PaletteRow, type Rankable } from './palette';
 import type { IconName } from './icons';
 import { href, parseHash, resolveView } from './router';
@@ -130,6 +130,7 @@ function build(): Command[] {
     });
   }
 
+  add({ id: 'toggle-sidebar', title: sidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar', group: 'App', icon: 'sidebar', shortcut: { mod: true, key: '\\' }, keywords: 'sidebar rail collapse expand navigation', run: toggleSidebar });
   add({ id: 'toggle-theme', title: theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', group: 'App', icon: theme() === 'dark' ? 'sun' : 'moon', keywords: 'appearance dark light mode', run: toggleTheme });
   const chk = viaView('check-updates', 'Updates are not available here');
   add({ id: 'check-updates', title: LABEL.checkAppUpdates, group: 'App', icon: 'download', keywords: 'upgrade app version release desktop', ...chk });

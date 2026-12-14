@@ -67,44 +67,36 @@
   font-size: var(--font-size-base);
 }
 
-/* Variants. */
+/* Variants: flat/ghost by default, hairline secondary, one crisp high-contrast primary. */
 
 .sa-button--raised {
-  background: var(--stack-alabaster-raised-bg, var(--secondary-container));
+  background: transparent;
   color: var(--on-surface);
-  box-shadow: var(--elevation-1);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
 .sa-button--raised:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface), var(--on-surface) calc(var(--state-hover) * 100%)) 0%,
-    color-mix(in srgb, var(--surface-high), var(--on-surface) calc(var(--state-hover) * 100%)) 100%
-  );
+  background-color: rgb(var(--on-surface-rgb) / var(--state-hover));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-surface) 16%, transparent);
 }
 
 .sa-button--raised:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface), var(--on-surface) calc(var(--state-press) * 100%)) 0%,
-    color-mix(in srgb, var(--surface-high), var(--on-surface) calc(var(--state-press) * 100%)) 100%
-  );
+  background-color: rgb(var(--on-surface-rgb) / var(--state-press));
   transform: scale(var(--press-scale));
 }
 
 .sa-button--obsidian {
-  background: var(--stack-alabaster-obsidian-bg, var(--primary));
+  background: var(--primary);
   color: var(--on-primary);
-  box-shadow: var(--stack-alabaster-obsidian-shadow, var(--elevation-3));
+  box-shadow: var(--stack-alabaster-obsidian-shadow);
 }
 
 .sa-button--obsidian:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {
-  background: color-mix(in srgb, var(--primary), var(--on-primary) calc(var(--state-hover) * 100%));
+  opacity: 0.88;
 }
 
 .sa-button--obsidian:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {
-  background: var(--primary);
-  box-shadow: var(--elevation-1);
+  opacity: 0.8;
   transform: scale(var(--press-scale));
 }
 
@@ -124,14 +116,14 @@
 }
 
 .sa-button--danger {
-  background: var(--stack-alabaster-raised-bg, var(--secondary-container));
+  background: transparent;
   color: var(--error);
-  box-shadow: var(--elevation-1);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error) 28%, transparent);
 }
 
 .sa-button--danger:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {
-  background: color-mix(in srgb, var(--error-container), var(--surface) 45%);
-  border-color: color-mix(in srgb, var(--error) 35%, var(--outline-variant));
+  background: var(--error-container);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--error) 40%, transparent);
 }
 
 .sa-button--danger:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not([data-pending]):not([data-loading]) {

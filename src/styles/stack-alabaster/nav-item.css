@@ -96,30 +96,24 @@
   transform: scale(var(--press-scale));
 }
 
-/* State: selected (elevated white pill for currently inspected entry/kind). */
+/* State: selected (flat crisp pill with subtle hairline). */
 
 .sa-nav-item--selected {
   background-color: var(--surface);
   font-weight: var(--font-weight-semibold);
-  box-shadow: var(--stack-alabaster-selected-pill-shadow, var(--elevation-1));
+  box-shadow: 0 0 0 1px var(--hairline);
 }
 
 .sa-nav-item--selected:active:not(:disabled):not([data-disabled]):not([aria-disabled="true"]) {
   transform: scale(var(--press-scale));
 }
 
-/* State: target (recessed well + --info leading icon + Target badge; label stays --on-surface bold). */
+/* State: target (subtle tinted hairline well + --info leading icon). */
 
 .sa-nav-item--target {
-  background-color: var(
-    --stack-alabaster-target-well-bg,
-    rgb(var(--primary-rgb) / var(--state-selected))
-  );
-  font-weight: var(--font-weight-semibold);
-  box-shadow: var(
-    --stack-alabaster-target-well-shadow,
-    var(--stack-alabaster-well-recess, var(--elevation-0))
-  );
+  background-color: var(--stack-alabaster-target-well-bg);
+  font-weight: var(--font-weight-medium);
+  box-shadow: var(--stack-alabaster-target-well-shadow);
 }
 
 .sa-nav-item--target .sa-nav-item__icon {

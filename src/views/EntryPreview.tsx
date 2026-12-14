@@ -76,6 +76,8 @@ export function EntryPreview(props: {
   /** Another operation is running. */
   busy: boolean;
   narrow: boolean;
+  /** Desktop split-pane mode: inspector stays mounted alongside the list. */
+  split?: boolean;
   /** Narrow: the detail fills the sheet and this returns to the list. */
   onBack: () => void;
   /** Close the detail (the list goes full width again). */
@@ -235,11 +237,13 @@ export function EntryPreview(props: {
         <Show
           when={props.narrow}
           fallback={
-            <div class="epv__bar">
-              <Button size="sm" variant="ghost" class="epv__close" title="Close the details (Esc)" onClick={() => props.onClose()}>
-                <Icon name="x" size={14} /> Close
-              </Button>
-            </div>
+            <Show when={!props.split}>
+              <div class="epv__bar">
+                <Button size="sm" variant="ghost" class="epv__close" title="Close the details (Esc)" onClick={() => props.onClose()}>
+                  <Icon name="x" size={14} /> Close
+                </Button>
+              </div>
+            </Show>
           }
         >
           <button type="button" class="epv__back" onClick={() => props.onBack()}>

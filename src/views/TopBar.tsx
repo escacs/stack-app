@@ -6,11 +6,12 @@
 // only when node is broken, and the theme button.
 import { placeFixed } from '../menuPlace';
 import { For, Show, createSignal, onCleanup } from 'solid-js';
-import { attentionCount, busy, chooseProject, chooseWorker, config, node, project, switchProject, switchWorker, workerName, workers } from '../store';
+import { attentionCount, busy, chooseProject, chooseWorker, config, node, project, switchProject, switchTargetDir, switchWorker, workerName, workers } from '../store';
 import { href, resolveView } from '../router';
 import { Icon } from '../icons';
 import { mac } from '../commands';
 import { openPalette } from '../overlays';
+import { t3Info, worktreeLabel } from '../t3';
 import { theme, toggleTheme } from '../theme';
 import { Badge, IconButton, Kbd, SegmentedNav } from '../ui';
 import { Keys } from './Palette';
@@ -25,22 +26,38 @@ const VIEWS = [
 export function ViewSwitch(props: { scenario: string; segs: string[] }) {
   const view = () => resolveView(props.segs);
   return (
-    <SegmentedNav
-      label="views"
-      current={view()}
-      items={VIEWS.map((v) => ({
-        key: v.key,
-        label: v.label,
-        href: href(props.scenario, v.key),
-        ...(v.key === 'project' && attentionCount() > 0
-          ? { badge: attentionCount(), badgeLabel: `Project, ${attentionCount()} ${attentionCount() === 1 ? 'needs' : 'need'} attention` }
-          : {}),
-      }))}
-    />
+    <div class="topbar-center">
+      <SegmentedNav
+        label="views"
+        current={view()}
+        items={VIEWS.map((v) => ({
+          key: v.key,
+          label: v.label,
+          href: href(props.scenario, v.key),
+          ...(v.key === 'project' && attentionCount() > 0
+            ? { badge: attentionCount(), badgeLabel: `Project, ${attentionCount()} ${attentionCount() === 1 ? 'needs' : 'need'} attention` }
+            : {}),
+        }))}
+      />
+      <button
+        type="button"
+        class="omnibar"
+        onClick={openPalette}
+        aria-label="Search or run command"
+        aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'}
+        title={`Search or run command (${mac ? '⌘K' : 'Ctrl+K'})`}
+      >
+        <span class="omnibar__l">
+          <Icon name="search" size={13} />
+          <span class="omnibar__placeholder">Search or run command…</span>
+        </span>
+        <Kbd>{mac ? '⌘K' : 'Ctrl K'}</Kbd>
+      </button>
+    </div>
   );
 }
 
-type MenuKind = 'project' | 'worker';
+type MenuKind = 'project' | 'worker' | 'worktree';
 
 export function TitleTools(props: { scenario: string; segs: string[] }) {
   const [open, setOpen] = createSignal<MenuKind | null>(null);
@@ -89,6 +106,8 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
     ev.stopPropagation();
   };
   const recents = () => (config()?.recentProjects ?? []).filter((p) => p !== project()).slice(0, 5);
+  const worktrees = () => t3Info()?.worktrees ?? [];
+  const currentWorktree = () => worktrees().find((w) => w.isCurrent) ?? null;
 
   const pick = (fn: () => void) => () => {
     close(false);
@@ -107,20 +126,24 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
           node missing
         </Badge>
       </Show>
-      <button
-        type="button"
-        class="searchwell"
-        onClick={openPalette}
-        aria-label="open the command palette"
-        aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'}
-        title={`commands and search (${mac ? '⌘K' : 'Ctrl+K'})`}
-      >
-        <span class="searchwell__l">
-          <Icon name="command" size={13} />
-          <span>Commands</span>
-        </span>
-        <Kbd>{mac ? '⌘K' : 'Ctrl K'}</Kbd>
-      </button>
+      <Show when={currentWorktree()}>
+        {(wt) => (
+          <button
+            type="button"
+            class="wtpill"
+            title={worktrees().length > 1 ? `Active worktree: ${wt().path} (click to switch)` : wt().path}
+            aria-haspopup={worktrees().length > 1 ? 'menu' : undefined}
+            aria-expanded={worktrees().length > 1 ? open() === 'worktree' : undefined}
+            disabled={worktrees().length <= 1}
+            onClick={(e) => {
+              if (worktrees().length > 1) show('worktree', e.currentTarget);
+            }}
+          >
+            <Icon name="branch" size={12} />
+            <span class="wtpill__label">{wt().branch ?? (wt().detached ? 'detached' : worktreeLabel(wt()))}</span>
+          </button>
+        )}
+      </Show>
       <Show when={config()}>
         <div class="sa-split-pill" role="group" aria-label="project and user">
           <button
@@ -132,7 +155,7 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
             onClick={(e) => show('project', e.currentTarget)}
           >
             <span class="sa-split-pill__icon" aria-hidden="true">
-              <Icon name="folder" size={13} />
+              <Icon name="folder" size={12} />
             </span>
             <span class="sa-split-pill__label">{project() ? leaf(project() as string) : 'project'}</span>
           </button>
@@ -153,25 +176,45 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
         </div>
       </Show>
       <IconButton
+        class="sa-icon-button--sm"
+        variant="ghost"
         label="Settings"
         onClick={() => {
           location.hash = href(props.scenario, 'settings');
         }}
       >
-        <Icon name="settings" size={15} />
+        <Icon name="settings" size={14} />
       </IconButton>
-      <IconButton label="Toggle theme" onClick={toggleTheme}>
-        <Icon name={theme() === 'dark' ? 'moon' : 'sun'} size={15} />
+      <IconButton class="sa-icon-button--sm" variant="ghost" label="Toggle theme" onClick={toggleTheme}>
+        <Icon name={theme() === 'dark' ? 'moon' : 'sun'} size={14} />
       </IconButton>
       <Show when={open()}>
         <div
           ref={menu}
           class="pillmenu"
           role="menu"
-          aria-label={open() === 'project' ? 'project' : 'worker'}
+          aria-label={open() === 'project' ? 'project' : open() === 'worktree' ? 'worktree' : 'worker'}
           style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
           onKeyDown={onMenuKey}
         >
+          <Show when={open() === 'worktree'}>
+            <p class="pillmenu__cur">Active worktree</p>
+            <For each={worktrees()}>
+              {(w) => (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={w.isCurrent}
+                  class="pillmenu__item"
+                  title={w.path}
+                  onClick={pick(() => !w.isCurrent && void switchTargetDir(w.path))}
+                >
+                  <Icon name={w.isCurrent ? 'check' : 'branch'} size={14} />
+                  <span class="pillmenu__label">{w.branch ?? (w.detached ? 'detached' : worktreeLabel(w))}</span>
+                </button>
+              )}
+            </For>
+          </Show>
           <Show when={open() === 'project'}>
             <p class="pillmenu__cur" title={project() ?? ''}>{project() ?? 'No project open'}</p>
             <For each={recents()}>

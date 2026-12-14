@@ -247,6 +247,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const index = createMemo<CatalogIndex>(() => buildIndex(entries()));
   /** The entry whose detail is open: the one the route names. */
   const openEntry = createMemo((): JsonEntry | null => (routeSel().entryId && !routeSel().missing ? (index().byId.get(routeSel().entryId as string) ?? null) : null));
+  /** Desktop side-by-side split inspector is always on for standard catalog lists. */
+  const splitMode = createMemo(() => !narrow() && !specialMode() && !routeSel().missing && entries().length > 0);
   /**
    * The kind the list is scoped to. Opening an entry keeps the scope the list
    * had (All stays All); a deep link to an entry scopes to its kind.
@@ -313,6 +315,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const openImport = createMemo(() => folderImport(visible(), isImported));
   /** What the single-entry actions (palette, `i`) act on: the open entry, else the cursor row. */
   const targetEntry = (): JsonEntry | null => openEntry() ?? cursorEntry();
+  /** What the right inspector pane displays: explicit route entry, else live cursor entry on desktop split mode. */
+  const inspectedEntry = createMemo((): JsonEntry | null => openEntry() ?? (splitMode() ? cursorEntry() : null));
   const routeFile = (): string | null => {
     const r = route();
     return r.kind === 'entry' && r.id === openEntry()?.id ? r.file : null;
@@ -1340,7 +1344,12 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   };
 
   return (
-    <div class="browse" data-narrow={narrow() ? '' : undefined} data-open={openEntry() ? '' : undefined}>
+    <div
+      class="browse"
+      data-narrow={narrow() ? '' : undefined}
+      data-open={openEntry() ? '' : undefined}
+      data-split={splitMode() ? '' : undefined}
+    >
       <p class="visually-hidden" role="status" aria-live="polite">{announce()}</p>
       <p class="visually-hidden" role="status" aria-live="polite">{rs()?.phase === 'done' ? (rs() as { line: string }).line : ''}</p>
       <div class="browse__list">
@@ -1566,12 +1575,25 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           </Switch>
         </Show>
       </div>
-      <Show when={openEntry()}>
-        {(oe) => (
+      <Show
+        when={inspectedEntry()}
+        fallback={
+          <Show when={splitMode()}>
+            <section id="entry-preview" class="epv epv--empty" aria-label="Entry details">
+              <div class="epv__empty-inner">
+                <p class="dimtxt">
+                  {folderMode() ? 'Open a library folder to inspect its components.' : 'Select an entry to preview.'}
+                </p>
+              </div>
+            </section>
+          </Show>
+        }
+      >
+        {(ie) => (
           <EntryPreview
             scenario={props.scenario}
-            entry={oe()}
-            file={routeFile()}
+            entry={ie()}
+            file={openEntry()?.id === ie().id ? routeFile() : null}
             source={source()}
             entries={entries()}
             index={index()}
@@ -1579,16 +1601,17 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             fileHref={fileHref}
             busy={importBusy()}
             narrow={narrow()}
+            split={splitMode()}
             onBack={closeDetail}
             onClose={closeDetail}
             onPlan={(e) => openPlan(e)}
             onImported={() => void load()}
-            entryPlan={entryPlanNode()}
+            entryPlan={single()?.id === ie().id ? entryPlanNode() : null}
           />
         )}
       </Show>
-      {/* A plan for an entry that is not open, and every batch plan, shows in a dialog. */}
-      <Show when={!!single() && openEntry()?.id !== single()?.id}>
+      {/* A plan for an entry that is not open in the inspector, and every batch plan, shows in a dialog. */}
+      <Show when={!!single() && inspectedEntry()?.id !== single()?.id}>
         <Portal><Modal onClose={() => !single()?.running && cancelSingle()}>
           <div class="sa-dialog__content browse__plandlg" role="dialog" aria-modal="true" aria-label="Import plan" tabindex="-1" data-modal-content>
             {entryPlanNode()}
