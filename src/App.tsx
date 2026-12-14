@@ -3,9 +3,10 @@ import { setActionRunner } from './humanize';
 import { actionError, addStackCommand, backgroundRefresh, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
-import { runShortcut } from './commands';
+import { mac, runShortcut } from './commands';
 import { DialogHost } from './dialog';
-import { openPalette, paletteOpen, setPaletteOpen } from './overlays';
+import { openPalette, paletteOpen, setPaletteOpen, sidebarCollapsed, toggleSidebar } from './overlays';
+import { matchSidebarToggle } from './shortcuts';
 import { modalOpen } from './modal';
 import { ToastRegion } from './toast';
 import { Overlays } from './views/Palette';
@@ -40,6 +41,11 @@ export default function App() {
       ev.preventDefault();
       if (paletteOpen()) setPaletteOpen(false);
       else openPalette();
+      return;
+    }
+    if (matchSidebarToggle(ev, mac)) {
+      ev.preventDefault();
+      toggleSidebar();
       return;
     }
     runShortcut(ev);
@@ -132,7 +138,12 @@ export default function App() {
     <button type="button" class="skip-link" onClick={skipToContent}>
       Skip to content
     </button>
-    <div id="shell" class="sa-shell" data-nosidebar={chrome() && !blocked() ? undefined : ''}>
+    <div
+      id="shell"
+      class="sa-shell"
+      data-nosidebar={chrome() && !blocked() ? undefined : ''}
+      data-sidebar-collapsed={chrome() && !blocked() && sidebarCollapsed() ? '' : undefined}
+    >
       <TitleBar
         center={
           <Show when={chrome() && !blocked()}>
@@ -147,7 +158,7 @@ export default function App() {
       />
       <div class="sa-shell__workspace">
         <Show when={chrome() && !blocked()}>
-          <Sidebar scenario={hash().scenario} segs={segs()} />
+          <Sidebar scenario={hash().scenario} segs={segs()} collapsed={sidebarCollapsed()} onToggle={toggleSidebar} />
         </Show>
         <div class="sa-shell__sheet-wrap">
       <main id="app" class="sa-shell__sheet" tabindex="-1">

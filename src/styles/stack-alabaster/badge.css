@@ -1,16 +1,15 @@
-/* stack-alabaster badge: tactile Mac Alabaster micro-chip for status, target
-   and count labels. Styled strictly through systems/design-tokens + --stack-alabaster-* extras. */
+/* Search Minimalism badge: clean minimal dot + label pills, flat 1px hairlines. */
 
 .sa-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
-  border: var(--border-width) solid transparent;
-  border-radius: var(--radius-chip);
+  gap: 5px;
+  border: var(--border-width) solid var(--hairline);
+  border-radius: var(--radius-full);
   font-family: var(--font-body);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   line-height: var(--line-height-tight);
   white-space: nowrap;
 }
@@ -18,12 +17,11 @@
 /* Sizes. */
 
 .sa-badge--xs {
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-xs);
+  padding: 1px 6px;
 }
 
 .sa-badge--sm {
-  padding: calc(var(--space-1) / 2) var(--space-2);
+  padding: 2px 8px;
 }
 
 /* Tabular mono modifier. */
@@ -33,74 +31,84 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Tones: tactile micro-chips. Each carries a top specular highlight, a crisp
-   0.5px semantic hairline ring and a faint contact shadow over a restrained
-   container tint. No decorative status dots. */
+/* Minimal dot indicator on semantic status pills. */
+
+.sa-badge--info::before,
+.sa-badge--success::before,
+.sa-badge--warning::before,
+.sa-badge--error::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  flex: none;
+}
 
 .sa-badge--neutral {
-  background-color: color-mix(in srgb, var(--surface-dim) 55%, var(--surface-low));
+  background-color: var(--surface-low);
   color: var(--on-surface-variant);
-  box-shadow:
-    inset 0 1px 1px rgb(var(--shadow-rgb) / 0.05),
-    inset 0 0 0 0.5px rgb(var(--shadow-rgb) / 0.10),
-    0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.7);
+  border-color: var(--hairline);
+  box-shadow: none;
 }
 
 .sa-badge--info {
-  background-color: color-mix(in srgb, var(--info-container) 62%, var(--surface));
-  color: var(--on-info-container);
-  box-shadow:
-    inset 0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.65),
-    inset 0 0 0 0.5px rgb(var(--info-rgb) / 0.22),
-    0 1px 1px rgb(var(--shadow-rgb) / 0.04);
+  background-color: transparent;
+  color: var(--on-surface);
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+.sa-badge--info::before {
+  background-color: var(--info);
 }
 
 .sa-badge--success {
-  background-color: color-mix(in srgb, var(--success-container) 62%, var(--surface));
-  color: var(--on-success-container);
-  box-shadow:
-    inset 0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.65),
-    inset 0 0 0 0.5px rgb(var(--success-rgb) / 0.22),
-    0 1px 1px rgb(var(--shadow-rgb) / 0.04);
+  background-color: transparent;
+  color: var(--on-surface);
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+.sa-badge--success::before {
+  background-color: var(--success);
 }
 
 .sa-badge--warning {
-  background-color: color-mix(in srgb, var(--warning-container) 62%, var(--surface));
-  color: var(--on-warning-container);
-  box-shadow:
-    inset 0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.65),
-    inset 0 0 0 0.5px rgb(var(--warning-rgb) / 0.22),
-    0 1px 1px rgb(var(--shadow-rgb) / 0.04);
+  background-color: transparent;
+  color: var(--on-surface);
+  border-color: var(--hairline);
+  box-shadow: none;
+}
+.sa-badge--warning::before {
+  background-color: var(--warning);
 }
 
 .sa-badge--error {
-  background-color: color-mix(in srgb, var(--error-container) 62%, var(--surface));
-  color: var(--on-error-container);
-  box-shadow:
-    inset 0 1px 0 rgb(var(--on-inverse-surface-rgb) / 0.65),
-    inset 0 0 0 0.5px rgb(var(--error-rgb) / 0.22),
-    0 1px 1px rgb(var(--shadow-rgb) / 0.04);
+  background-color: transparent;
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 28%, transparent);
+  box-shadow: none;
+}
+.sa-badge--error::before {
+  background-color: var(--error);
 }
 
-/* Obsidian Ink chip: the single heavy tone. */
+/* Primary high-contrast pill. */
 
 .sa-badge--primary {
-  background: var(--stack-alabaster-obsidian-bg, var(--primary));
+  background: var(--primary);
   color: var(--on-primary);
-  box-shadow: var(--stack-alabaster-obsidian-shadow);
+  border-color: transparent;
+  box-shadow: none;
 }
 
-/* Raised: crisp white-to-alabaster pill (declared last so it wins over tone). */
+/* Raised: clean flat hairline pill. */
 
 .sa-badge--variant-raised {
-  background: var(--stack-alabaster-raised-bg, var(--surface));
+  background: var(--surface);
   color: var(--on-surface);
-  box-shadow: var(
-    --stack-alabaster-selected-pill-shadow,
-    var(--elevation-1)
-  );
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-chip);
+  border-color: var(--hairline);
+  box-shadow: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
 }
 
 @media (prefers-reduced-motion: reduce) {

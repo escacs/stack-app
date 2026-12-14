@@ -214,70 +214,56 @@ export function T3Inject(props: {
         </Show>
       }
     >
-      <Well variant="tray" class="t3tray t3inject" aria-label="Send to a T3 Code thread">
-        {/* ONE line: title and hint left, the split button right. The import
-            mode, thread title, base ref and branch live behind the
-            disclosure (the small Options link), never on this row. */}
+      <Well variant="tray" class="t3tray t3inject t3tray--strip" aria-label="Send to a T3 Code thread">
+        {/* Compact single-line action strip: logo + thread selector + Send CTA + collapsible options toggle. */}
         <div class="t3tray__row">
-          <div class="t3tray__info">
-            <img class="t3tray__logo" src={t3Logo} alt="" width="30" height="30" aria-hidden="true" />
-            <div class="t3tray__text">
-              <div class="t3tray__title">Send to T3 Code thread</div>
-              <div class="t3tray__sub">
-                <span
-                  class="t3tray__cap"
-                  title={selectedThread() ? threadDetail(selectedThread() as T3ThreadInfo) : undefined}
-                >
-                  {mode() === 'workspace' && canImportIntoTarget()
-                    ? `Imports into ${branchLabel()}, then sends`
-                    : 'Sends this entry'}
-                </span>
-              </div>
-            </div>
+          <div class="t3tray__lead">
+            <img class="t3tray__logo" src={t3Logo} alt="" width="18" height="18" aria-hidden="true" />
+            <Picker
+              variant="ghost"
+              label="T3 Code thread"
+              prefix="To"
+              value={target()}
+              disabled={sending()}
+              title={selectedThread() ? threadDetail(selectedThread() as T3ThreadInfo) : 'Pick a thread, or start a new one'}
+              options={[
+                ...threads().map((t) => ({
+                  value: t.threadId,
+                  label: t.title,
+                  hint: threadHint(t),
+                  title: threadDetail(t),
+                })),
+                { value: NEW_THREAD, label: '+ New thread', hint: 'Start one in this project' },
+              ]}
+              onChange={setTarget}
+            />
           </div>
           <div class="t3tray__controls">
             <button
               type="button"
-              class="linklike t3tray__opts"
+              class="sa-button sa-button--ghost sa-button--sm t3tray__opts-btn"
               aria-expanded={opts()}
               aria-controls="t3-opts"
               disabled={sending()}
-              title="Import first, thread title, base branch"
+              title="Custom prompt, import-first, and new thread options"
               onClick={() => setOpts((o) => !o)}
             >
-              Options
+              <span>Options</span>
+              <Icon name="chevronDown" size={12} class={`t3tray__chev${opts() ? ' t3tray__chev--open' : ''}`} />
             </button>
-            <span class="t3tray__split">
-              <Picker
-                label="T3 Code thread"
-                prefix="To"
-                value={target()}
-                disabled={sending()}
-                title={selectedThread() ? threadDetail(selectedThread() as T3ThreadInfo) : 'Pick a thread, or start a new one'}
-                options={[
-                  ...threads().map((t) => ({
-                    value: t.threadId,
-                    label: t.title,
-                    hint: threadHint(t),
-                    title: threadDetail(t),
-                  })),
-                  { value: NEW_THREAD, label: '+ New thread', hint: 'Start one in this project' },
-                ]}
-                onChange={setTarget}
-              />
-              <Button
-                variant="obsidian"
-                class="t3tray__send"
-                disabled={sendBusy() || !props.entry}
-                aria-busy={sendBusy()}
-                data-pending={sendBusy() ? '' : undefined}
-                title={target() === NEW_THREAD ? 'Start a new T3 Code thread with this entry' : `Send this entry to “${selectedThread()?.title ?? 'the thread'}”`}
-                onClick={() => void send()}
-              >
-                {sendBusy() ? 'Sending…' : target() === NEW_THREAD ? 'Start thread' : 'Send to thread'}
-                <Icon name="arrowUpRight" size={13} />
-              </Button>
-            </span>
+            <Button
+              size="sm"
+              variant="obsidian"
+              class="t3tray__send"
+              disabled={sendBusy() || !props.entry}
+              aria-busy={sendBusy()}
+              data-pending={sendBusy() ? '' : undefined}
+              title={target() === NEW_THREAD ? 'Start a new T3 Code thread with this entry' : `Send this entry to “${selectedThread()?.title ?? 'the thread'}”`}
+              onClick={() => void send()}
+            >
+              {sendBusy() ? 'Sending…' : target() === NEW_THREAD ? 'Start thread' : 'Send to T3 Code'}
+              <Icon name="arrowUpRight" size={12} />
+            </Button>
           </div>
         </div>
 

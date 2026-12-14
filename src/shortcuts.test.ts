@@ -1,7 +1,7 @@
 // Tests for keyboard combos (src/shortcuts.ts): matching per platform and
 // keycap labels, and the combos that are no longer bound.
 import { describe, expect, it } from 'vitest';
-import { RETIRED_SHORTCUTS, boundShortcut, detectMac, formatCombo, isRetiredShortcut, matchCombo, type Combo, type KeyLike } from './shortcuts';
+import { RETIRED_SHORTCUTS, boundShortcut, detectMac, formatCombo, isRetiredShortcut, matchCombo, matchSidebarToggle, type Combo, type KeyLike } from './shortcuts';
 
 const ev = (key: string, over: Partial<KeyLike> = {}): KeyLike => ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over });
 
@@ -116,5 +116,23 @@ describe('retired combos', () => {
     for (const c of kept) expect([c, isRetiredShortcut(c)]).toEqual([c, false]);
     // Alt+Shift+T is a different combo, not the retired one.
     expect(isRetiredShortcut({ alt: true, shift: true, key: 't' })).toBe(false);
+  });
+});
+
+describe('matchSidebarToggle', () => {
+  it('matches Cmd/Ctrl+\\ anywhere', () => {
+    const input = { tagName: 'INPUT' } as unknown as EventTarget;
+    expect(matchSidebarToggle({ ...ev('\\', { metaKey: true }), target: input }, true)).toBe(true);
+    expect(matchSidebarToggle({ ...ev('\\', { ctrlKey: true }), target: input }, false)).toBe(true);
+    expect(matchSidebarToggle({ ...ev('\\', { ctrlKey: true }), target: input }, true)).toBe(false);
+  });
+
+  it('matches Cmd/Ctrl+S outside text inputs, ignores inside inputs and ignores Shift+S', () => {
+    const div = { tagName: 'DIV' } as unknown as EventTarget;
+    const input = { tagName: 'INPUT' } as unknown as EventTarget;
+    expect(matchSidebarToggle({ ...ev('s', { metaKey: true }), target: div }, true)).toBe(true);
+    expect(matchSidebarToggle({ ...ev('s', { ctrlKey: true }), target: div }, false)).toBe(true);
+    expect(matchSidebarToggle({ ...ev('s', { metaKey: true }), target: input }, true)).toBe(false);
+    expect(matchSidebarToggle({ ...ev('S', { metaKey: true, shiftKey: true }), target: div }, true)).toBe(false);
   });
 });

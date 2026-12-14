@@ -18,3 +18,30 @@ export function openHelp(): void {
   setPaletteOpen(false);
   setHelpOpen(true);
 }
+
+const SIDEBAR_STORAGE_KEY = 'stack-sidebar-collapsed';
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+const [sidebarCollapsedSignal, setSidebarCollapsedSignal] = createSignal(readSidebarCollapsed());
+
+export const sidebarCollapsed = sidebarCollapsedSignal;
+
+export function setSidebarCollapsed(next: boolean): void {
+  setSidebarCollapsedSignal(next);
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+  } catch {
+    // Ignore storage errors (private mode / restricted env).
+  }
+}
+
+export function toggleSidebar(): void {
+  setSidebarCollapsed(!sidebarCollapsedSignal());
+}

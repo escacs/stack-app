@@ -9,7 +9,8 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'so
 import type { WorktreeInfo } from '../bridge';
 import { KINDS, pluralOf } from '../parse';
 import { href } from '../router';
-import { appVersion, config, stack, switchTargetDir } from '../store';
+import { appVersion, attentionCount, config, stack, switchTargetDir } from '../store';
+import { mac } from '../commands';
 import { catalogEntries, catalogQuery, catalogScope, ensureCatalog, kindCount } from '../catalog';
 import { countByKind } from '../browseList';
 import { ensurePresets, presetCount, presetsState } from '../presets';
@@ -167,7 +168,7 @@ function stackTip(): string {
   return `stack ${s.path} (${s.source})`;
 }
 
-export default function Sidebar(props: { scenario: string; segs: string[] }) {
+export default function Sidebar(props: { scenario: string; segs: string[]; collapsed?: boolean; onToggle?: () => void }) {
   const kinds = () => {
     const have = new Set(catalogEntries().map((e) => e.kind));
     const rest = KINDS.filter((k) => !LEAD.includes(k) && have.has(k));
@@ -229,8 +230,104 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
     return items;
   };
 
+  const toggleHint = mac ? '⌘\\ or ⌘S' : 'Ctrl+\\ or Ctrl+S';
+  const onSettings = () => props.segs[0] === 'settings';
+  const onPresets = () => onBrowse() && curKind() === 'presets';
+  const onMarketplaces = () => onBrowse() && curKind() === 'marketplaces';
+  const onBrowseCatalog = () => onBrowse() && !onPresets() && !onMarketplaces();
+
   return (
-    <aside class="sa-shell__sidebar" aria-label={onBrowse() ? 'Catalog kinds' : onProject() ? 'Tracked imports and worktrees' : 'Worktrees'}>
+    <aside
+      class="sa-shell__sidebar"
+      data-collapsed={props.collapsed ? '' : undefined}
+      aria-label={props.collapsed ? 'Navigation rail' : onBrowse() ? 'Catalog kinds' : onProject() ? 'Tracked imports and worktrees' : 'Worktrees'}
+    >
+      <Show
+        when={!props.collapsed}
+        fallback={
+          <div class="sidebar-rail" role="navigation" aria-label="Primary navigation">
+            <div class="sidebar-rail__top">
+              <button
+                type="button"
+                class="sidebar-rail__btn sidebar-rail__toggle"
+                onClick={() => props.onToggle?.()}
+                aria-label="Expand sidebar"
+                aria-expanded={false}
+                title={`Expand sidebar (${toggleHint})`}
+              >
+                <Icon name="sidebar" size={16} />
+              </button>
+              <a
+                class="sidebar-rail__btn"
+                data-active={onProject() ? '' : undefined}
+                aria-current={onProject() ? 'page' : undefined}
+                href={href(props.scenario, 'project')}
+                title={attentionCount() > 0 ? `Project (${attentionCount()} need attention)` : 'Project'}
+                aria-label={attentionCount() > 0 ? `Project, ${attentionCount()} need attention` : 'Project'}
+              >
+                <Icon name="folder" size={16} />
+                <Show when={attentionCount() > 0}>
+                  <span class="sidebar-rail__dot" aria-hidden="true" />
+                </Show>
+              </a>
+              <a
+                class="sidebar-rail__btn"
+                data-active={onBrowseCatalog() ? '' : undefined}
+                aria-current={onBrowseCatalog() ? 'page' : undefined}
+                href={href(props.scenario, 'browse')}
+                title="Browse"
+                aria-label="Browse"
+              >
+                <Icon name="layers" size={16} />
+              </a>
+              <a
+                class="sidebar-rail__btn"
+                data-active={onPresets() ? '' : undefined}
+                aria-current={onPresets() ? 'page' : undefined}
+                href={href(props.scenario, 'browse', 'presets')}
+                title="Presets"
+                aria-label="Presets"
+              >
+                <Icon name="box" size={16} />
+              </a>
+              <a
+                class="sidebar-rail__btn"
+                data-active={onMarketplaces() ? '' : undefined}
+                aria-current={onMarketplaces() ? 'page' : undefined}
+                href={href(props.scenario, 'browse', 'marketplaces')}
+                title="Marketplaces"
+                aria-label="Marketplaces"
+              >
+                <Icon name="globe" size={16} />
+              </a>
+            </div>
+            <div class="sidebar-rail__bottom">
+              <a
+                class="sidebar-rail__btn"
+                data-active={onSettings() ? '' : undefined}
+                aria-current={onSettings() ? 'page' : undefined}
+                href={href(props.scenario, 'settings')}
+                title="Settings"
+                aria-label="Settings"
+              >
+                <Icon name="settings" size={16} />
+              </a>
+            </div>
+          </div>
+        }
+      >
+      <div class="sidebar-rail-head">
+        <button
+          type="button"
+          class="sidebar-rail__toggle sidebar-rail__toggle--inline"
+          onClick={() => props.onToggle?.()}
+          aria-label="Collapse sidebar"
+          aria-expanded={true}
+          title={`Collapse sidebar (${toggleHint})`}
+        >
+          <Icon name="sidebar" size={15} />
+        </button>
+      </div>
       <div class="sa-shell__sidebar-body">
         <Show when={onBrowse()} fallback={
         <Show when={onProject()}>
@@ -415,6 +512,7 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
           <Updates version={appVersion()} tip={stackTip()} />
         </Well>
       </div>
+      </Show>
     </aside>
   );
 }

@@ -87,3 +87,18 @@ export function isTyping(t: EventTarget | null): boolean {
   if (!el || !el.tagName) return false;
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
 }
+
+/** Primary (⌘\ / Ctrl+\) and Search-style (⌘S / Ctrl+S outside inputs) sidebar toggle combos. */
+export const SIDEBAR_TOGGLE_COMBO: Combo = { mod: true, key: '\\' };
+export const SIDEBAR_TOGGLE_ALT_COMBO: Combo = { mod: true, key: 's' };
+
+/**
+ * Matches the collapsible sidebar shortcuts:
+ * - Cmd/Ctrl+\ works anywhere (outside modals).
+ * - Cmd/Ctrl+S works when focus is not in a text input (just like Search).
+ */
+export function matchSidebarToggle(ev: KeyLike & { target?: EventTarget | null }, mac: boolean): boolean {
+  if (matchCombo(ev, SIDEBAR_TOGGLE_COMBO, mac)) return true;
+  if (matchCombo(ev, SIDEBAR_TOGGLE_ALT_COMBO, mac) && !isTyping(ev.target ?? null)) return true;
+  return false;
+}
