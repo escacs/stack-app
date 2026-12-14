@@ -1,0 +1,36 @@
+{
+  "name": "@escacs/stack-cli",
+  "version": "0.1.0",
+  "description": "Standalone zero-dependency CLI for managing stack skills, components, styles, presets, marketplaces, and T3 Code worktrees.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "stack": "./bin/stack.mjs",
+    "stack-cli": "./bin/stack.mjs"
+  },
+  "scripts": {
+    "postinstall": "node ./scripts/postinstall.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts",
+    "skill",
+    "README.md"
+  ],
+  "keywords": [
+    "stack",
+    "cli",
+    "skills",
+    "components",
+    "presets",
+    "agents",
+    "t3-code",
+    "shadcn",
+    "claude"
+  ],
+  "license": "MIT"
+}

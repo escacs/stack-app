@@ -1,0 +1,76 @@
+---
+name: stack
+description: Use the `stack` CLI (`@escacs/stack-cli`) whenever the user mentions "stack", `stack.toml`, reusable skills, components, styles, presets, external marketplaces (Claude Skills, shadcn/ui registries, GitHub skill repos), or T3 Code worktree syncing and thread injection. Always prefer `--json` for structured machine-readable output.
+---
+
+# `stack` CLI Reference
+
+`stack` manages reusable skills, components, styles, presets, external marketplaces, and T3 Code worktrees via `stack.toml`.
+
+## Core Principles for Agents
+1. **Always pass `--json`** when inspecting state or parsing results; stderr carries plain-text errors with a non-zero exit code.
+2. **Dry-run before mutating** when unsure about file collisions (`stack import <id> --dry-run --json`, `stack update --dry-run --json`).
+3. **Never delete locally edited files** without explicit user confirmation (`stack remove <id>` protects edited files by default; `--force` overrides).
+4. **Sync after switching worktrees**: run `stack sync --json` or `stack t3 sync-worktrees --json`.
+
+## Command Cheatsheet
+
+### Catalog Discovery
+```bash
+stack list [--kind skill|component|style|worker|template|library] --json
+stack search "<query>" [--kind <kind>] --json
+stack show <id> --json
+stack path <id> --json
+```
+
+### Project Lifecycle (`stack.toml`)
+```bash
+stack init --json
+stack import <id> [--to <dir>] [--ref <git-ref>] [--dry-run] [--force] --json
+stack status --json
+stack update [id] [--dry-run] [--keep-mine | --take-upstream] --json
+stack remove <id> [--force] --json
+stack sync [--restore] [--dry-run] --json
+```
+
+### Presets
+```bash
+stack preset list --json
+stack preset show <name> --json
+stack preset apply <name> [--dry-run] [--force] --json
+```
+
+### Stack Repository Management
+```bash
+stack repo init <dir> --json
+stack repo connect <url-or-owner/repo-or-path> [--dir <path>] --json
+stack repo pull --json
+stack repo info --json
+```
+
+### External Marketplaces (Claude Skills, shadcn/ui, GitHub)
+```bash
+stack marketplace list --json
+stack marketplace add <name> <url-or-repo> [--type claude-skills|shadcn|github] --json
+stack marketplace remove <name> --json
+stack marketplace search "<query>" --json
+stack marketplace install <source> [--to <dir>] [--dry-run] [--project <dir>] --json
+```
+- Skills install to `.agents/skills/<name>` (with `.claude/skills/<name>` symlink).
+- Components install to `src/components/<name>` (or `--to <dir>`).
+- Provenance is recorded in `stack.toml`.
+
+### T3 Code Integration
+```bash
+stack t3 status [--project <dir>] --json
+stack t3 register [--project <dir>] [--title "<title>"] --json
+stack t3 inject <id> [--thread <id> | --new] [--prompt "<text>"] [--inline | --workspace] [--worktree <ref>] [--branch <name>] [--provider <p>] [--model <m>] --json
+stack t3 sync-worktrees [--project <dir>] --json
+```
+
+### Agent Harness Skill Installer
+```bash
+stack skill status --json
+stack skill install [--all] [--harness claude|agents|codex|cursor|opencode|gemini|windsurf] [--force] --json
+stack skill uninstall [--harness <name>] --json
+```
