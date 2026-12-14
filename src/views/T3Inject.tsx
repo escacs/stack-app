@@ -267,6 +267,12 @@ export function T3Inject(props: {
           </div>
         </div>
 
+        <Show when={mode() === 'workspace' && canImportIntoTarget()}>
+          <div class="t3tray__sub">
+            <span class="t3tray__cap">Imports into {branchLabel()}, then sends</span>
+          </div>
+        </Show>
+
         <Show when={opts()}>
           <div class="t3tray__rows t3new" id="t3-opts">
             <Show
