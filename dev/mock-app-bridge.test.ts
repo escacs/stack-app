@@ -63,3 +63,63 @@ describe('mock import dry-run', () => {
     expect(plan.already).toEqual(['components/react/icon-button']);
   });
 });
+
+describe('mock catalog tags and auth/curation commands', () => {
+  it('uses realistic domain tags without fixture or any targets', async () => {
+    const invoke = await loadBridge('populated');
+    const listed = await invoke('stack_run', { subcommand: 'list', args: ['--json'], projectDir: PROJ });
+    expect(listed.code).toBe(0);
+    const { entries } = JSON.parse(listed.stdout) as {
+      entries: { id: string; tags: string[]; targets: string[] }[];
+    };
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    expect(byId.get('skills/file-pr')?.tags).toEqual(['git', 'workflow']);
+    expect(byId.get('templates/agents-md')?.tags).toEqual(['agents', 'docs']);
+    expect(byId.get('components/react/button')?.tags).toEqual(['ui', 'forms']);
+    expect(byId.get('styles/folio-light')?.tags).toEqual(['theme', 'design-system']);
+    for (const e of entries) {
+      expect(e.tags).not.toContain('fixture');
+      expect(e.targets).not.toContain('any');
+    }
+  });
+
+  it('supports auth_status scenarios and admin-gated curation', async () => {
+    const adminInvoke = (await loadBridge('populated')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    const auth = await adminInvoke('auth_status');
+    expect(auth).toMatchObject({ signedIn: true, login: 'vikas', role: 'admin', repoSlug: 'escacs/stack' });
+
+    const updated = await adminInvoke('repo_manage_admins', { action: 'add', target: 'sam' });
+    expect(updated.admins).toContain('sam');
+
+    const curated = (await adminInvoke('repo_curate_entry', {
+      source: 'anthropics/skills/pdf',
+      kind: 'skill',
+      name: 'pdf',
+      summary: 'Extract PDF text',
+      tags: ['docs', 'pdf'],
+    })) as unknown as StackOut;
+    expect(curated.code).toBe(0);
+    expect(JSON.parse(curated.stdout)).toMatchObject({ action: 'curate', id: 'skills/pdf' });
+
+    const memberInvoke = (await loadBridge('populated+member')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    expect((await memberInvoke('auth_status')).role).toBe('member');
+    await expect(memberInvoke('repo_manage_admins', { action: 'add', target: 'sam' })).rejects.toMatch(/Forbidden/);
+    await expect(memberInvoke('repo_remove_entry', { id: 'skills/file-pr' })).rejects.toMatch(/Forbidden/);
+
+    const offlineInvoke = (await loadBridge('populated+offline')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    expect(await offlineInvoke('auth_status')).toMatchObject({
+      signedIn: false,
+      role: 'local-owner',
+      publishMode: 'push',
+    });
+  });
+});
