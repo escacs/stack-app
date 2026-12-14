@@ -266,12 +266,12 @@ export default function Home(props: { scenario: string }) {
         </div>
       </section>
 
-      <footer class="home__footer">
+      <div class="home__footer">
         <a class="home__footer-link" href={href(props.scenario, 'settings')}>
           <Icon name="settings" size={14} />
           <span>Settings</span>
         </a>
-      </footer>
+      </div>
     </div>
   );
 }
