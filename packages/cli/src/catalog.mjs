@@ -407,9 +407,22 @@ export function searchEntries(stackPath, query, opts = {}) {
   };
 }
 
+export function normalizeEntryId(id) {
+  const s = String(id || '').trim();
+  const slash = s.indexOf('/');
+  if (slash === -1) return s;
+  const prefix = s.slice(0, slash);
+  const rest = s.slice(slash + 1);
+  for (const [singular, plural] of Object.entries(KIND_TO_DIR)) {
+    if (prefix === plural) return `${singular}/${rest}`;
+  }
+  return s;
+}
+
 export function findEntry(stackPath, idOrName) {
   const { entries } = loadCatalog(stackPath);
-  let match = entries.find((e) => e.id === idOrName);
+  const norm = normalizeEntryId(idOrName);
+  let match = entries.find((e) => e.id === idOrName || e.id === norm);
   if (!match && !idOrName.includes('/')) {
     const byName = entries.filter((e) => e.name === idOrName);
     if (byName.length === 1) match = byName[0];

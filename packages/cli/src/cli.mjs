@@ -12,7 +12,9 @@ import {
   applyPreset,
   importEntry,
   initProject,
+  refreshGitignore,
   removeEntry,
+  restoreProject,
   statusProject,
   syncProject,
   updateProject,
@@ -500,6 +502,18 @@ export async function main(argv, io = {}) {
           restore: Boolean(flags.restore),
           force: Boolean(flags.force),
         });
+        break;
+      }
+      case 'restore': {
+        const stackPath = requireStackPath(stackOpts);
+        result = restoreProject(stackPath, projectDir, positionals[1] || null, {
+          dryRun: Boolean(flags['dry-run']),
+          force: Boolean(flags.force),
+        });
+        break;
+      }
+      case 'gitignore': {
+        result = refreshGitignore(projectDir);
         break;
       }
       case 'repo': {
