@@ -747,7 +747,7 @@ function RepoAccessTab(props: { isAdmin: boolean }) {
               {(handle) => (
                 <li class="settings__item">
                   <Icon name="user" size={14} />
-                  <span class="settings__item-name">@{handle}</span>
+                  <span class="settings__item-name">{handle.startsWith('@') ? handle : `@${handle}`}</span>
                   <span class="settings__item-text" />
                   <Show when={props.isAdmin}>
                     <Button
