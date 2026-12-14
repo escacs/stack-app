@@ -7,6 +7,7 @@
 //! fixed `gh`/`git` clone commands with a fixed repo and destination — see
 //! `provision`), never commits or pushes, and handles no credentials.
 
+pub mod auth;
 mod commands;
 mod config;
 pub mod marketplace;
@@ -164,6 +165,11 @@ pub fn run() {
             commands::t3_open_app,
             commands::marketplace_fetch,
             commands::marketplace_install,
+            commands::auth_status,
+            commands::repo_manage_admins,
+            commands::repo_curate_entry,
+            commands::repo_update_entry,
+            commands::repo_remove_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");
