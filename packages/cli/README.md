@@ -11,7 +11,14 @@ Standalone, zero-dependency pure Node.js CLI for managing reusable skills, compo
 npm install -g @escacs/stack-cli
 ```
 
-On install, `postinstall` automatically installs the bundled `stack` `SKILL.md` into detected agent harnesses (Claude Code, Universal Agents, Codex, Cursor, OpenCode, Antigravity/Gemini, Windsurf). Set `STACK_NO_AUTO_SKILL=1` to opt out.
+On install, `postinstall` automatically installs the bundled `stack` `SKILL.md` into detected agent harnesses (Claude Code, Universal Agents, Codex, Cursor, OpenCode, Antigravity/Gemini, Windsurf).
+
+To opt out of automatic `postinstall` skill installation, set `STACK_NO_AUTO_SKILL=1`:
+```bash
+STACK_NO_AUTO_SKILL=1 npm install -g @escacs/stack-cli
+```
+
+If Haskell's `stack` binary is already on your `PATH`, use the `stack-cli` alias or `npx @escacs/stack-cli`.
 
 ## Quick Start
 

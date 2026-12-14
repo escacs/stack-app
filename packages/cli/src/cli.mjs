@@ -620,7 +620,11 @@ export async function main(argv, io = {}) {
     return 0;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    stderr.write(`Error: ${msg}\n`);
+    if (asJson) {
+      stdout.write(JSON.stringify({ ok: false, error: msg, code: 1 }) + '\n');
+    } else {
+      stderr.write(`Error: ${msg}\n`);
+    }
     return 1;
   }
 }

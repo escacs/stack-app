@@ -34,9 +34,39 @@ export function repoInit(dir, opts = {}) {
   const absDir = path.resolve(expandHome(dir, env));
   fs.mkdirSync(absDir, { recursive: true });
 
-  const dirs = ['skills/starter', 'components', 'styles', 'presets'];
+  const dirs = ['skills/starter', 'components', 'styles', 'presets', 'tools/stack'];
   for (const d of dirs) {
     fs.mkdirSync(path.join(absDir, d), { recursive: true });
+  }
+
+  const cliShimPath = path.join(absDir, 'tools', 'stack', 'cli.mjs');
+  if (!fs.existsSync(cliShimPath)) {
+    fs.writeFileSync(
+      cliShimPath,
+      `#!/usr/bin/env node
+// @stack-cli-shim
+// Compatibility shim for Stack Desktop App; delegates to @escacs/stack-cli.
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const stackRoot = path.resolve(__dirname, '..', '..');
+const args = process.argv.slice(2);
+const env = { ...process.env, STACK_DIR: process.env.STACK_DIR || stackRoot };
+
+let res = spawnSync('stack-cli', args, { stdio: 'inherit', env });
+if (res.error && res.error.code === 'ENOENT') {
+  res = spawnSync('npx', ['--yes', '@escacs/stack-cli', ...args], { stdio: 'inherit', env });
+}
+if (res.error) {
+  console.error(\`Error: failed to invoke @escacs/stack-cli: \${res.error.message}\`);
+  process.exit(1);
+}
+process.exit(res.status ?? 0);
+`,
+      { encoding: 'utf8', mode: 0o755 },
+    );
   }
 
   const starterSkillPath = path.join(absDir, 'skills', 'starter', 'SKILL.md');

@@ -39,7 +39,12 @@ describe('CLI end-to-end (--json)', () => {
       assert.equal(rInit.command, 'repo');
       assert.equal(rInit.action, 'init');
 
-      // list --json
+      // Verify tools/stack/cli.mjs shim exists with @stack-cli-shim marker
+      const shimPath = path.join(stackDir, 'tools', 'stack', 'cli.mjs');
+      assert.ok(fs.existsSync(shimPath));
+      assert.ok(fs.readFileSync(shimPath, 'utf8').includes('@stack-cli-shim'));
+
+      // list --json (runs natively without delegating to shim / infinite recursion)
       const list = JSON.parse(runCli(['list', '--json'], { env }));
       assert.equal(list.command, 'list');
       assert.equal(list.count, 1);
@@ -101,5 +106,72 @@ describe('CLI end-to-end (--json)', () => {
       assert.match(err.stderr.toString(), /Unknown command/);
     }
     assert.equal(failed, true);
+  });
+
+  it('emits parseable JSON { ok: false, error, code: 1 } on error when --json is passed', () => {
+    let failed = false;
+    try {
+      runCli(['nonexistent-command', '--json']);
+    } catch (err) {
+      failed = true;
+      assert.equal(err.status, 1);
+      const parsed = JSON.parse(err.stdout.toString());
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.code, 1);
+      assert.match(parsed.error, /Unknown command/);
+    }
+    assert.equal(failed, true);
+  });
+
+  it('rejects --to ../escaped, t3 inject --provider -x, and --branch without --worktree via CLI', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-cli-sec-e2e-'));
+    const fakeHome = path.join(tmpRoot, 'home');
+    const stackDir = path.join(tmpRoot, 'stack');
+    const projectDir = path.join(tmpRoot, 'project');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+    const env = { ...process.env, HOME: fakeHome, XDG_CONFIG_HOME: path.join(fakeHome, '.config') };
+
+    try {
+      runCli(['repo', 'init', stackDir, '--json'], { env });
+
+      // --to ../escaped rejected
+      assert.throws(
+        () => runCli(['import', 'skill/starter', '--to', '../escaped', '--project', projectDir, '--json'], { env }),
+        (err) => {
+          assert.equal(err.status, 1);
+          const parsed = JSON.parse(err.stdout.toString());
+          assert.equal(parsed.ok, false);
+          assert.match(parsed.error, /Unsafe path/);
+          return true;
+        },
+      );
+
+      // t3 inject --provider -x rejected
+      assert.throws(
+        () => runCli(['t3', 'inject', 'skill/starter', '--provider', '-x', '--project', projectDir, '--json'], { env }),
+        (err) => {
+          assert.equal(err.status, 1);
+          const parsed = JSON.parse(err.stdout.toString());
+          assert.equal(parsed.ok, false);
+          assert.match(parsed.error, /Invalid --provider/);
+          return true;
+        },
+      );
+
+      // t3 inject --branch foo without --worktree rejected
+      assert.throws(
+        () => runCli(['t3', 'inject', 'skill/starter', '--branch', 'foo', '--project', projectDir, '--json'], { env }),
+        (err) => {
+          assert.equal(err.status, 1);
+          const parsed = JSON.parse(err.stdout.toString());
+          assert.equal(parsed.ok, false);
+          assert.match(parsed.error, /--branch requires --worktree/);
+          return true;
+        },
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

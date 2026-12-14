@@ -20,6 +20,92 @@ function sha256File(filePath) {
   return sha256Buffer(fs.readFileSync(filePath));
 }
 
+/**
+ * Strict path join that ensures `rel` stays strictly inside `root`.
+ * Rejects empty strings, NUL bytes, absolute paths, backslashes, `.` / `..` segments,
+ * prefix escapes against `realpathSync(root)`, and any existing symlink component
+ * under `root` whose target escapes `root`.
+ */
+export function joinInside(root, rel) {
+  if (typeof rel !== 'string' || rel.length === 0) {
+    throw new Error('Unsafe path: path must be a non-empty string');
+  }
+  if (rel.includes('\0')) {
+    throw new Error('Unsafe path: NUL byte is not allowed');
+  }
+  if (rel.includes('\\')) {
+    throw new Error(`Unsafe path "${rel}": backslashes are not allowed`);
+  }
+  if (path.isAbsolute(rel) || rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) {
+    throw new Error(`Unsafe path "${rel}": absolute paths are not allowed`);
+  }
+
+  const trimmed = rel.replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error(`Unsafe path "${rel}": path must not be empty`);
+  }
+  const segments = trimmed.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error(`Unsafe path "${rel}": path traversal or empty segments are not allowed`);
+    }
+  }
+
+  const absRoot = path.resolve(root);
+  const realRoot = fs.existsSync(absRoot) ? fs.realpathSync(absRoot) : absRoot;
+  const resolved = path.resolve(realRoot, ...segments);
+  if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) {
+    throw new Error(`Unsafe path "${rel}": escapes root directory`);
+  }
+
+  let current = realRoot;
+  for (const seg of segments) {
+    current = path.join(current, seg);
+    let stat;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') break;
+      throw err;
+    }
+    if (stat.isSymbolicLink()) {
+      let targetReal;
+      try {
+        targetReal = fs.realpathSync(current);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          const linkTarget = fs.readlinkSync(current);
+          targetReal = path.resolve(path.dirname(current), linkTarget);
+        } else {
+          throw err;
+        }
+      }
+      if (targetReal !== realRoot && !targetReal.startsWith(realRoot + path.sep)) {
+        throw new Error(`Unsafe path "${rel}": symlink at "${seg}" escapes root directory`);
+      }
+      current = targetReal;
+    }
+  }
+
+  return resolved;
+}
+
+export function validateGitRef(ref) {
+  if (
+    typeof ref !== 'string' ||
+    ref.length === 0 ||
+    ref.length > 200 ||
+    ref.startsWith('-') ||
+    ref.includes('\0') ||
+    /\s/.test(ref) ||
+    ref.includes('..') ||
+    ref.includes('@{')
+  ) {
+    throw new Error(`Invalid git ref: ${ref}`);
+  }
+  return ref;
+}
+
 export function getManifestPath(projectDir) {
   return path.join(projectDir, 'stack.toml');
 }
@@ -158,9 +244,9 @@ export function updateAgentDocsSnippet(projectDir, imports) {
 
 export function ensureSkillSymlink(projectDir, skillName, destRel) {
   if (!destRel.startsWith('.agents/skills/')) return;
-  const claudeSkillsDir = path.join(projectDir, '.claude', 'skills');
-  const linkPath = path.join(claudeSkillsDir, skillName);
-  const targetAbs = path.join(projectDir, destRel);
+  const claudeSkillsDir = joinInside(projectDir, '.claude/skills');
+  const linkPath = joinInside(projectDir, `.claude/skills/${skillName}`);
+  const targetAbs = joinInside(projectDir, destRel);
   const relTarget = path.relative(claudeSkillsDir, targetAbs);
 
   try {
@@ -187,7 +273,8 @@ export function ensureSkillSymlink(projectDir, skillName, destRel) {
 function readGitFileAtCommit(stackPath, commit, relPath) {
   if (!commit) return null;
   try {
-    return execFileSync('git', ['show', `${commit}:${relPath}`], {
+    validateGitRef(commit);
+    return execFileSync('git', ['show', '--end-of-options', `${commit}:${relPath}`], {
       cwd: stackPath,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15000,
@@ -198,7 +285,8 @@ function readGitFileAtCommit(stackPath, commit, relPath) {
 }
 
 function listEntryFilesAtRef(stackPath, ref, relDir) {
-  const res = runGit(['ls-tree', '-r', '--name-only', ref, '--', relDir], stackPath);
+  validateGitRef(ref);
+  const res = runGit(['ls-tree', '-r', '--name-only', '--end-of-options', ref, '--', relDir], stackPath);
   if (!res.ok || !res.stdout) return null;
   const prefix = relDir.endsWith('/') ? relDir : relDir + '/';
   return res.stdout
@@ -235,7 +323,8 @@ function getEntryFilesContent(stackPath, entry, ref = null) {
 
 function resolveRefCommit(stackPath, ref) {
   if (ref) {
-    const res = runGit(['rev-parse', ref], stackPath);
+    validateGitRef(ref);
+    const res = runGit(['rev-parse', '--verify', '--end-of-options', ref], stackPath);
     if (!res.ok || !res.stdout) {
       throw new Error(`Invalid git ref: ${ref}`);
     }
@@ -312,13 +401,16 @@ export function importEntry(stackPath, projectDir, id, opts = {}) {
       continue;
     }
 
-    const destRel = (item.to || defaultDestForEntry(item.entry)).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const rawDestRel = item.to !== null && item.to !== undefined ? item.to : defaultDestForEntry(item.entry);
+    const destBase = joinInside(absProject, rawDestRel);
+    const destRel = rawDestRel.replace(/\/+$/, '');
     const files = getEntryFilesContent(stackPath, item.entry, ref);
 
     // Conflict check
     const entryConflicts = [];
     for (const f of files) {
-      const targetFull = path.join(absProject, destRel, f.rel);
+      joinInside(destBase, f.rel);
+      const targetFull = joinInside(absProject, `${destRel}/${f.rel}`);
       if (fs.existsSync(targetFull)) {
         const diskHash = sha256File(targetFull);
         const srcHash = sha256Buffer(f.content);
@@ -346,7 +438,8 @@ export function importEntry(stackPath, projectDir, id, opts = {}) {
       const hashes = {};
       const fileList = [];
       for (const f of files) {
-        const targetFull = path.join(absProject, destRel, f.rel);
+        joinInside(destBase, f.rel);
+        const targetFull = joinInside(absProject, `${destRel}/${f.rel}`);
         fs.mkdirSync(path.dirname(targetFull), { recursive: true });
         fs.writeFileSync(targetFull, f.content);
         fileList.push(f.rel);
@@ -413,12 +506,14 @@ function checkImportRow(stackPath, projectDir, imp, catalogById) {
   const local = [];
   const upstream = [];
 
-  const destBase = path.join(projectDir, imp.path);
+  const destBase = joinInside(projectDir, imp.path);
+  const cleanImpPath = imp.path.replace(/\/+$/, '');
   const trackedFiles = Array.isArray(imp.files) ? imp.files : [];
   const storedHashes = imp.hashes && typeof imp.hashes === 'object' ? imp.hashes : {};
 
   for (const rel of trackedFiles) {
-    const full = path.join(destBase, rel);
+    joinInside(destBase, rel);
+    const full = joinInside(projectDir, `${cleanImpPath}/${rel}`);
     if (!fs.existsSync(full)) {
       missing.push(rel);
       continue;
@@ -546,9 +641,12 @@ export function updateProject(stackPath, projectDir, targetId = null, opts = {})
     const newHashes = { ...(imp.hashes || {}) };
     const newFiles = [];
 
+    const destBase = joinInside(absProject, imp.path);
+    const cleanImpPath = imp.path.replace(/\/+$/, '');
     for (const uf of upFiles) {
       newFiles.push(uf.path);
-      const targetFull = path.join(absProject, imp.path, uf.path);
+      joinInside(destBase, uf.path);
+      const targetFull = joinInside(absProject, `${cleanImpPath}/${uf.path}`);
       const upBuf = fs.readFileSync(uf.fullPath);
       const upHash = sha256Buffer(upBuf);
       const isLocallyEdited = row.local.includes(uf.path);
@@ -631,11 +729,13 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
   const row = checkImportRow(stackPath, absProject, imp, catalogById);
 
   const kept = [];
-  const destBase = path.join(absProject, imp.path);
+  const destBase = joinInside(absProject, imp.path);
+  const cleanImpPath = imp.path.replace(/\/+$/, '');
   const trackedFiles = Array.isArray(imp.files) ? imp.files : [];
 
   for (const rel of trackedFiles) {
-    const full = path.join(destBase, rel);
+    joinInside(destBase, rel);
+    const full = joinInside(absProject, `${cleanImpPath}/${rel}`);
     if (!fs.existsSync(full)) continue;
     const isEdited = row.local.includes(rel);
     if (isEdited && !force) {
@@ -651,7 +751,7 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
   // Remove skill symlink if present
   if (imp.id.startsWith('skill/')) {
     const skillName = imp.id.split('/').slice(1).join('/');
-    const linkPath = path.join(absProject, '.claude', 'skills', skillName);
+    const linkPath = joinInside(absProject, `.claude/skills/${skillName}`);
     try {
       if (fs.lstatSync(linkPath).isSymbolicLink()) {
         fs.unlinkSync(linkPath);
@@ -681,7 +781,7 @@ export function removeEntry(stackPath, projectDir, id, opts = {}) {
 
 function pruneEmptyDirs(dir, stopAt) {
   let current = path.resolve(dir);
-  const boundary = path.resolve(stopAt);
+  const boundary = fs.existsSync(stopAt) ? fs.realpathSync(path.resolve(stopAt)) : path.resolve(stopAt);
   while (current !== boundary && current.startsWith(boundary + path.sep)) {
     if (!fs.existsSync(current)) {
       current = path.dirname(current);
@@ -725,6 +825,8 @@ export function syncProject(stackPath, projectDir, opts = {}) {
       continue;
     }
 
+    const destBase = joinInside(absProject, imp.path);
+    const cleanImpPath = imp.path.replace(/\/+$/, '');
     const trackedFiles = Array.isArray(imp.files) && imp.files.length > 0
       ? imp.files
       : walkFiles(entry._dir).map((f) => f.path);
@@ -733,7 +835,8 @@ export function syncProject(stackPath, projectDir, opts = {}) {
     let entryKept = false;
 
     for (const rel of trackedFiles) {
-      const targetFull = path.join(absProject, imp.path, rel);
+      joinInside(destBase, rel);
+      const targetFull = joinInside(absProject, `${cleanImpPath}/${rel}`);
       const exists = fs.existsSync(targetFull);
 
       if (exists && !restore) {
