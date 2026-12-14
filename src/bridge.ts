@@ -303,6 +303,85 @@ export function marketplaceInstall(opts: {
   });
 }
 
+export type AuthReport = {
+  signedIn: boolean;
+  login: string | null;
+  name: string | null;
+  avatarUrl: string | null;
+  role: 'admin' | 'member' | 'local-owner';
+  publishMode: 'pr' | 'push';
+  admins: string[];
+  source: 'github' | 'local-owner' | 'offline';
+  repoSlug: string | null;
+};
+
+/** Probe GitHub / local auth status, role, and stack-admins.json settings. */
+export function authStatus(stackDir?: string | null): Promise<AuthReport> {
+  return invoke('auth_status', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/** Update stack-admins.json (add/remove admin or set publish mode). Admin/local-owner only. */
+export function repoManageAdmins(opts: {
+  stackDir?: string | null;
+  action: 'add' | 'remove' | 'set-publish';
+  target?: string | null;
+  publishMode?: 'pr' | 'push' | null;
+}): Promise<AuthReport> {
+  return invoke('repo_manage_admins', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    action: opts.action,
+    ...(opts.target ? { target: opts.target } : {}),
+    ...(opts.publishMode ? { publishMode: opts.publishMode } : {}),
+  });
+}
+
+/** Curate a new entry into the stack repository. Admin/local-owner only. */
+export function repoCurateEntry(opts: {
+  stackDir?: string | null;
+  source: string;
+  kind?: string | null;
+  name?: string | null;
+  summary?: string | null;
+  tags?: string[] | null;
+}): Promise<StackOut> {
+  return invoke('repo_curate_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    source: opts.source,
+    ...(opts.kind ? { kind: opts.kind } : {}),
+    ...(opts.name ? { name: opts.name } : {}),
+    ...(opts.summary ? { summary: opts.summary } : {}),
+    ...(opts.tags?.length ? { tags: opts.tags } : {}),
+  });
+}
+
+/** Update metadata (summary, tags, status) of a stack catalog entry. Admin/local-owner only. */
+export function repoUpdateEntry(opts: {
+  stackDir?: string | null;
+  id: string;
+  summary?: string | null;
+  tags?: string[] | null;
+  status?: string | null;
+}): Promise<StackOut> {
+  return invoke('repo_update_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    id: opts.id,
+    ...(opts.summary ? { summary: opts.summary } : {}),
+    ...(opts.tags ? { tags: opts.tags } : {}),
+    ...(opts.status ? { status: opts.status } : {}),
+  });
+}
+
+/** Remove an entry from the stack repository. Admin/local-owner only. */
+export function repoRemoveEntry(opts: {
+  stackDir?: string | null;
+  id: string;
+}): Promise<StackOut> {
+  return invoke('repo_remove_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    id: opts.id,
+  });
+}
+
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.
 export function errText(err: unknown): string {

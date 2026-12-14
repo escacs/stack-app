@@ -7,7 +7,43 @@
 // CLI surface; this one stays minimal but must match the same wire types.)
 (() => {
   "use strict";
-  const scenario = (location.hash || "#populated").slice(1).split(",")[0];
+  const rawScenario = (location.hash || "#populated").slice(1).split(",")[0];
+  const [scenario, ...flags] = rawScenario.split("+");
+  const authState = flags.includes("offline")
+    ? {
+        signedIn: false,
+        login: null,
+        name: "Vikas",
+        avatarUrl: null,
+        role: "local-owner",
+        publishMode: "push",
+        admins: ["vikas"],
+        source: "local-owner",
+        repoSlug: null,
+      }
+    : flags.includes("member")
+      ? {
+          signedIn: true,
+          login: "alex",
+          name: "Alex",
+          avatarUrl: "https://avatars.githubusercontent.com/u/2?v=4",
+          role: "member",
+          publishMode: "pr",
+          admins: ["vikas", "@escacs/core"],
+          source: "github",
+          repoSlug: "escacs/stack",
+        }
+      : {
+          signedIn: true,
+          login: "vikas",
+          name: "Vikas",
+          avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
+          role: "admin",
+          publishMode: "pr",
+          admins: ["vikas", "@escacs/core"],
+          source: "github",
+          repoSlug: "escacs/stack",
+        };
 
   const FULL = "b51359bfffffffffffffffffffffffffffffffff";
 
@@ -190,6 +226,55 @@
         files: ["SKILL.md"],
         gitignore: "unchanged",
       }),
+    auth_status: async () => structuredClone(authState),
+    repo_manage_admins: async ({ action, target, publishMode } = {}) => {
+      if (authState.role === "member") throw "Forbidden: admin role required";
+      if (action === "add" && target) {
+        if (!authState.admins.includes(target)) authState.admins.push(target);
+      } else if (action === "remove" && target) {
+        authState.admins = authState.admins.filter((a) => a !== target);
+      } else if (action === "set-publish" && (publishMode === "pr" || publishMode === "push")) {
+        authState.publishMode = publishMode;
+      } else {
+        throw `invalid admin action: ${action}`;
+      }
+      return structuredClone(authState);
+    },
+    repo_curate_entry: async ({ source, kind, name, summary, tags } = {}) => {
+      if (authState.role === "member") throw "Forbidden: admin role required";
+      const resolvedKind = kind || "skill";
+      const resolvedName = name || String(source || "entry").split("/").pop();
+      return json({
+        command: "repo",
+        action: "curate",
+        id: `${resolvedKind}s/${resolvedName}`,
+        kind: resolvedKind,
+        name: resolvedName,
+        source: String(source || ""),
+        summary: summary || "",
+        tags: Array.isArray(tags) ? tags : [],
+      });
+    },
+    repo_update_entry: async ({ id, summary, tags, status } = {}) => {
+      if (authState.role === "member") throw "Forbidden: admin role required";
+      return json({
+        command: "repo",
+        action: "update-entry",
+        id: String(id || ""),
+        summary: summary ?? null,
+        tags: Array.isArray(tags) ? tags : [],
+        status: status ?? "stable",
+      });
+    },
+    repo_remove_entry: async ({ id } = {}) => {
+      if (authState.role === "member") throw "Forbidden: admin role required";
+      return json({
+        command: "repo",
+        action: "remove-entry",
+        id: String(id || ""),
+        removed: true,
+      });
+    },
   };
 
   // Deterministic reloads per scenario.

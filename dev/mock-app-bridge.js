@@ -26,6 +26,8 @@
 // `window.__mockFailLists()`, which fails later catalog lists, for the
 // refresh error state. `+t3` populates mock T3 Code branch worktrees and
 // threads (for testing worktree switching, sync-all, and thread injection).
+// `+member` switches `auth_status` to a non-admin member, and `+offline`
+// switches it to an offline local-owner.
 // (Triggers, not counters: onboarding itself spends bare `list` calls before
 // the first visible render.)
 (() => {
@@ -75,32 +77,63 @@
   const FULL = `${HEAD}fffffffffffffffffffffffffffffffff`;
 
   const CATALOG = [
-    { id: 'skills/file-pr', usage: 'link', status: 'stable', summary: 'File a concise pull request from the current branch.' },
-    { id: 'skills/ponytail', usage: 'link', status: 'experimental', summary: 'Lazy senior dev mode: the smallest change that fully solves the task.' },
-    { id: 'styles/folio-light', usage: 'link', status: 'stable', summary: 'Warm paper style with ink text and a single clay accent.' },
-    { id: 'systems/engineering-conventions', usage: 'reference', status: 'stable', summary: 'How escacs code is organized, tested and reviewed.' },
-    { id: 'components/react/button', usage: 'copy', status: 'experimental', summary: 'Button with variants, sizes and a loading state.', requires: ['components/react/icon-button'], library: { name: 'react', extends: null, default: true } },
-    { id: 'components/react/icon-button', usage: 'copy', status: 'experimental', summary: 'Square icon-only action button.', library: { name: 'react', extends: null, default: true } },
-    { id: 'components/stack-alabaster/panel', usage: 'copy', status: 'stable', summary: 'Bordered panel surface for grouped content.', library: { name: 'stack-alabaster', extends: null, default: false } },
-    { id: 'components/stack-alabaster/tabs', usage: 'copy', status: 'stable', summary: 'Tab strip with keyboard roving.', library: { name: 'stack-alabaster', extends: null, default: false } },
-    { id: 'components/dithercn/dither-image', usage: 'copy', status: 'experimental', summary: 'Image rendered through an ordered dither.', library: { name: 'dithercn', extends: null, default: false } },
-    { id: 'libraries/solid-js', usage: 'package', status: 'stable', summary: 'Pinned SolidJS reference for app renderers.' },
-    { id: 'assets/escacs-mark', usage: 'copy', status: 'stable', summary: 'The Escacs knight logo mark as SVG.' },
-    { id: 'templates/agents-md', usage: 'copy', status: 'stable', summary: 'AGENTS.md scaffold for a new project.', payload: 'files' },
-    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.' },
-    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.' },
+    { id: 'skills/file-pr', usage: 'link', status: 'stable', summary: 'File a concise pull request from the current branch.', tags: ['git', 'workflow'] },
+    { id: 'skills/ponytail', usage: 'link', status: 'experimental', summary: 'Lazy senior dev mode: the smallest change that fully solves the task.', tags: ['agents', 'workflow'] },
+    { id: 'styles/folio-light', usage: 'link', status: 'stable', summary: 'Warm paper style with ink text and a single clay accent.', tags: ['theme', 'design-system'], targets: ['web'] },
+    { id: 'systems/engineering-conventions', usage: 'reference', status: 'stable', summary: 'How escacs code is organized, tested and reviewed.', tags: ['architecture', 'standards'] },
+    { id: 'components/react/button', usage: 'copy', status: 'experimental', summary: 'Button with variants, sizes and a loading state.', tags: ['ui', 'forms'], targets: ['react'], requires: ['components/react/icon-button'], library: { name: 'react', extends: null, default: true } },
+    { id: 'components/react/icon-button', usage: 'copy', status: 'experimental', summary: 'Square icon-only action button.', tags: ['ui', 'actions'], targets: ['react'], library: { name: 'react', extends: null, default: true } },
+    { id: 'components/stack-alabaster/panel', usage: 'copy', status: 'stable', summary: 'Bordered panel surface for grouped content.', tags: ['ui', 'layout'], targets: ['web'], library: { name: 'stack-alabaster', extends: null, default: false } },
+    { id: 'components/stack-alabaster/tabs', usage: 'copy', status: 'stable', summary: 'Tab strip with keyboard roving.', tags: ['ui', 'navigation'], targets: ['web'], library: { name: 'stack-alabaster', extends: null, default: false } },
+    { id: 'components/dithercn/dither-image', usage: 'copy', status: 'experimental', summary: 'Image rendered through an ordered dither.', tags: ['media', 'canvas'], targets: ['web'], library: { name: 'dithercn', extends: null, default: false } },
+    { id: 'libraries/solid-js', usage: 'package', status: 'stable', summary: 'Pinned SolidJS reference for app renderers.', tags: ['framework', 'frontend'], targets: ['solid'] },
+    { id: 'assets/escacs-mark', usage: 'copy', status: 'stable', summary: 'The Escacs knight logo mark as SVG.', tags: ['brand', 'svg'] },
+    { id: 'templates/agents-md', usage: 'copy', status: 'stable', summary: 'AGENTS.md scaffold for a new project.', tags: ['agents', 'docs'], payload: 'files' },
+    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.', tags: ['persona', 'client'] },
+    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.', tags: ['persona', 'engineering'] },
     // Not in the stack's HEAD commit: unimportable, carries the
     // not-committed marker everywhere it is listed.
-    { id: 'skills/draft-entry', usage: 'link', status: 'experimental', summary: 'An entry drafted in the worktree but not committed yet.', committed: false },
+    { id: 'skills/draft-entry', usage: 'link', status: 'experimental', summary: 'An entry drafted in the worktree but not committed yet.', tags: ['agents', 'draft'], committed: false },
   ];
 
   const KIND_OF = { skills: 'skill', styles: 'style', systems: 'system', components: 'component', libraries: 'library', assets: 'asset', templates: 'template', workers: 'worker' };
+
+  const DOMAIN_TAGS_BY_NAME = {
+    card: ['ui', 'layout'],
+    dialog: ['ui', 'overlays'],
+    input: ['ui', 'forms'],
+    select: ['ui', 'forms'],
+    tabs: ['ui', 'navigation'],
+    tooltip: ['ui', 'overlays'],
+    avatar: ['ui', 'media'],
+    badge: ['ui', 'status'],
+    sheet: ['ui', 'overlays'],
+    menu: ['ui', 'navigation'],
+    'dither-button': ['ui', 'canvas'],
+    'fresh-skill': ['agents', 'workflow'],
+    button: ['ui', 'forms'],
+  };
+  const FALLBACK_TAGS_BY_KIND = {
+    skill: ['agents'],
+    style: ['theme'],
+    system: ['architecture'],
+    component: ['ui'],
+    library: ['frontend'],
+    asset: ['brand'],
+    template: ['scaffold'],
+    worker: ['persona'],
+  };
 
   const listLine = (e) =>
     `- ${e.id} [${e.usage}${e.status === 'stable' ? '' : `, ${e.status}`}]: ${e.summary}`;
 
   const entryName = (e) => e.id.split('/').pop();
   const entryKind = (e) => KIND_OF[e.id.split('/')[0]];
+  const entryTags = (e) =>
+    Array.isArray(e.tags) && e.tags.length
+      ? [...e.tags]
+      : [...(DOMAIN_TAGS_BY_NAME[entryName(e)] ?? FALLBACK_TAGS_BY_KIND[entryKind(e)] ?? [])];
+  const entryTargets = (e) => (Array.isArray(e.targets) ? [...e.targets] : []);
 
   const entryManifest = (e) => {
     const m = {
@@ -110,8 +143,8 @@
       summary: e.summary,
       status: e.status,
       origin: 'custom',
-      tags: [entryName(e), 'fixture'],
-      targets: ['any'],
+      tags: entryTags(e),
+      targets: entryTargets(e),
     };
     if (e.requires) m.requires = e.requires;
     if (e.payload) m.payload = e.payload;
@@ -177,8 +210,8 @@
       origin: 'custom',
       usage: e.usage,
       doc: `${e.id}/${entryDocName(e)}`,
-      tags: [entryName(e), 'fixture'],
-      targets: ['any'],
+      tags: entryTags(e),
+      targets: entryTargets(e),
       ...(e.requires ? { requires: e.requires } : {}),
       ...(e.payload ? { payload: e.payload } : {}),
       ...(e.library ? { library: e.library } : {}),
@@ -851,6 +884,59 @@
   const kindMatch = (e, kind) =>
     !kind || e.id.split('/')[0] === `${kind}s` || (kind === 'component' && e.id.startsWith('components/'));
 
+  const removedIds = new Set();
+
+  const authState = flags.includes('offline')
+    ? {
+        signedIn: false,
+        login: null,
+        name: 'Vikas',
+        avatarUrl: null,
+        role: 'local-owner',
+        publishMode: 'push',
+        admins: ['vikas'],
+        source: 'local-owner',
+        repoSlug: null,
+      }
+    : flags.includes('member')
+      ? {
+          signedIn: true,
+          login: 'alex',
+          name: 'Alex',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/2?v=4',
+          role: 'member',
+          publishMode: 'pr',
+          admins: ['vikas', '@escacs/core'],
+          source: 'github',
+          repoSlug: 'escacs/stack',
+        }
+      : {
+          signedIn: true,
+          login: 'vikas',
+          name: 'Vikas',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+          role: 'admin',
+          publishMode: 'pr',
+          admins: ['vikas', '@escacs/core'],
+          source: 'github',
+          repoSlug: 'escacs/stack',
+        };
+
+  const PLURAL_OF = {
+    skill: 'skills',
+    style: 'styles',
+    system: 'systems',
+    component: 'components',
+    library: 'libraries',
+    asset: 'assets',
+    template: 'templates',
+    worker: 'workers',
+  };
+
+  function allEntries() {
+    return [...CATALOG, ...(fx.extraCatalog ?? []), ...extra].filter((e) => !removedIds.has(e.id));
+  }
+
   function stack({ subcommand: sub, args = [] }) {
     if (!fx.node.ok) return errOut('node 22+ is required (fixture: no-node scenario)');
     const { json, dryRun, kind, to, file, noBackup, choices, positional } = splitArgs(args);
@@ -867,12 +953,11 @@
     if (sub === 'list' && !positional[0] && listsFail) {
       return errOut(listFailMsg);
     }
-    const catalog = [...CATALOG, ...(fx.extraCatalog ?? [])];
-    const visible = [...catalog.filter((e) => !(fx.noWorkers && e.id.startsWith('workers/'))), ...extra];
+    const visible = allEntries().filter((e) => !(fx.noWorkers && e.id.startsWith('workers/')));
     // The pick-multi fixture needs two same-named entries; the default
     // catalog keeps unique names, so the twin only exists under the flag.
     if (pickFlag === 'multi') {
-      visible.push({ id: 'components/legacy/button', usage: 'copy', status: 'experimental', summary: 'Legacy button that shares its name with the react one.', library: { name: 'legacy', extends: null, default: false } });
+      visible.push({ id: 'components/legacy/button', usage: 'copy', status: 'experimental', summary: 'Legacy button that shares its name with the react one.', tags: ['ui', 'forms'], targets: ['react'], library: { name: 'legacy', extends: null, default: false } });
     }
     switch (sub) {
       case 'list': {
@@ -887,7 +972,7 @@
         const q = (positional[0] ?? '').toLowerCase();
         const rows = visible.filter((e) => {
           if (!kindMatch(e, kind)) return false;
-          return !q || `${e.id} ${e.summary}`.toLowerCase().includes(q);
+          return !q || `${e.id} ${e.summary} ${entryTags(e).join(' ')}`.toLowerCase().includes(q);
         });
         if (!json) return okOut(rows.length ? rows.map(listLine).join('\n') : 'No matching entries.');
         return jsonOut({
@@ -1528,6 +1613,86 @@
       code: 0,
       truncated: false,
     }),
+    auth_status: async () => structuredClone(authState),
+    repo_manage_admins: async ({ action, target, publishMode } = {}) => {
+      if (authState.role === 'member') throw 'Forbidden: admin role required';
+      if (action === 'add') {
+        const clean = String(target || '').trim();
+        if (!clean || clean.startsWith('-') || /\s/.test(clean)) throw 'invalid admin target';
+        if (!authState.admins.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+          authState.admins.push(clean);
+        }
+      } else if (action === 'remove') {
+        const clean = String(target || '').trim();
+        if (!clean || clean.startsWith('-') || /\s/.test(clean)) throw 'invalid admin target';
+        authState.admins = authState.admins.filter((a) => a.toLowerCase() !== clean.toLowerCase());
+      } else if (action === 'set-publish') {
+        if (publishMode !== 'pr' && publishMode !== 'push') throw "publishMode must be 'pr' or 'push'";
+        authState.publishMode = publishMode;
+      } else {
+        throw `invalid admin action: ${action}`;
+      }
+      return structuredClone(authState);
+    },
+    repo_curate_entry: async ({ source, kind, name, summary, tags } = {}) => {
+      if (authState.role === 'member') throw 'Forbidden: admin role required';
+      const cleanSource = String(source || '').trim();
+      if (!cleanSource || cleanSource.startsWith('-')) throw 'invalid source';
+      const resolvedKind = kind || (cleanSource.endsWith('.json') ? 'component' : 'skill');
+      const plural = PLURAL_OF[resolvedKind] || 'skills';
+      const resolvedName = (name || cleanSource.split('/').pop() || 'entry').replace(/\.json$/, '');
+      const id = `${plural}/${resolvedName}`;
+      const entry = {
+        id,
+        usage: resolvedKind === 'component' ? 'copy' : 'link',
+        status: 'experimental',
+        summary: summary || `Curated ${resolvedName} from ${cleanSource}.`,
+        tags: Array.isArray(tags) && tags.length ? [...tags] : [...(FALLBACK_TAGS_BY_KIND[resolvedKind] ?? ['agents'])],
+      };
+      removedIds.delete(id);
+      const idx = extra.findIndex((e) => e.id === id);
+      if (idx >= 0) extra[idx] = entry;
+      else extra.push(entry);
+      return jsonOut({
+        command: 'repo',
+        action: 'curate',
+        id,
+        kind: resolvedKind,
+        name: resolvedName,
+        source: cleanSource,
+        summary: entry.summary,
+        tags: entry.tags,
+        publishMode: authState.publishMode,
+      });
+    },
+    repo_update_entry: async ({ id, summary, tags, status } = {}) => {
+      if (authState.role === 'member') throw 'Forbidden: admin role required';
+      const target = allEntries().find((e) => e.id === id);
+      if (!target) return errOut(`no entry "${id}"`);
+      if (summary != null && String(summary).trim()) target.summary = String(summary).trim();
+      if (Array.isArray(tags)) target.tags = tags.map((t) => String(t).trim()).filter(Boolean);
+      if (status != null && String(status).trim()) target.status = String(status).trim();
+      return jsonOut({
+        command: 'repo',
+        action: 'update-entry',
+        id: target.id,
+        summary: target.summary,
+        tags: entryTags(target),
+        status: target.status,
+      });
+    },
+    repo_remove_entry: async ({ id } = {}) => {
+      if (authState.role === 'member') throw 'Forbidden: admin role required';
+      const target = allEntries().find((e) => e.id === id);
+      if (!target) return errOut(`no entry "${id}"`);
+      removedIds.add(target.id);
+      return jsonOut({
+        command: 'repo',
+        action: 'remove-entry',
+        id: target.id,
+        removed: true,
+      });
+    },
   };
 
   // Deterministic reloads per scenario.
