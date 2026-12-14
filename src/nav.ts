@@ -5,7 +5,7 @@ import { href, parseHash } from './router';
 
 export const currentScenario = (): string => parseHash(location.hash).scenario;
 
-export function go(view: 'project' | 'browse' | 'settings'): void {
+export function go(view: 'home' | 'project' | 'browse' | 'repo' | 'settings'): void {
   location.hash = href(currentScenario(), view);
 }
 

@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light;
+  font-feature-settings: "cv11", "ss01";
 
   /* Brand */
   --primary:                    #111113; /* Deep obsidian ink primary CTA */
@@ -140,28 +141,41 @@
   --content-max-width:          1280px;
 
   /* Type */
-  --font-display:               "Plus Jakarta Sans", "Adwaita Sans", system-ui, -apple-system, sans-serif;
-  --font-body:                  "Plus Jakarta Sans", "Adwaita Sans", system-ui, -apple-system, sans-serif;
-  --font-mono:                  "IBM Plex Mono", "Adwaita Mono", ui-monospace, monospace;
-  --font-size-xs:               11.5px;
-  --font-size-sm:               12.5px;
-  --font-size-base:             13.5px;
-  --font-size-md:               14.5px;
-  --font-size-lg:               17px;
-  --font-size-xl:               21px;
-  --font-size-2xl:              26px;
-  --font-size-3xl:              30px;
-  --font-size-4xl:              38px;
-  --line-height-tight:          1.2;
-  --line-height-normal:         1.5;
-  --line-height-relaxed:        1.65;
+  --font-sans:                  "Inter Variable", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display:               var(--font-sans);
+  --font-body:                  var(--font-sans);
+  --font-mono:                  "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+  --text-xs:                    12px;
+  --leading-xs:                 16px;
+  --text-sm:                    13px;
+  --leading-sm:                 20px;
+  --text-md:                    14px;
+  --leading-md:                 20px;
+  --text-lg:                    16px;
+  --leading-lg:                 24px;
+  --text-xl:                    20px;
+  --leading-xl:                 28px;
+  --text-2xl:                   24px;
+  --leading-2xl:                32px;
+  --font-size-xs:               var(--text-xs);
+  --font-size-sm:               var(--text-sm);
+  --font-size-base:             var(--text-md);
+  --font-size-md:               var(--text-md);
+  --font-size-lg:               var(--text-lg);
+  --font-size-xl:               var(--text-xl);
+  --font-size-2xl:              var(--text-2xl);
+  --font-size-3xl:              var(--text-2xl);
+  --font-size-4xl:              var(--text-2xl);
+  --line-height-tight:          1.25;
+  --line-height-normal:         1.45;
+  --line-height-relaxed:        1.6;
   --font-weight-regular:        400;
   --font-weight-medium:         500;
   --font-weight-semibold:       600;
-  --font-weight-bold:           700;
+  --font-weight-bold:           600;
   --tracking-tight:             -0.02em;
   --tracking-normal:            -0.005em;
-  --tracking-wide:              0.04em;
+  --tracking-wide:              0.02em;
 
   /* Elevation: flat hairlines, restrained floating shadows only for overlays */
   --elevation-0:                none;

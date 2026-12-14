@@ -71,10 +71,12 @@ function build(): Command[] {
   const list: Command[] = [];
   const add = (cmd: Omit<Command, 'disabled'> & { disabled?: string | null }) => list.push({ disabled: null, ...cmd });
 
+  add({ id: 'go-home', title: 'Go to Home', group: 'Navigate', icon: 'home', keywords: 'hub start projects overview', run: () => go('home') });
   add({ id: 'go-project', title: 'Go to Project', group: 'Navigate', icon: 'folder', shortcut: { mod: true, key: '1' }, keywords: 'imports drift', run: () => go('project'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'layers', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', shortcut: { mod: true, key: '3' }, keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-repo', title: 'Manage stack repository', group: 'Navigate', icon: 'shield', keywords: 'admin catalog curate admins access stack repo', run: () => go('repo') });
   add({ id: 'go-settings', title: 'Open Settings', group: 'Navigate', icon: 'settings', shortcut: { mod: true, key: ',' }, keywords: 'preferences config stack repo scan roots marketplaces t3', run: () => go('settings') });
   add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
 
