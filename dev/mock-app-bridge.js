@@ -370,7 +370,6 @@
     recentProjects: [],
     stackPath: '/home/dev/escacs/stack',
     stackRepo: null,
-    marketplaces: [],
     scanRoot: null,
     scanRoots: [],
     worker: 'mel',
@@ -1488,6 +1487,47 @@
       return projectDir || '/home/dev/projects/folio';
     },
     t3_open_app: async () => null,
+    marketplace_fetch: async ({ url }) => {
+      if (String(url || '').includes('registry.json')) {
+        return JSON.stringify({
+          name: 'shadcn/ui',
+          homepage: 'https://ui.shadcn.com',
+          items: [
+            { name: 'button', type: 'registry:ui', title: 'Button', description: 'Displays a button.', categories: ['inputs'] },
+            { name: 'dialog', type: 'registry:ui', title: 'Dialog', description: 'A modal dialog.', categories: ['overlays'] },
+          ],
+        });
+      }
+      if (String(url || '').includes('.claude-plugin/marketplace.json')) {
+        return JSON.stringify({
+          plugins: [
+            { name: 'document-skills', description: 'Document authoring tools', skills: ['./skills/pdf', './skills/docx'], category: 'docs' },
+          ],
+        });
+      }
+      return JSON.stringify([{ name: 'webapp-testing', type: 'dir', path: 'skills/webapp-testing' }]);
+    },
+    marketplace_install: async ({ source, to, dryRun }) => ({
+      stdout: JSON.stringify(
+        {
+          command: 'marketplace',
+          action: 'install',
+          dryRun: Boolean(dryRun),
+          id: `skill/${String(source || 'item').split('/').pop()}`,
+          kind: String(source || '').endsWith('.json') ? 'component' : 'skill',
+          name: String(source || 'item').split('/').pop(),
+          path: to || `.agents/skills/${String(source || 'item').split('/').pop()}`,
+          source: String(source || ''),
+          files: ['SKILL.md'],
+          gitignore: 'unchanged',
+        },
+        null,
+        2,
+      ),
+      stderr: '',
+      code: 0,
+      truncated: false,
+    }),
   };
 
   // Deterministic reloads per scenario.

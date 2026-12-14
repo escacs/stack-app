@@ -192,7 +192,7 @@ export function T3Inject(props: {
     <Show
       when={info()?.t3Available}
       fallback={
-        <Show when={info()?.t3Error}>
+        <Show when={info()?.t3Version != null ? info()?.t3Error : null}>
           {(msg) => (
             <Well variant="tray" class="t3tray t3inject t3inject--offline" aria-label="T3 Code status">
               <div class="t3tray__row">

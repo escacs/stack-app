@@ -284,6 +284,25 @@ export function t3RegisterProject(projectDir: string, title?: string | null): Pr
 export const t3OpenApp = (projectDir: string): Promise<void> =>
   invoke('t3_open_app', { projectDir });
 
+/** Fetch an external HTTPS marketplace catalog via the Rust shell (avoids loosening webview CSP). */
+export const marketplaceFetch = (url: string): Promise<string> =>
+  invoke('marketplace_fetch', { url });
+
+/** Install a marketplace skill or component into projectDir via @escacs/stack-cli. */
+export function marketplaceInstall(opts: {
+  source: string;
+  projectDir: string;
+  to?: string | null;
+  dryRun?: boolean;
+}): Promise<StackOut> {
+  return invoke('marketplace_install', {
+    source: opts.source,
+    projectDir: opts.projectDir,
+    ...(opts.to ? { to: opts.to } : {}),
+    ...(opts.dryRun ? { dryRun: true } : {}),
+  });
+}
+
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.
 export function errText(err: unknown): string {

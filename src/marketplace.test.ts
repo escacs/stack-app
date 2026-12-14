@@ -8,6 +8,7 @@ import {
   fetchMarketplaceSource,
   filterMarketplaceItems,
   marketplaceInstallCommand,
+  marketplaceInstallSource,
   parseClaudeMarketplaceJson,
   parseGitHubRepo,
   parseGitHubSkillsList,
@@ -39,6 +40,10 @@ describe('effectiveMarketplaces and parseGitHubRepo', () => {
   it('preserves configured marketplaces and defaults enabled to true', () => {
     const list = effectiveMarketplaces([{ name: 'Custom', url: 'org/repo', kind: 'github' }]);
     expect(list).toEqual([{ name: 'Custom', url: 'org/repo', kind: 'github', enabled: true }]);
+  });
+
+  it('respects an explicit empty array when the user removes all marketplaces', () => {
+    expect(effectiveMarketplaces([])).toEqual([]);
   });
 
   it('parses GitHub URLs and owner/repo shorthands', () => {
@@ -149,9 +154,11 @@ describe('marketplaceInstallCommand and filterMarketplaceItems', () => {
     ...parseShadcnRegistryJson({ items: [{ name: 'button', type: 'registry:ui', description: 'Clickable button' }] }, shadcnSrc),
   ];
 
-  it('builds stack marketplace install commands', () => {
+  it('builds stack marketplace install commands and install sources', () => {
     expect(marketplaceInstallCommand(items[0])).toBe('stack marketplace install anthropics/skills skills/pdf');
     expect(marketplaceInstallCommand(items[1])).toBe('stack marketplace install https://ui.shadcn.com/r/registry.json button');
+    expect(marketplaceInstallSource(items[0])).toBe('anthropics/skills/pdf');
+    expect(marketplaceInstallSource(items[1])).toBe('https://ui.shadcn.com/r/button.json');
   });
 
   it('filters by kind and search query', () => {

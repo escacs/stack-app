@@ -3,7 +3,7 @@
 // lets the user filter by query/kind, copy the `stack marketplace install`
 // command, or run a direct import.
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
-import { errText, stackRun } from '../bridge';
+import { errText, marketplaceInstall } from '../bridge';
 import { config, refreshLock, refreshReport } from '../store';
 import {
   clearMarketplaceCache,
@@ -11,7 +11,7 @@ import {
   fetchMarketplaceSource,
   filterMarketplaceItems,
   marketplaceInstallCommand,
-  parseGitHubRepo,
+  marketplaceInstallSource,
   type MarketplaceItem,
   type MarketplaceItemKind,
 } from '../marketplace';
@@ -84,12 +84,13 @@ export function MarketplaceView(props: {
   async function installDirect(item: MarketplaceItem): Promise<void> {
     const c = config();
     if (!c?.project || props.busy || installingId()) return;
-    const gh = parseGitHubRepo(item.sourceUrl);
-    const srcArg = gh ? `${gh.owner}/${gh.repo}` : item.sourceUrl;
     setInstallingId(item.id);
     props.onBegin();
     try {
-      const out = await stackRun('marketplace', ['install', srcArg, item.installRef], c.project, c.stackPath);
+      const out = await marketplaceInstall({
+        source: marketplaceInstallSource(item),
+        projectDir: c.project,
+      });
       if (out.code !== 0) {
         throw new Error(out.stderr.trim() || out.stdout.trim() || `marketplace install exited with code ${out.code}`);
       }

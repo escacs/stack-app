@@ -372,23 +372,28 @@ export default function Settings(props: { scenario: string }) {
           </div>
         </div>
         <p class="dimtxt">External Claude Skills marketplaces and shadcn/ui component registries.</p>
-        <ul class="settings__list">
-          <For each={marketplaces()}>
-            {(m) => (
-              <li class="settings__item">
-                <Badge tone={m.enabled !== false ? 'info' : 'neutral'}>{m.kind}</Badge>
-                <span class="settings__item-name">{m.name}</span>
-                <span class="settings__item-text mono dimtxt">{m.url}</span>
-                <Button size="sm" variant="ghost" onClick={() => void toggleMarketplace(m.url)}>
-                  {m.enabled !== false ? 'Disable' : 'Enable'}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => void removeMarketplace(m.url)}>
-                  Remove
-                </Button>
-              </li>
-            )}
-          </For>
-        </ul>
+        <Show
+          when={marketplaces().length > 0}
+          fallback={<p class="dimtxt">No marketplaces configured. Add one below or click Reset defaults.</p>}
+        >
+          <ul class="settings__list">
+            <For each={marketplaces()}>
+              {(m) => (
+                <li class="settings__item">
+                  <Badge tone={m.enabled !== false ? 'info' : 'neutral'}>{m.kind}</Badge>
+                  <span class="settings__item-name">{m.name}</span>
+                  <span class="settings__item-text mono dimtxt">{m.url}</span>
+                  <Button size="sm" variant="ghost" onClick={() => void toggleMarketplace(m.url)}>
+                    {m.enabled !== false ? 'Disable' : 'Enable'}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => void removeMarketplace(m.url)}>
+                    Remove
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
         <form
           class="settings__mkt-form"
           onSubmit={(ev) => {

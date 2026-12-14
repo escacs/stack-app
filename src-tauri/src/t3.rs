@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::paths::canonical_dir;
@@ -229,8 +229,17 @@ fn parse_porcelain_blocks(raw: &str) -> Vec<ParsedWorktree> {
 pub fn build_worktrees(raw: &str, current_canon: &Path, check_fs: bool) -> (String, Vec<WorktreeInfo>) {
     let parsed = parse_porcelain_blocks(raw);
     let current_str = current_canon.display().to_string();
+    let bare_root = parsed.first().filter(|w| w.bare).map(|w| {
+        let wp = Path::new(&w.path);
+        let canon = if check_fs {
+            wp.canonicalize().unwrap_or_else(|_| wp.to_path_buf())
+        } else {
+            wp.to_path_buf()
+        };
+        canon.display().to_string()
+    });
     let mut worktrees = Vec::new();
-    for w in parsed {
+    for (idx, w) in parsed.into_iter().enumerate() {
         if w.bare {
             continue;
         }
@@ -249,7 +258,7 @@ pub fn build_worktrees(raw: &str, current_canon: &Path, check_fs: bool) -> (Stri
         } else {
             false
         };
-        let is_main = worktrees.is_empty();
+        let is_main = bare_root.is_none() && idx == 0;
         worktrees.push(WorktreeInfo {
             is_main,
             is_t3: is_t3_worktree_path(&path_str),
@@ -260,10 +269,9 @@ pub fn build_worktrees(raw: &str, current_canon: &Path, check_fs: bool) -> (Stri
             detached: w.detached,
         });
     }
-    let main_root = worktrees
-        .first()
-        .map(|w| w.path.clone())
-        .unwrap_or_else(|| current_str);
+    let main_root = bare_root
+        .or_else(|| worktrees.first().map(|w| w.path.clone()))
+        .unwrap_or(current_str);
     (main_root, worktrees)
 }
 
@@ -831,24 +839,12 @@ pub fn t3_open_app(project_dir: String) -> Result<(), String> {
     };
     let mut cmd = Command::new(t3_bin);
     unpoison_env(&mut cmd);
-    cmd.args(["app", &main_root]);
-    let (code, out, err) = run_with_timeout_hint(
-        &mut cmd,
-        T3_READ_TIMEOUT,
-        "t3 app",
-        "Could not launch the T3 Code app.",
-    )?;
-    if code != 0 {
-        let stderr_s = String::from_utf8_lossy(&err.bytes).trim().to_string();
-        let stdout_s = String::from_utf8_lossy(&out.bytes).trim().to_string();
-        return Err(if !stderr_s.is_empty() {
-            stderr_s
-        } else if !stdout_s.is_empty() {
-            stdout_s
-        } else {
-            format!("t3 app exited {code}")
-        });
-    }
+    cmd.args(["app", &main_root])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn()
+        .map_err(|e| format!("Could not launch the T3 Code app: {e}"))?;
     Ok(())
 }
 
@@ -1014,9 +1010,9 @@ branch refs/heads/main
 ";
         let cur = Path::new("/home/mel/wt-main");
         let (main_root, wts) = build_worktrees(porcelain, cur, false);
-        assert_eq!(main_root, "/home/mel/wt-main");
+        assert_eq!(main_root, "/home/mel/bare.git");
         assert_eq!(wts.len(), 1);
-        assert!(wts[0].is_main && wts[0].is_current);
+        assert!(!wts[0].is_main && wts[0].is_current);
     }
 
     #[test]

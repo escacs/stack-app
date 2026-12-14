@@ -120,3 +120,19 @@ pub async fn t3_register_project(
 pub async fn t3_open_app(project_dir: String) -> Result<(), String> {
     blocking(move || crate::t3::t3_open_app(project_dir)).await?
 }
+
+#[tauri::command]
+pub async fn marketplace_fetch(url: String) -> Result<String, String> {
+    blocking(move || crate::marketplace::marketplace_fetch(url)).await?
+}
+
+#[tauri::command]
+pub async fn marketplace_install(
+    source: String,
+    project_dir: String,
+    to: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::marketplace::marketplace_install(source, project_dir, to, dry_run))
+        .await?
+}
