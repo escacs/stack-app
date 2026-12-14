@@ -12,7 +12,10 @@ import {
   runGit,
   updateConfig,
 } from './config.mjs';
-import { loadCatalog, loadPresets } from './catalog.mjs';
+import { KIND_TO_DIR, cleanTags, findEntry, loadCatalog, loadPresets } from './catalog.mjs';
+import { requireAdmin } from './auth.mjs';
+import { fetchMarketplaceItem, validateItemName } from './marketplace.mjs';
+import { joinInside } from './project.mjs';
 
 function hasBinary(bin) {
   try {
@@ -76,7 +79,7 @@ process.exit(res.status ?? 0);
       `---
 name: starter
 description: Starter skill included in your new stack repository.
-tags: [starter, example]
+tags: [workflow, agents]
 ---
 
 # Starter Skill
@@ -117,7 +120,7 @@ Use this skill as a template for your own reusable agent workflows and instructi
               kind: 'skill',
               name: 'starter',
               summary: 'Starter skill included in your new stack repository.',
-              tags: ['starter', 'example'],
+              tags: ['workflow', 'agents'],
             },
           ],
         },
@@ -349,5 +352,415 @@ export function repoInfo(opts = {}) {
     counts,
     totalEntries: entries.length,
     presets: presets.length,
+  };
+}
+
+const VALID_ENTRY_STATUSES = new Set(['active', 'experimental', 'deprecated']);
+
+function parseTagsInput(tags) {
+  if (Array.isArray(tags)) {
+    return tags.flatMap((t) => String(t).split(',')).map((s) => s.trim()).filter(Boolean);
+  }
+  if (typeof tags === 'string') {
+    return tags.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function readCatalogFile(stackPath) {
+  const catalogPath = path.join(stackPath, 'catalog.json');
+  if (!fs.existsSync(catalogPath)) {
+    return { path: catalogPath, data: { version: 1, entries: [] } };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.entries)) {
+      return { path: catalogPath, data: parsed };
+    }
+  } catch {
+    // ignore malformed catalog
+  }
+  return { path: catalogPath, data: { version: 1, entries: [] } };
+}
+
+function writeCatalogFile(stackPath, data) {
+  const catalogPath = path.join(stackPath, 'catalog.json');
+  const entries = Array.isArray(data.entries) ? [...data.entries] : [];
+  entries.sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+  const payload = { ...data, version: data.version || 1, entries };
+  fs.writeFileSync(catalogPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+}
+
+function upsertCatalogEntry(stackPath, record) {
+  const { data } = readCatalogFile(stackPath);
+  const idx = data.entries.findIndex((e) => e && e.id === record.id);
+  if (idx !== -1) {
+    data.entries[idx] = { ...data.entries[idx], ...record };
+  } else {
+    data.entries.push(record);
+  }
+  writeCatalogFile(stackPath, data);
+}
+
+function removeCatalogEntry(stackPath, id) {
+  const { data } = readCatalogFile(stackPath);
+  const next = data.entries.filter((e) => e && e.id !== id);
+  if (next.length !== data.entries.length) {
+    writeCatalogFile(stackPath, { ...data, entries: next });
+  }
+}
+
+function safeSlug(str) {
+  const cleaned = String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned || 'update';
+}
+
+/**
+ * `stack repo curate <marketplace-source> [--kind skill|component|style] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run]`
+ * Admin-gated: fetches an item from a marketplace and curates it into the org stack repo.
+ */
+export async function repoCurate(stackPath, source, opts = {}) {
+  const env = opts.env || process.env;
+  if (!source) {
+    const err = new Error(
+      'Usage: stack repo curate <marketplace-source> [--kind skill|component|style] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run]',
+    );
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const auth = requireAdmin(stackPath, { env });
+  const fetched = await fetchMarketplaceItem(source, { env, fetchImpl: opts.fetchImpl });
+
+  const kind = opts.kind ? String(opts.kind).trim().toLowerCase() : fetched.kind;
+  if (!KIND_TO_DIR[kind]) {
+    const err = new Error(`Invalid --kind "${kind}". Expected one of: ${Object.keys(KIND_TO_DIR).join(', ')}`);
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const slug = validateItemName(opts.name ? String(opts.name).trim() : fetched.name, 'entry name');
+  const id = `${kind}/${slug}`;
+  const summary = opts.summary !== undefined ? String(opts.summary).trim() : (fetched.summary || '');
+  const rawTags = opts.tags !== undefined ? parseTagsInput(opts.tags) : (fetched.tags || []);
+  const tags = cleanTags(rawTags, { name: slug, id, kind });
+  const dryRun = Boolean(opts.dryRun);
+
+  const relDir = `${KIND_TO_DIR[kind]}/${slug}`;
+  const entryDir = joinInside(stackPath, relDir);
+
+  const validatedFiles = fetched.files.map((f) => {
+    if (f.rawTarget !== undefined && f.rawTarget !== null) {
+      joinInside(entryDir, f.rawTarget);
+    }
+    if (f.rawPath !== undefined && f.rawPath !== null) {
+      joinInside(entryDir, f.rawPath);
+    }
+    const targetFull = joinInside(entryDir, f.rel);
+    return { ...f, targetFull };
+  });
+
+  const upstream = {
+    source: fetched.source,
+    marketplace: fetched.marketplace || null,
+    curatedBy: auth.user.login,
+    curatedAt: new Date().toISOString(),
+  };
+
+  const stackManifest = {
+    id,
+    kind,
+    name: slug,
+    summary,
+    status: 'active',
+    tags,
+    upstream,
+  };
+  if (fetched.dependencies?.length) stackManifest.dependencies = fetched.dependencies;
+  if (fetched.registryDependencies?.length) stackManifest.registryDependencies = fetched.registryDependencies;
+
+  if (!dryRun) {
+    fs.mkdirSync(entryDir, { recursive: true });
+    for (const f of validatedFiles) {
+      fs.mkdirSync(path.dirname(f.targetFull), { recursive: true });
+      fs.writeFileSync(f.targetFull, f.content, 'utf8');
+    }
+    fs.writeFileSync(
+      path.join(entryDir, 'stack.json'),
+      JSON.stringify(stackManifest, null, 2) + '\n',
+      'utf8',
+    );
+    upsertCatalogEntry(stackPath, {
+      id,
+      kind,
+      name: slug,
+      summary,
+      status: 'active',
+      tags,
+    });
+  }
+
+  return {
+    command: 'repo',
+    action: 'curate',
+    dryRun,
+    id,
+    kind,
+    name: slug,
+    summary,
+    tags,
+    path: relDir,
+    files: [...validatedFiles.map((f) => f.rel), 'stack.json'],
+    upstream,
+  };
+}
+
+/**
+ * `stack repo update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated]`
+ * Admin-gated: updates metadata in the entry manifest and `catalog.json`.
+ */
+export function repoUpdateEntry(stackPath, id, opts = {}) {
+  const env = opts.env || process.env;
+  if (!id) {
+    const err = new Error(
+      'Usage: stack repo update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated]',
+    );
+    err.exitCode = 2;
+    throw err;
+  }
+
+  requireAdmin(stackPath, { env });
+
+  const entry = findEntry(stackPath, id);
+  if (!entry) {
+    const err = new Error(`Entry not found: ${id}`);
+    err.exitCode = 4;
+    throw err;
+  }
+
+  if (opts.status !== undefined && !VALID_ENTRY_STATUSES.has(String(opts.status))) {
+    const err = new Error(
+      `Invalid --status "${opts.status}". Expected one of: ${Array.from(VALID_ENTRY_STATUSES).join(', ')}`,
+    );
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const nextSummary = opts.summary !== undefined ? String(opts.summary).trim() : entry.summary;
+  const nextStatus = opts.status !== undefined ? String(opts.status) : entry.status;
+  const nextTags = opts.tags !== undefined
+    ? cleanTags(parseTagsInput(opts.tags), { name: entry.name, id: entry.id, kind: entry.kind })
+    : entry.tags;
+
+  const entryDir = joinInside(stackPath, entry._relDir);
+  const manifestCandidates = ['stack.json', 'manifest.json', 'entry.json'];
+  let manifestPath = path.join(entryDir, 'stack.json');
+  let existing = {};
+  for (const name of manifestCandidates) {
+    const p = path.join(entryDir, name);
+    if (fs.existsSync(p)) {
+      manifestPath = p;
+      try {
+        existing = JSON.parse(fs.readFileSync(p, 'utf8')) || {};
+      } catch {
+        existing = {};
+      }
+      break;
+    }
+  }
+
+  const updatedManifest = {
+    ...existing,
+    id: entry.id,
+    kind: entry.kind,
+    name: entry.name,
+    summary: nextSummary,
+    status: nextStatus,
+    tags: nextTags,
+  };
+  fs.writeFileSync(manifestPath, JSON.stringify(updatedManifest, null, 2) + '\n', 'utf8');
+
+  upsertCatalogEntry(stackPath, {
+    id: entry.id,
+    kind: entry.kind,
+    name: entry.name,
+    summary: nextSummary,
+    status: nextStatus,
+    tags: nextTags,
+  });
+
+  return {
+    command: 'repo',
+    action: 'update-entry',
+    id: entry.id,
+    kind: entry.kind,
+    name: entry.name,
+    summary: nextSummary,
+    status: nextStatus,
+    tags: nextTags,
+    path: entry._relDir,
+  };
+}
+
+/**
+ * `stack repo remove-entry <id>`
+ * Admin-gated: removes an entry directory and its `catalog.json` record.
+ */
+export function repoRemoveEntry(stackPath, id, opts = {}) {
+  const env = opts.env || process.env;
+  if (!id) {
+    const err = new Error('Usage: stack repo remove-entry <id>');
+    err.exitCode = 2;
+    throw err;
+  }
+
+  requireAdmin(stackPath, { env });
+
+  const entry = findEntry(stackPath, id);
+  if (!entry) {
+    const err = new Error(`Entry not found: ${id}`);
+    err.exitCode = 4;
+    throw err;
+  }
+
+  const entryDir = joinInside(stackPath, entry._relDir);
+  fs.rmSync(entryDir, { recursive: true, force: true });
+  removeCatalogEntry(stackPath, entry.id);
+
+  return {
+    command: 'repo',
+    action: 'remove-entry',
+    id: entry.id,
+    path: entry._relDir,
+    removed: true,
+  };
+}
+
+/**
+ * `stack repo publish [--message <msg>] [--pr]`
+ * Admin-gated: stages and commits changes in the stack repo (`-c commit.gpgsign=false`);
+ * in PR mode (`--pr` or `stack-admins.json` `publish === "pr"`), creates branch `stack/<login>/<slug>`
+ * and runs or prints `gh pr create`.
+ */
+export function repoPublish(stackPath, opts = {}) {
+  const env = opts.env || process.env;
+  const auth = requireAdmin(stackPath, { env });
+
+  const statusRes = runGit(['status', '--porcelain'], stackPath);
+  if (!statusRes.ok) {
+    throw new Error(`Not a git repository: ${stackPath}`);
+  }
+  const changedFiles = statusRes.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (!changedFiles.length) {
+    return {
+      command: 'repo',
+      action: 'publish',
+      nothingToPublish: true,
+      mode: opts.pr || auth.publishMode === 'pr' ? 'pr' : 'push',
+      path: stackPath,
+      commit: getGitHead(stackPath) || '',
+      pushed: false,
+    };
+  }
+
+  const usePr = Boolean(opts.pr) || auth.publishMode === 'pr';
+  const message = (opts.message && String(opts.message).trim()) || 'chore(stack): publish curated updates';
+  let branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], stackPath).stdout || 'main';
+
+  if (usePr) {
+    const loginSlug = safeSlug(auth.user.login);
+    const topicSlug = safeSlug(opts.slug || message.replace(/^[^:]+:\s*/, ''));
+    branch = `stack/${loginSlug}/${topicSlug}-${Date.now().toString(36).slice(-4)}`;
+    const checkoutRes = runGit(['checkout', '-b', branch], stackPath);
+    if (!checkoutRes.ok) {
+      throw new Error(`git checkout -b ${branch} failed: ${checkoutRes.stderr || checkoutRes.stdout}`);
+    }
+  }
+
+  const userRes = runGit(['config', 'user.name'], stackPath);
+  if (!userRes.ok || !userRes.stdout) {
+    runGit(['config', 'user.name', auth.user.login || 'stack-cli'], stackPath);
+  }
+  const emailRes = runGit(['config', 'user.email'], stackPath);
+  if (!emailRes.ok || !emailRes.stdout) {
+    runGit(['config', 'user.email', `${auth.user.login || 'stack-cli'}@local`], stackPath);
+  }
+
+  const addRes = runGit(['add', '-A'], stackPath);
+  if (!addRes.ok) {
+    throw new Error(`git add failed: ${addRes.stderr || addRes.stdout}`);
+  }
+
+  const commitRes = runGit(['-c', 'commit.gpgsign=false', 'commit', '-m', message], stackPath);
+  if (!commitRes.ok) {
+    throw new Error(`git commit failed: ${commitRes.stderr || commitRes.stdout}`);
+  }
+
+  const commit = getGitHead(stackPath) || '';
+  let pushed = false;
+  let prUrl = null;
+  const prArgs = ['pr', 'create', '--title', message, '--body', 'Curated stack repository update via `stack repo publish`.'];
+  const prCommand = `gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`;
+
+  if (usePr) {
+    if (auth.remote && !auth.offline) {
+      const pushRes = runGit(['push', '-u', 'origin', branch], stackPath, { timeout: 60000 });
+      if (pushRes.ok) {
+        pushed = true;
+        if (hasBinary('gh') && auth.ghSignedIn) {
+          try {
+            prUrl = execFileSync('gh', prArgs, {
+              cwd: stackPath,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'pipe'],
+              timeout: 30000,
+              env,
+            }).trim();
+          } catch {
+            // Fall back to printing prCommand
+          }
+        }
+      }
+    }
+    return {
+      command: 'repo',
+      action: 'publish',
+      nothingToPublish: false,
+      mode: 'pr',
+      path: stackPath,
+      branch,
+      commit,
+      message,
+      filesChanged: changedFiles.length,
+      pushed,
+      prUrl,
+      prCommand,
+    };
+  }
+
+  if (auth.remote && !auth.offline) {
+    const pushRes = runGit(['push'], stackPath, { timeout: 60000 });
+    pushed = pushRes.ok;
+  }
+
+  return {
+    command: 'repo',
+    action: 'publish',
+    nothingToPublish: false,
+    mode: 'push',
+    path: stackPath,
+    branch,
+    commit,
+    message,
+    filesChanged: changedFiles.length,
+    pushed,
   };
 }

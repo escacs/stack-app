@@ -41,13 +41,28 @@ stack preset show <name> --json
 stack preset apply <name> [--dry-run] [--force] --json
 ```
 
-### Stack Repository Management
+### Stack Repository Management & Curation
 ```bash
 stack repo init <dir> --json
 stack repo connect <url-or-owner/repo-or-path> [--dir <path>] --json
 stack repo pull --json
 stack repo info --json
+stack repo curate <marketplace-source> [--kind skill|component|style] [--name <slug>] [--summary "<text>"] [--tags a,b] [--dry-run] --json
+stack repo update-entry <id> [--summary "<text>"] [--tags a,b] [--status active|experimental|deprecated] --json
+stack repo remove-entry <id> --json
+stack repo publish [--message "<msg>"] [--pr] --json
 ```
+- Mutating curation commands (`curate`, `update-entry`, `remove-entry`, `publish`) require `admin` or `local-owner` role (exit code `77` if `member`).
+
+### Organization Authorization
+```bash
+stack auth status [--stack <dir>] --json
+stack auth admins list [--stack <dir>] --json
+stack auth admins add <user-or-@org/team> [--stack <dir>] --json
+stack auth admins remove <user-or-@org/team> [--stack <dir>] --json
+```
+- Reads `stack-admins.json` in the stack repository root (`{ version: 1, admins: [...], publish: "pr" | "push" }`).
+- Resolves role (`admin`, `local-owner`, or `member`) via GitHub CLI (`gh`) permissions or local checkout writability.
 
 ### External Marketplaces (Claude Skills, shadcn/ui, GitHub)
 ```bash

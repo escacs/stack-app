@@ -461,26 +461,24 @@ export async function marketplaceSearch(query, opts = {}) {
 }
 
 /**
- * Install a skill or component from a marketplace source:
- * - Raw SKILL.md URL (`https://.../SKILL.md`)
- * - Raw shadcn item JSON URL (`https://.../r/button.json`)
- * - Named marketplace reference (`<marketplace>:<item>`)
- * - GitHub `owner/repo` or `owner/repo/skill-name`
+ * Fetch and parse a skill or component from a marketplace source without writing files.
+ * Reused by `marketplaceInstall` and `repoCurate`.
  */
-export async function marketplaceInstall(source, opts = {}) {
+export async function fetchMarketplaceItem(source, opts = {}) {
   if (!source) {
-    throw new Error('Usage: stack marketplace install <source> [--to <dir>] [--dry-run] [--project <dir>]');
+    throw new Error('Marketplace source is required.');
   }
-  const absProject = path.resolve(opts.projectDir || process.cwd());
-  const dryRun = Boolean(opts.dryRun);
   const fetchImpl = opts.fetchImpl;
   const cfg = readConfig(opts.env || process.env);
 
   let resolvedKind = 'skill';
   let entryName = '';
   let entryId = '';
+  let entrySummary = '';
+  let entryTags = [];
+  let marketplaceName = null;
   let provenanceSource = source;
-  let filesToWrite = []; // [{ rel, content }]
+  let filesToWrite = []; // [{ rel, rawPath, rawTarget, content }]
   let dependencies = [];
   let registryDependencies = [];
 
@@ -492,6 +490,7 @@ export async function marketplaceInstall(source, opts = {}) {
     if (!market) {
       throw new Error(`Unknown marketplace "${mName}". Run \`stack marketplace list\` to see configured marketplaces.`);
     }
+    marketplaceName = mName;
     if (market.type === 'shadcn') {
       const base = market.source.replace(/\/+$/, '').replace(/\/registry\.json$/, '');
       const cleanItemName = validateItemName(itemName.replace(/\.json$/, ''), 'shadcn item name');
@@ -501,6 +500,7 @@ export async function marketplaceInstall(source, opts = {}) {
       resolvedKind = 'component';
       entryName = parsed.name;
       entryId = `component/${parsed.name}`;
+      entrySummary = parsed.summary || '';
       provenanceSource = `marketplace:${mName}:${parsed.name}`;
       filesToWrite = parsed.files.map((f) => ({
         rel: f.path,
@@ -526,6 +526,8 @@ export async function marketplaceInstall(source, opts = {}) {
       resolvedKind = 'skill';
       entryName = found.name;
       entryId = `skill/${found.name}`;
+      entrySummary = String(fm.description || fm.summary || found.summary || '').trim();
+      entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
       provenanceSource = `marketplace:${mName}:${found.name}`;
       filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
     }
@@ -537,6 +539,8 @@ export async function marketplaceInstall(source, opts = {}) {
       resolvedKind = 'component';
       entryName = parsed.name;
       entryId = `component/${parsed.name}`;
+      entrySummary = parsed.summary || '';
+      marketplaceName = 'shadcn';
       provenanceSource = source;
       filesToWrite = parsed.files.map((f) => ({
         rel: f.path,
@@ -556,6 +560,9 @@ export async function marketplaceInstall(source, opts = {}) {
       entryName = validateItemName(rawName, 'skill name');
       resolvedKind = 'skill';
       entryId = `skill/${entryName}`;
+      entrySummary = String(fm.description || fm.summary || '').trim();
+      entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
+      marketplaceName = 'url';
       provenanceSource = source;
       filesToWrite = [{ rel: 'SKILL.md', content: text }];
     }
@@ -577,12 +584,55 @@ export async function marketplaceInstall(source, opts = {}) {
       validateItemName(String(fm.name), 'SKILL.md frontmatter name');
     }
     resolvedKind = 'skill';
+    entryName = entryName;
     entryId = `skill/${entryName}`;
+    entrySummary = String(fm.description || fm.summary || '').trim();
+    entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
+    marketplaceName = 'github';
     provenanceSource = `github:${repo}/${skillName}`;
     filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
   }
 
   validateItemName(entryName, resolvedKind === 'skill' ? 'skill name' : 'item name');
+
+  return {
+    kind: resolvedKind,
+    name: entryName,
+    id: entryId,
+    summary: entrySummary,
+    tags: entryTags,
+    marketplace: marketplaceName,
+    source: provenanceSource,
+    files: filesToWrite,
+    dependencies,
+    registryDependencies,
+  };
+}
+
+/**
+ * Install a skill or component from a marketplace source:
+ * - Raw SKILL.md URL (`https://.../SKILL.md`)
+ * - Raw shadcn item JSON URL (`https://.../r/button.json`)
+ * - Named marketplace reference (`<marketplace>:<item>`)
+ * - GitHub `owner/repo` or `owner/repo/skill-name`
+ */
+export async function marketplaceInstall(source, opts = {}) {
+  if (!source) {
+    throw new Error('Usage: stack marketplace install <source> [--to <dir>] [--dry-run] [--project <dir>]');
+  }
+  const absProject = path.resolve(opts.projectDir || process.cwd());
+  const dryRun = Boolean(opts.dryRun);
+
+  const fetched = await fetchMarketplaceItem(source, opts);
+  const {
+    kind: resolvedKind,
+    name: entryName,
+    id: entryId,
+    source: provenanceSource,
+    files: filesToWrite,
+    dependencies,
+    registryDependencies,
+  } = fetched;
 
   const rawDestRel = opts.to !== undefined && opts.to !== null
     ? opts.to
