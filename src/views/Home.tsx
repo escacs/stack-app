@@ -22,20 +22,81 @@ import { toastFailure } from '../mutations';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
+export type RepoWorkflow = NonNullable<AuthReport['recommendedWorkflow']>;
+
 export function roleLabel(role: AuthReport['role'] | undefined): string {
-  if (role === 'admin') return 'Admin';
-  if (role === 'local-owner') return 'Local owner';
-  return 'Member';
+  switch (role) {
+    case 'admin':
+      return 'Admin';
+    case 'maintainer':
+      return 'Maintainer';
+    case 'contributor':
+      return 'Contributor';
+    case 'reader':
+      return 'Reader';
+    case 'local-owner':
+      return 'Local owner';
+    default:
+      return 'Reader';
+  }
 }
 
 export function roleTone(role: AuthReport['role'] | undefined): 'info' | 'success' | 'neutral' {
-  if (role === 'admin') return 'info';
-  if (role === 'local-owner') return 'success';
+  if (role === 'admin' || role === 'maintainer') return 'info';
+  if (role === 'local-owner' || role === 'contributor') return 'success';
   return 'neutral';
 }
 
+export function resolveWorkflow(auth: AuthReport | null): RepoWorkflow {
+  if (!auth) return 'read-only';
+  if (auth.recommendedWorkflow) return auth.recommendedWorkflow;
+  if (auth.canPushDirect) return 'direct-push';
+  if (auth.canOpenPr) return 'pull-request';
+  if (auth.role === 'admin' || auth.role === 'maintainer' || auth.role === 'local-owner') {
+    return auth.publishMode === 'push' ? 'direct-push' : 'pull-request';
+  }
+  if (auth.role === 'contributor') return 'pull-request';
+  return 'read-only';
+}
+
+export function workflowLabel(wf: RepoWorkflow): string {
+  switch (wf) {
+    case 'direct-push':
+      return 'Direct push';
+    case 'pull-request':
+      return 'Pull request';
+    case 'fork-pr':
+      return 'Fork & PR';
+    case 'read-only':
+      return 'Read-only';
+  }
+}
+
+export function workflowTone(wf: RepoWorkflow): 'success' | 'info' | 'warning' | 'neutral' {
+  switch (wf) {
+    case 'direct-push':
+      return 'success';
+    case 'pull-request':
+      return 'info';
+    case 'fork-pr':
+      return 'warning';
+    case 'read-only':
+      return 'neutral';
+  }
+}
+
 export function canManageRepo(auth: AuthReport | null): boolean {
-  return auth?.role === 'admin' || auth?.role === 'local-owner';
+  if (!auth) return false;
+  if (auth.recommendedWorkflow === 'read-only') return false;
+  if (auth.canPushDirect !== undefined || auth.canOpenPr !== undefined) {
+    return Boolean(auth.canPushDirect || auth.canOpenPr);
+  }
+  return (
+    auth.role === 'admin' ||
+    auth.role === 'maintainer' ||
+    auth.role === 'contributor' ||
+    auth.role === 'local-owner'
+  );
 }
 
 export default function Home(props: { scenario: string }) {
@@ -134,16 +195,16 @@ export default function Home(props: { scenario: string }) {
           </div>
         </div>
         <div class="home__header-actions">
-          <Button
-            size="sm"
-            variant="ghost"
+          <button
+            type="button"
+            class="home__refresh-link"
             disabled={authLoading()}
             onClick={() => void handleRefreshAuth()}
-            title="Check GitHub CLI authentication and stack repository role"
+            title="Check GitHub CLI authentication and stack repository permissions"
           >
-            <Icon name="refresh" size={13} />
-            {authLoading() ? 'Checking…' : auth()?.signedIn ? 'Refresh auth' : 'Sign in / Refresh auth'}
-          </Button>
+            <Icon name="refresh" size={12} />
+            <span>{authLoading() ? 'Checking…' : auth()?.signedIn ? 'Refresh auth' : 'Sign in / Refresh auth'}</span>
+          </button>
         </div>
       </header>
 
@@ -176,7 +237,7 @@ export default function Home(props: { scenario: string }) {
                   <button
                     type="button"
                     role="listitem"
-                    class="home__project-card"
+                    class="home__project-row"
                     data-current={isCurrent() ? '' : undefined}
                     onClick={() => {
                       if (isCurrent()) {
@@ -187,13 +248,16 @@ export default function Home(props: { scenario: string }) {
                     }}
                   >
                     <span class="home__project-icon">
-                      <Icon name="folder" size={16} />
+                      <Icon name="folder" size={15} />
                     </span>
                     <span class="home__project-info">
                       <span class="home__project-name">
-                        {leaf(p)}
+                        <span>{leaf(p)}</span>
                         <Show when={isCurrent()}>
-                          <Badge tone="info" size="xs">Active</Badge>
+                          <span class="home__active-indicator" title="Active project">
+                            <span class="home__active-dot" aria-hidden="true" />
+                            <span>Active</span>
+                          </span>
                         </Show>
                       </span>
                       <span class="home__project-path mono" title={p}>{p}</span>
@@ -219,7 +283,7 @@ export default function Home(props: { scenario: string }) {
           <div class="home__repo-top">
             <div class="home__repo-meta">
               <div class="home__repo-name-row">
-                <Icon name="layers" size={16} />
+                <Icon name="layers" size={15} />
                 <span class="home__repo-name">{repoDisplay()}</span>
                 <Show when={auth()}>
                   {(a) => <Badge tone={roleTone(a().role)} size="xs">{roleLabel(a().role)}</Badge>}
@@ -231,7 +295,7 @@ export default function Home(props: { scenario: string }) {
             </div>
             <div class="home__repo-stat">
               <span class="home__repo-count">{catalogEntries().length}</span>
-              <span class="home__repo-count-label">catalog entries</span>
+              <span class="home__repo-count-label">{catalogEntries().length === 1 ? 'entry' : 'entries'}</span>
             </div>
           </div>
 
@@ -241,27 +305,23 @@ export default function Home(props: { scenario: string }) {
             <Show
               when={isAdmin()}
               fallback={
-                <LinkButton variant="obsidian" href={href(props.scenario, 'browse')}>
+                <LinkButton variant="obsidian" size="sm" href={href(props.scenario, 'browse')}>
                   Browse catalog <Icon name="arrowRight" size={14} />
                 </LinkButton>
               }
             >
-              <LinkButton variant="obsidian" href={href(props.scenario, 'repo')}>
+              <LinkButton variant="obsidian" size="sm" href={href(props.scenario, 'repo')}>
                 Manage stack repo <Icon name="arrowRight" size={14} />
               </LinkButton>
             </Show>
             <Button
               variant="ghost"
+              size="sm"
               disabled={pulling() || !stack()?.valid}
               onClick={() => void runPull()}
             >
-              <Icon name="refresh" size={14} /> {pulling() ? 'Pulling…' : 'Pull latest'}
+              <Icon name="refresh" size={13} /> {pulling() ? 'Pulling…' : 'Pull latest'}
             </Button>
-            <Show when={isAdmin() && project()}>
-              <LinkButton variant="ghost" href={href(props.scenario, 'browse')}>
-                Browse catalog
-              </LinkButton>
-            </Show>
           </div>
         </div>
       </section>

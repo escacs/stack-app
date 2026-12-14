@@ -1,12 +1,15 @@
 import { Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { setActionRunner } from './humanize';
-import { actionError, addStackCommand, backgroundRefresh, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
+import { actionError, addStackCommand, backgroundRefresh, project, refreshAuth, refreshLock, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
 import { mac, runShortcut } from './commands';
+import { clearCatalogs } from './browseData';
+import { ensureCatalog } from './catalog';
+import { goSearch } from './nav';
 import { DialogHost } from './dialog';
 import { openPalette, paletteOpen, setPaletteOpen, sidebarCollapsed, toggleSidebar } from './overlays';
-import { matchSidebarToggle } from './shortcuts';
+import { DEFAULT_SHORTCUTS, isTyping, matchSidebarToggle, matchesBinding, parseBinding, recordingShortcut, shortcuts } from './shortcuts';
 import { modalOpen } from './modal';
 import { ToastRegion } from './toast';
 import { Overlays } from './views/Palette';
@@ -35,19 +38,56 @@ export default function App() {
     setHash(parseHash(location.hash));
   };
   const onHash = settle;
-  // Cmd/Ctrl+K and the command shortcuts. Inside a modal the keys never get
-  // here (the modal stops them); this also guards a modal opened elsewhere.
+  const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
+
+  const refreshActiveView = () => {
+    const v = view();
+    if (v === 'project') {
+      void refreshLock();
+    } else if (v === 'browse' || v === 'repo') {
+      clearCatalogs();
+      void ensureCatalog(config());
+    } else {
+      void refreshAuth();
+      void revalidateStack();
+    }
+  };
+
+  // Configurable shortcuts + command shortcuts. Inside a modal or while
+  // recording a new shortcut in Settings, global keys stay quiet.
   const onKey = (ev: KeyboardEvent) => {
-    if (!chrome() || blocked() || modalOpen()) return;
-    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'k') {
+    if (!chrome() || blocked() || modalOpen() || recordingShortcut()) return;
+    const sc = shortcuts();
+    const typing = isTyping(ev.target);
+    const hasModOrAlt = (binding: string) => {
+      const c = parseBinding(binding);
+      return Boolean(c?.mod || c?.alt);
+    };
+
+    if (matchesBinding(ev, sc.palette, mac) && (hasModOrAlt(sc.palette) || !typing)) {
       ev.preventDefault();
       if (paletteOpen()) setPaletteOpen(false);
       else openPalette();
       return;
     }
-    if (matchSidebarToggle(ev, mac)) {
+    if (
+      (matchesBinding(ev, sc.sidebar, mac) && (hasModOrAlt(sc.sidebar) || !typing)) ||
+      (sc.sidebar === DEFAULT_SHORTCUTS.sidebar && matchSidebarToggle(ev, mac))
+    ) {
       ev.preventDefault();
       toggleSidebar();
+      return;
+    }
+    if (matchesBinding(ev, sc.search, mac) && (hasModOrAlt(sc.search) || !typing)) {
+      if (config()?.project) {
+        ev.preventDefault();
+        goSearch();
+      }
+      return;
+    }
+    if (matchesBinding(ev, sc.refresh, mac) && (hasModOrAlt(sc.refresh) || !typing)) {
+      ev.preventDefault();
+      refreshActiveView();
       return;
     }
     runShortcut(ev);
@@ -130,7 +170,17 @@ export default function App() {
   };
   // The sidebar and the titlebar tools only exist once first-run questions are answered.
   const chrome = () => !step() && !!config();
+  const isHome = () => chrome() && !blocked() && view() === 'home';
   const showSidebar = () => chrome() && !blocked() && view() !== 'home';
+  const titleBreadcrumb = (): string | null => {
+    if (!chrome() || blocked()) return null;
+    const v = view();
+    if (v === 'home') return null;
+    if (v === 'project' || v === 'browse') return project() ? leaf(project() as string) : 'Project';
+    if (v === 'repo') return 'Stack repo';
+    if (v === 'settings') return 'Settings';
+    return null;
+  };
   // Remember the route once the shell shows (not while onboarding).
   createEffect(() => {
     if (chrome() && !blocked()) saveRoute(segs());
@@ -144,10 +194,13 @@ export default function App() {
     <div
       id="shell"
       class="sa-shell"
-      data-nosidebar={showSidebar() ? undefined : ''}
+      data-nosidebar={showSidebar() || isHome() ? undefined : ''}
+      data-fullbleed={isHome() ? '' : undefined}
       data-sidebar-collapsed={showSidebar() && sidebarCollapsed() ? '' : undefined}
     >
       <TitleBar
+        homeHref={chrome() && !blocked() ? href(hash().scenario, 'home') : undefined}
+        breadcrumb={titleBreadcrumb()}
         center={
           <Show when={chrome() && !blocked()}>
             <ViewSwitch scenario={hash().scenario} segs={segs()} />

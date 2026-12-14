@@ -308,11 +308,20 @@ export type AuthReport = {
   login: string | null;
   name: string | null;
   avatarUrl: string | null;
-  role: 'admin' | 'member' | 'local-owner';
+  role: 'admin' | 'maintainer' | 'contributor' | 'reader' | 'member' | 'local-owner';
   publishMode: 'pr' | 'push';
   admins: string[];
   source: 'github' | 'local-owner' | 'offline';
   repoSlug: string | null;
+  defaultBranch?: string | null;
+  defaultBranchProtected?: boolean;
+  requiresPullRequest?: boolean;
+  requiredApprovals?: number;
+  canPushDirect?: boolean;
+  canOpenPr?: boolean;
+  canMerge?: boolean;
+  canManageSettings?: boolean;
+  recommendedWorkflow?: 'direct-push' | 'pull-request' | 'fork-pr' | 'read-only';
 };
 
 /** Probe GitHub / local auth status, role, and stack-admins.json settings. */

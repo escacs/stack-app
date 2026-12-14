@@ -1,9 +1,8 @@
 // The titlebar's two slots.
-// Center: Home button + contextual switcher (Project | Browse in a project,
-// Stack Repo in #/repo) + centered Omnibar pill (⌘K).
-// Right: busy indicator, node-missing badge, compact worktree pill, compact
-// project picker, and a clean user/avatar menu (Settings, Toggle theme, Home,
-// worker switch).
+// Center: ONLY the clean Project | Browse segmented switcher inside a project
+// (#/project, #/browse); completely empty on Home, Settings, and Stack Repo.
+// Right: busy indicator, node-missing badge, compact worktree pill + project
+// picker (only inside a project), and the clean avatar/account menu button.
 import { placeFixed } from '../menuPlace';
 import { For, Show, createSignal, onCleanup } from 'solid-js';
 import {
@@ -23,11 +22,11 @@ import {
 } from '../store';
 import { href, resolveView } from '../router';
 import { Icon } from '../icons';
-import { mac } from '../commands';
 import { openPalette } from '../overlays';
+import { parseBinding, shortcuts } from '../shortcuts';
 import { t3Info, worktreeLabel } from '../t3';
 import { theme, toggleTheme } from '../theme';
-import { Badge, Kbd, SegmentedNav } from '../ui';
+import { Badge, SegmentedNav } from '../ui';
 import { Keys } from './Palette';
 import { canManageRepo, roleLabel } from './Home';
 
@@ -41,22 +40,10 @@ const PROJECT_VIEWS = [
 export function ViewSwitch(props: { scenario: string; segs: string[] }) {
   const view = () => resolveView(props.segs);
   const inProjectContext = () => view() === 'project' || view() === 'browse';
-  const inRepoContext = () => view() === 'repo';
 
   return (
-    <div class="topbar-center">
-      <a
-        class="topbar-home-btn"
-        href={href(props.scenario, 'home')}
-        data-active={view() === 'home' ? '' : undefined}
-        aria-current={view() === 'home' ? 'page' : undefined}
-        aria-label="Home"
-        title="Home"
-      >
-        <Icon name="home" size={14} />
-      </a>
-
-      <Show when={inProjectContext()}>
+    <Show when={inProjectContext()}>
+      <div class="topbar-center">
         <SegmentedNav
           label="views"
           current={view()}
@@ -69,30 +56,8 @@ export function ViewSwitch(props: { scenario: string; segs: string[] }) {
               : {}),
           }))}
         />
-      </Show>
-
-      <Show when={inRepoContext()}>
-        <span class="topbar-context-pill">
-          <Icon name="shield" size={13} />
-          <span>Stack Repo</span>
-        </span>
-      </Show>
-
-      <button
-        type="button"
-        class="omnibar"
-        onClick={openPalette}
-        aria-label="Search or run command"
-        aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'}
-        title={`Search or run command (${mac ? '⌘K' : 'Ctrl+K'})`}
-      >
-        <span class="omnibar__l">
-          <Icon name="search" size={13} />
-          <span class="omnibar__placeholder">Search or run command…</span>
-        </span>
-        <Kbd>{mac ? '⌘K' : 'Ctrl K'}</Kbd>
-      </button>
-    </div>
+      </div>
+    </Show>
   );
 }
 
@@ -191,7 +156,7 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
           </button>
         )}
       </Show>
-      <Show when={config()}>
+      <Show when={inProjectContext() && config()}>
         <button
           type="button"
           class="projpill"
@@ -279,6 +244,18 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
                 <strong>@{authInfo()?.login}</strong> · {roleLabel(authInfo()?.role)}
               </Show>
             </p>
+            <button
+              type="button"
+              role="menuitem"
+              class="pillmenu__item"
+              onClick={pick(openPalette)}
+            >
+              <Icon name="command" size={14} />
+              <span class="pillmenu__label">Command palette</span>
+              <Show when={parseBinding(shortcuts().palette)}>
+                {(c) => <Keys combo={c()} />}
+              </Show>
+            </button>
             <button
               type="button"
               role="menuitem"
