@@ -308,14 +308,25 @@ export type AuthReport = {
   login: string | null;
   name: string | null;
   avatarUrl: string | null;
-  role: 'admin' | 'member' | 'local-owner';
+  role: 'admin' | 'maintainer' | 'contributor' | 'reader' | 'local-owner';
   publishMode: 'pr' | 'push';
-  admins: string[];
   source: 'github' | 'local-owner' | 'offline';
   repoSlug: string | null;
+  defaultBranch: string | null;
+  defaultBranchProtected: boolean;
+  requiresPullRequest: boolean;
+  requiredApprovals: number;
+  enforceAdmins: boolean;
+  allowForking: boolean;
+  archived: boolean;
+  canPushDirect: boolean;
+  canOpenPr: boolean;
+  canMerge: boolean;
+  canManageSettings: boolean;
+  recommendedWorkflow: 'direct-push' | 'pull-request' | 'fork-pr' | 'read-only';
 };
 
-/** Probe GitHub / local auth status, role, and stack-admins.json settings. */
+/** Probe GitHub / local auth status, repository permissions, and branch protection / rulesets. */
 export function authStatus(stackDir?: string | null): Promise<AuthReport> {
   return invoke('auth_status', { ...(stackDir ? { stackDir } : {}) });
 }

@@ -13,7 +13,7 @@ import {
   updateConfig,
 } from './config.mjs';
 import { KIND_TO_DIR, cleanTags, findEntry, loadCatalog, loadPresets } from './catalog.mjs';
-import { requireAdmin } from './auth.mjs';
+import { requireCanContribute } from './auth.mjs';
 import { fetchMarketplaceItem, validateItemName } from './marketplace.mjs';
 import { joinInside } from './project.mjs';
 
@@ -421,7 +421,7 @@ function safeSlug(str) {
 
 /**
  * `stack repo curate <marketplace-source> [--kind skill|component|style] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run]`
- * Admin-gated: fetches an item from a marketplace and curates it into the org stack repo.
+ * Contribution-gated: fetches an item from a marketplace and curates it into the org stack repo.
  */
 export async function repoCurate(stackPath, source, opts = {}) {
   const env = opts.env || process.env;
@@ -433,7 +433,7 @@ export async function repoCurate(stackPath, source, opts = {}) {
     throw err;
   }
 
-  const auth = requireAdmin(stackPath, { env });
+  const auth = requireCanContribute(stackPath, { env, runGh: opts.runGh });
   const fetched = await fetchMarketplaceItem(source, { env, fetchImpl: opts.fetchImpl });
 
   const kind = opts.kind ? String(opts.kind).trim().toLowerCase() : fetched.kind;
@@ -533,7 +533,7 @@ export function repoUpdateEntry(stackPath, id, opts = {}) {
     throw err;
   }
 
-  requireAdmin(stackPath, { env });
+  requireCanContribute(stackPath, { env, runGh: opts.runGh });
 
   const entry = findEntry(stackPath, id);
   if (!entry) {
@@ -618,7 +618,7 @@ export function repoRemoveEntry(stackPath, id, opts = {}) {
     throw err;
   }
 
-  requireAdmin(stackPath, { env });
+  requireCanContribute(stackPath, { env, runGh: opts.runGh });
 
   const entry = findEntry(stackPath, id);
   if (!entry) {
@@ -642,13 +642,22 @@ export function repoRemoveEntry(stackPath, id, opts = {}) {
 
 /**
  * `stack repo publish [--message <msg>] [--pr]`
- * Admin-gated: stages and commits changes in the stack repo (`-c commit.gpgsign=false`);
- * in PR mode (`--pr` or `stack-admins.json` `publish === "pr"`), creates branch `stack/<login>/<slug>`
- * and runs or prints `gh pr create`.
+ * Contribution-gated: stages and commits changes in the stack repo (`-c commit.gpgsign=false`);
+ * automatically follows GitHub-detected `recommendedWorkflow`:
+ * - `pull-request` / `fork-pr` (or `--pr`): creates branch `stack/<login>/<slug>` and runs/prints `gh pr create`
+ * - `direct-push`: pushes directly unless `--pr` is passed
+ * - `read-only`: exits `77` (Forbidden)
  */
 export function repoPublish(stackPath, opts = {}) {
   const env = opts.env || process.env;
-  const auth = requireAdmin(stackPath, { env });
+  const auth = requireCanContribute(stackPath, { env, runGh: opts.runGh });
+
+  const workflow = auth.recommendedWorkflow === 'fork-pr'
+    ? 'fork-pr'
+    : (opts.pr || auth.recommendedWorkflow === 'pull-request')
+      ? 'pull-request'
+      : 'direct-push';
+  const usePr = workflow === 'pull-request' || workflow === 'fork-pr';
 
   const statusRes = runGit(['status', '--porcelain'], stackPath);
   if (!statusRes.ok) {
@@ -664,16 +673,16 @@ export function repoPublish(stackPath, opts = {}) {
       command: 'repo',
       action: 'publish',
       nothingToPublish: true,
-      mode: opts.pr || auth.publishMode === 'pr' ? 'pr' : 'push',
+      mode: usePr ? 'pr' : 'push',
+      workflow,
       path: stackPath,
       commit: getGitHead(stackPath) || '',
       pushed: false,
     };
   }
 
-  const usePr = Boolean(opts.pr) || auth.publishMode === 'pr';
   const message = (opts.message && String(opts.message).trim()) || 'chore(stack): publish curated updates';
-  let branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], stackPath).stdout || 'main';
+  let branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], stackPath).stdout || auth.defaultBranch || 'main';
 
   if (usePr) {
     const loginSlug = safeSlug(auth.user.login);
@@ -708,10 +717,12 @@ export function repoPublish(stackPath, opts = {}) {
   let pushed = false;
   let prUrl = null;
   const prArgs = ['pr', 'create', '--title', message, '--body', 'Curated stack repository update via `stack repo publish`.'];
-  const prCommand = `gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`;
+  const prCommand = workflow === 'fork-pr'
+    ? `gh repo fork --remote && git push -u origin ${branch} && gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`
+    : `gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`;
 
   if (usePr) {
-    if (auth.remote && !auth.offline) {
+    if (auth.remote && !auth.offline && workflow !== 'fork-pr') {
       const pushRes = runGit(['push', '-u', 'origin', branch], stackPath, { timeout: 60000 });
       if (pushRes.ok) {
         pushed = true;
@@ -735,6 +746,7 @@ export function repoPublish(stackPath, opts = {}) {
       action: 'publish',
       nothingToPublish: false,
       mode: 'pr',
+      workflow,
       path: stackPath,
       branch,
       commit,
@@ -756,6 +768,7 @@ export function repoPublish(stackPath, opts = {}) {
     action: 'publish',
     nothingToPublish: false,
     mode: 'push',
+    workflow,
     path: stackPath,
     branch,
     commit,

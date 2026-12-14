@@ -129,7 +129,6 @@ describe('CLI human-readable output across every major command', () => {
         ['show', 'skill/starter'],
         ['status', '--project', projectDir],
         ['auth', 'status'],
-        ['auth', 'admins', 'list'],
         ['repo', 'info'],
         ['skill', 'status'],
         ['marketplace', 'list'],
@@ -155,6 +154,20 @@ describe('CLI human-readable output across every major command', () => {
       const showOut = runCli(['show', 'skill/starter', '--color=never'], { env: baseEnv });
       assert.ok(showOut.includes('workflow, agents'), `Expected clean tags in show output, got:\n${showOut}`);
       assert.ok(!showOut.includes('Targets:'), 'Expected no redundant Targets: any in show output');
+
+      // Verify `auth status` displays GitHub-native capabilities & workflow cleanly
+      const authOut = runCli(['auth', 'status', '--color=never'], { env: baseEnv });
+      assert.ok(authOut.includes('push direct'), `Expected capabilities in auth status, got:\n${authOut}`);
+      assert.ok(authOut.includes('open PR'), `Expected open PR capability in auth status, got:\n${authOut}`);
+      assert.ok(authOut.includes('merge PR'), `Expected merge PR capability in auth status, got:\n${authOut}`);
+      assert.ok(authOut.includes('direct-push'), `Expected workflow in auth status, got:\n${authOut}`);
+
+      const contribAuthOut = runCli(['auth', 'status', '--color=never'], {
+        env: { ...baseEnv, STACK_FORCE_ROLE: 'contributor' },
+      });
+      assert.ok(contribAuthOut.includes('contributor'), `Expected contributor role, got:\n${contribAuthOut}`);
+      assert.ok(contribAuthOut.includes('pull-request'), `Expected pull-request workflow, got:\n${contribAuthOut}`);
+      assert.ok(contribAuthOut.includes('protected'), `Expected protected branch info, got:\n${contribAuthOut}`);
 
       // Verify --color=always emits ANSI codes
       const colorList = runCli(['list', '--color=always'], { env: baseEnv });
