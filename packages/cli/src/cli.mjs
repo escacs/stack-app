@@ -31,12 +31,7 @@ import {
   repoRemoveEntry,
   repoUpdateEntry,
 } from './repo.mjs';
-import {
-  authAdminsAdd,
-  authAdminsList,
-  authAdminsRemove,
-  authStatus,
-} from './auth.mjs';
+import { authStatus } from './auth.mjs';
 import {
   marketplaceAdd,
   marketplaceInstall,
@@ -143,7 +138,7 @@ const COMMAND_HELP = {
   update: 'Usage: stack update [id] [--dry-run] [--keep-mine] [--take-upstream|--force] [--project <dir>] [--json]',
   remove: 'Usage: stack remove <id> [--force] [--project <dir>] [--json]',
   sync: 'Usage: stack sync [--restore] [--dry-run] [--project <dir>] [--json]',
-  auth: 'Usage: stack auth <status | admins <list | add <user-or-@org/team> | remove <user>>> [--stack <dir>] [--json]',
+  auth: 'Usage: stack auth status [--stack <dir>] [--json]',
   repo: 'Usage: stack repo <init <dir> | connect <target> [--dir <path>] | pull | info | curate <source> [--kind <k>] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run] | update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated] | remove-entry <id> | publish [--message <msg>] [--pr]> [--json]',
   marketplace: 'Usage: stack marketplace <list | add <name> <url|repo> [--type claude-skills|shadcn|github] | remove <name> | search <query> | install <source> [--to <dir>] [--dry-run]> [--json]',
   t3: 'Usage: stack t3 <status | register [--title <t>] | inject <id> [--thread <id>|--new] [--prompt <text>] [--worktree <ref>] [--branch <name>] [--provider <p>] [--model <m>] [--inline|--workspace] | sync-worktrees> [--project <dir>] [--json]',
@@ -184,12 +179,9 @@ function formatRootHelp(ui) {
       [ui.c.cyan('repo publish [--pr]'), 'Commit and push or open a PR for repo edits'],
     ], null, { indent: '  ', gap: 3 }),
     '',
-    ui.section('Organization Auth'),
+    ui.section('GitHub Auth & Permissions'),
     ui.table([
-      [ui.c.cyan('auth status'), 'Show resolved identity, role & permissions'],
-      [ui.c.cyan('auth admins list'), 'List configured admins in stack-admins.json'],
-      [ui.c.cyan('auth admins add <user>'), 'Add an admin user or @org/team (admin only)'],
-      [ui.c.cyan('auth admins remove <user>'), 'Remove an admin (admin only)'],
+      [ui.c.cyan('auth status'), 'Show GitHub identity, role, branch rules & workflow'],
     ], null, { indent: '  ', gap: 3 }),
     '',
     ui.section('Marketplaces'),
@@ -265,9 +257,21 @@ function statusBadge(status, ui) {
 function roleBadge(role, ui) {
   switch (role) {
     case 'admin': return ui.badge('admin', 'green');
+    case 'maintainer': return ui.badge('maintainer', 'green');
+    case 'contributor': return ui.badge('contributor', 'cyan');
     case 'local-owner': return ui.badge('local-owner', 'cyan');
-    case 'member': return ui.badge('member', 'amber');
+    case 'reader': return ui.badge('reader', 'amber');
     default: return ui.badge(role || 'unknown', 'muted');
+  }
+}
+
+function workflowBadge(workflow, ui) {
+  switch (workflow) {
+    case 'direct-push': return ui.badge('direct-push', 'green');
+    case 'pull-request': return ui.badge('pull-request', 'accent');
+    case 'fork-pr': return ui.badge('fork-pr', 'cyan');
+    case 'read-only': return ui.badge('read-only', 'amber');
+    default: return ui.badge(workflow || 'unknown', 'muted');
   }
 }
 
@@ -534,54 +538,42 @@ export function formatHuman(result, ui = createUi()) {
 
     case 'auth': {
       if (result.action === 'status') {
-        const userDisplay = result.user.name && result.user.name !== result.user.login
+        const userDisplay = result.user?.name && result.user.name !== result.user.login
           ? `${result.user.login} (${result.user.name})`
-          : result.user.login;
+          : (result.login || result.user?.login || 'local');
+        const branchLabel = result.defaultBranch
+          ? `${result.defaultBranch} ${result.defaultBranchProtected
+            ? ui.c.amber(
+              result.requiresPullRequest
+                ? `(protected, PR required${result.requiredApprovals ? `, ${result.requiredApprovals} approval${result.requiredApprovals === 1 ? '' : 's'}` : ''})`
+                : '(protected)',
+            )
+            : ui.c.muted('(unprotected)')}`
+          : ui.c.muted('(none)');
+        const cap = (ok, label) => ok
+          ? ui.c.green(`${ui.glyph('ok')} ${label}`)
+          : ui.c.muted(`${ui.glyph('err')} ${label}`);
+        const capabilities = [
+          cap(result.canPushDirect, 'push direct'),
+          cap(result.canOpenPr, 'open PR'),
+          cap(result.canMerge, 'merge PR'),
+        ].join('   ');
         const lines = [
           ui.section('Auth Status', roleBadge(result.role, ui)),
           ui.kv([
-            ['User', `${ui.c.bold(userDisplay)} ${ui.c.muted(`[${result.user.source}]`)}`],
+            ['Identity', `${ui.c.bold(userDisplay)} ${ui.c.muted(`[${result.source}]`)}`],
             ['Role', `${roleBadge(result.role, ui)} ${ui.c.muted(`(${result.roleReason})`)}`],
-            ['Access', result.canMutate ? ui.c.green('read & write (can curate/publish)') : ui.c.amber('read-only (member)')],
-            ['Stack Repo', result.stackPath || ui.c.muted('(not configured)')],
-            ['Remote', result.remote || ui.c.muted('(local only)')],
-            ['Publish Mode', result.publishMode],
-            ['Admins', result.admins?.length ? result.admins.join(', ') : ui.c.muted('(none in stack-admins.json)')],
+            ['Repository', result.repoSlug || result.stackPath || ui.c.muted('(not configured)')],
+            ['Default Branch', branchLabel],
+            ['Capabilities', capabilities],
+            ['Workflow', workflowBadge(result.recommendedWorkflow, ui)],
+            ['Archived', result.archived ? ui.c.red('yes (read-only)') : null],
           ]),
         ];
-        if (!result.canMutate) {
-          lines.push(ui.hint('Ask an org admin to add you via stack auth admins add <user>.'));
+        if (result.recommendedWorkflow === 'read-only') {
+          lines.push(ui.hint('Permissions are managed on GitHub repository settings and branch protection rules.'));
         }
         return lines.join('\n');
-      }
-      if (result.action === 'admins-list') {
-        const lines = [
-          ui.section('Stack Admins', `${result.admins.length} configured`),
-          ui.kv([
-            ['Config', result.path || '(none)'],
-            ['Publish', result.publish],
-            ['Your Role', roleBadge(result.role, ui)],
-          ]),
-        ];
-        if (result.admins.length) {
-          lines.push('');
-          for (const admin of result.admins) {
-            lines.push(`  ${ui.c.cyan(ui.glyph('dot'))} ${admin}`);
-          }
-        } else {
-          lines.push(`  ${ui.c.muted(ui.glyph('dot'))} No admins listed yet.`);
-        }
-        lines.push(ui.hint('Manage admins with stack auth admins add|remove <user>.'));
-        return lines.join('\n');
-      }
-      if (result.action === 'admins-add') {
-        if (result.added) {
-          return `${ui.c.green(ui.glyph('ok'))} Added admin ${ui.c.bold(result.principal)} ${ui.c.muted(`(${result.admins.length} total)`)}`;
-        }
-        return `${ui.c.muted(ui.glyph('bullet'))} ${ui.c.bold(result.principal)} is already listed as an admin.`;
-      }
-      if (result.action === 'admins-remove') {
-        return `${ui.c.green(ui.glyph('ok'))} Removed admin ${ui.c.bold(result.principal)} ${ui.c.muted(`(${result.admins.length} remaining)`)}`;
       }
       break;
     }
@@ -1031,18 +1023,6 @@ export async function main(argv, io = {}) {
         const sub = positionals[1] || 'status';
         if (sub === 'status') {
           result = authStatus(stackOpts);
-        } else if (sub === 'admins') {
-          const stackPath = requireStackPath(stackOpts);
-          const action = positionals[2] || 'list';
-          if (action === 'list') {
-            result = authAdminsList(stackPath, { env });
-          } else if (action === 'add') {
-            result = authAdminsAdd(stackPath, positionals[3], { env });
-          } else if (action === 'remove') {
-            result = authAdminsRemove(stackPath, positionals[3], { env });
-          } else {
-            throw usageError(COMMAND_HELP.auth);
-          }
         } else {
           throw usageError(COMMAND_HELP.auth);
         }
