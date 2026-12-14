@@ -126,6 +126,7 @@ fn is_id(s: &str) -> bool {
 pub(crate) fn is_ref(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
+        && !s.starts_with('-')
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
         && !s.contains("..")
@@ -899,17 +900,31 @@ pub struct StackReport {
     pub error: Option<String>,
 }
 
-/// Env var pointing at the stack checkout. Same convention as the stack
-/// repo's own setup docs (`export ESCACS_STACK=~/escacs/stack`).
+/// Legacy env var pointing at the stack checkout (`export ESCACS_STACK=~/escacs/stack`).
 pub const STACK_ENV_VAR: &str = "ESCACS_STACK";
+/// Generic env var pointing at the stack checkout (`export STACK_DIR=~/stack`).
+/// Takes precedence over [`STACK_ENV_VAR`].
+pub const STACK_DIR_ENV_VAR: &str = "STACK_DIR";
+
+/// Read the stack directory from `STACK_DIR`, falling back to `ESCACS_STACK`.
+pub(crate) fn env_stack_dir() -> Option<String> {
+    for key in [STACK_DIR_ENV_VAR, STACK_ENV_VAR] {
+        if let Ok(val) = std::env::var(key) {
+            if !val.trim().is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
 
 /// Resolve the stack checkout: the explicit dir (the settings override)
-/// wins, then the `ESCACS_STACK` env var, then a walk up from the running
+/// wins, then `STACK_DIR` / `ESCACS_STACK`, then a walk up from the running
 /// executable, the app's own source dir (dev), and the working dir, looking
 /// for `tools/stack/cli.mjs`. Returns the canonical path plus `"settings"`,
 /// `"env"` or `"auto"`.
 pub fn resolve_stack_dir(explicit: Option<&str>) -> Result<(PathBuf, &'static str), String> {
-    resolve_stack_dir_inner(explicit, std::env::var(STACK_ENV_VAR).ok())
+    resolve_stack_dir_inner(explicit, env_stack_dir())
 }
 
 fn resolve_stack_dir_inner(
@@ -945,7 +960,7 @@ fn resolve_stack_dir_inner(
             cur = dir.parent();
         }
     }
-    Err("no escacs/stack checkout found: looked upward from the app, its install folder and the working folder for tools/stack/cli.mjs. Press get stack, or pick your stack clone (the folder containing tools/stack/cli.mjs), or set ESCACS_STACK."
+    Err("no stack repository checkout found: looked upward from the app, its install folder and the working folder for tools/stack/cli.mjs. Press get stack, or pick your stack repository clone (the folder containing tools/stack/cli.mjs), or set STACK_DIR / ESCACS_STACK."
         .to_string())
 }
 
@@ -953,7 +968,8 @@ fn resolve_stack_dir_inner(
 /// Same rule as `usable()` in scripts/provision-stack.sh; shared with
 /// provisioning so the two can never drift.
 pub(crate) fn is_usable_checkout(dir: &Path) -> bool {
-    dir.join("tools/stack/cli.mjs").is_file() && has_git_head(dir)
+    confine_existing(dir, &dir.join("tools/stack/cli.mjs")).is_ok_and(|p| p.is_file())
+        && has_git_head(dir)
 }
 
 fn has_git_head(dir: &Path) -> bool {
@@ -994,7 +1010,7 @@ fn validation_error(path: &Path, git: bool, cli: bool, node: &NodeStatus) -> Opt
         String::new()
     } else {
         format!(
-            "'{}' is not a usable stack checkout: {}. Pick the escacs/stack clone (the folder containing tools/stack/cli.mjs).",
+            "'{}' is not a usable stack checkout: {}. Pick your stack repository clone (the folder containing tools/stack/cli.mjs).",
             path.display(),
             problems.join("; ")
         )
@@ -1047,7 +1063,7 @@ pub fn validate_stack(stack_dir: Option<String>) -> StackReport {
             };
         }
     };
-    let cli = path.join("tools/stack/cli.mjs").is_file();
+    let cli = confine_existing(&path, &path.join("tools/stack/cli.mjs")).is_ok_and(|p| p.is_file());
     let git = has_git_head(&path);
     let error = validation_error(&path, git, cli, &node);
     StackReport {
@@ -1809,7 +1825,7 @@ mod tests {
         assert!(!report.git && !report.cli);
         let err = report.error.expect("one error message");
         assert!(err.contains(&p.display().to_string()));
-        assert!(err.contains("Pick the escacs/stack clone"));
+        assert!(err.contains("Pick your stack repository clone"));
         assert!(!err.contains("settings"));
         let _ = std::fs::remove_dir_all(&p);
     }

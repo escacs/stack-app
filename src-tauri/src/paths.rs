@@ -91,7 +91,7 @@ pub fn join_inside(root: &Path, user: &str) -> Result<PathBuf, String> {
     }
     let mut cursor = out.as_path();
     loop {
-        if cursor.exists() {
+        if std::fs::symlink_metadata(cursor).is_ok() {
             let resolved = cursor
                 .canonicalize()
                 .map_err(|e| format!("resolve path: {e}"))?;
@@ -150,6 +150,9 @@ mod tests {
         let outside = tmp_root("link-outside");
         std::os::unix::fs::symlink(&outside, root.join("evil")).unwrap();
         assert!(join_inside(&root, "evil/new-file").is_err());
+        // Dangling symlink pointing outside must also be rejected.
+        std::os::unix::fs::symlink(outside.join("nonexistent"), root.join("dangling")).unwrap();
+        assert!(join_inside(&root, "dangling/new-file").is_err());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
     }

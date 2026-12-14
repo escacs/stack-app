@@ -2,7 +2,14 @@
 // multi-worktree sync helpers (src/t3.ts).
 import { describe, expect, it } from 'vitest';
 import type { T3ThreadInfo, T3WorkspaceReport, WorktreeInfo } from './bridge';
-import { buildInjectionPrompt, syncAllWorktrees, threadLabel, threadTargetDir, worktreeLabel } from './t3';
+import {
+  buildInjectionPrompt,
+  isActiveThread,
+  syncAllWorktrees,
+  threadLabel,
+  threadTargetDir,
+  worktreeLabel,
+} from './t3';
 
 const wt = (o: Partial<WorktreeInfo>): WorktreeInfo => ({
   path: '/repo',
@@ -25,6 +32,10 @@ const thr = (o: Partial<T3ThreadInfo>): T3ThreadInfo => ({
   worktreePath: null,
   link: null,
   updatedAt: null,
+  settled: false,
+  archived: false,
+  pinned: false,
+  pendingRequestCount: 0,
   ...o,
 });
 
@@ -46,6 +57,13 @@ describe('threadLabel and threadTargetDir', () => {
     expect(threadLabel(thr({ branch: 't3/ui', status: 'running' }))).toBe('Fix auth [t3/ui · running]');
     expect(threadLabel(thr({ worktreePath: '/wt/a', status: 'idle' }))).toBe('Fix auth [worktree · idle]');
     expect(threadLabel(thr({ status: 'idle' }))).toBe('Fix auth [main · idle]');
+  });
+
+  it('classifies active vs settled/archived threads', () => {
+    expect(isActiveThread(thr({}))).toBe(true);
+    expect(isActiveThread(thr({ pinned: true, pendingRequestCount: 2 }))).toBe(true);
+    expect(isActiveThread(thr({ settled: true }))).toBe(false);
+    expect(isActiveThread(thr({ archived: true }))).toBe(false);
   });
 
   it('resolves worktreePath or falls back to mainRoot', () => {

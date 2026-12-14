@@ -14,6 +14,8 @@
   const baseConfig = {
     recentProjects: [],
     stackPath: "/home/dev/escacs/stack",
+    stackRepo: null,
+    marketplaces: [],
     scanRoot: "/home/dev/projects",
     scanRoots: [],
     worker: "mel",
@@ -146,7 +148,17 @@
       : { path: null, source: "missing" },
     validate_stack: async () => structuredClone(fx.stack),
     // Provisioning fixtures stay settled: the old mock has no setup screen.
-    provision_stack: async () => ({ status: "kept", path: "/home/dev/escacs/stack", message: "already at ~/escacs/stack" }),
+    provision_stack: async ({ repo, dest } = {}) => ({
+      status: "kept",
+      path: dest || "/home/dev/escacs/stack",
+      message: repo ? `cloned ${repo} to ${dest || "~/stack"}` : "already at ~/escacs/stack",
+    }),
+    init_stack_repo: async ({ destDir } = {}) => {
+      const target = destDir || "/home/dev/stack";
+      fx.config.stackPath = target;
+      return { status: "initialized", path: target, message: `initialized stack repository at ${target}` };
+    },
+    pull_stack: async () => "Already up to date.",
     stack_cli_status: async () => ({ status: "linked-ok", link: "~/.local/bin/stack", expected: "~/escacs/stack/bin/stack", actual: "~/escacs/stack/bin/stack", onPath: true, message: "the stack command is linked." }),
     link_stack_cli: async () => ({ status: "linked-ok", link: "~/.local/bin/stack", expected: "~/escacs/stack/bin/stack", actual: "~/escacs/stack/bin/stack", onPath: true, message: "the stack command is linked." }),
     t3_status: async () => ({ available: false, version: null, error: null }),
@@ -163,6 +175,8 @@
     }),
     t3_send_thread: async ({ threadId }) => ({ threadId, title: "Fixture thread", link: `t3://thread/${threadId}`, status: "running" }),
     t3_start_thread: async ({ title }) => ({ threadId: "t3-mock-new", title: title ?? "Fixture thread", link: "t3://thread/t3-mock-new", status: "running" }),
+    t3_register_project: async ({ projectDir } = {}) => projectDir || "/home/dev/projects/folio",
+    t3_open_app: async () => null,
   };
 
   // Deterministic reloads per scenario.

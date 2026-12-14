@@ -4,9 +4,19 @@
 import { invoke } from '@tauri-apps/api/core';
 import { withOffline } from './stackArgs';
 
+export type MarketplaceSource = {
+  name: string;
+  url: string;
+  kind: 'claude-skills' | 'shadcn' | 'github' | string;
+};
+
 export type AppConfig = {
   recentProjects: string[];
   stackPath: string | null;
+  /** Custom git repo URL or owner/repo slug for provisioning a non-default stack. */
+  stackRepo?: string | null;
+  /** Optional external marketplaces (claude-skills, shadcn, github). */
+  marketplaces?: MarketplaceSource[];
   scanRoot: string | null;
   /** Extra scan roots beyond scanRoot; round-tripped verbatim by save_config. */
   scanRoots: string[];
@@ -54,9 +64,9 @@ export type StackReport = {
   error: string | null;
 };
 
-/** Outcome of in-app provisioning: kept / cloned-gh / cloned-ssh, or manual with the one actionable error. */
+/** Outcome of in-app provisioning: kept / cloned-gh / cloned-ssh / initialized, or manual with the one actionable error. */
 export type ProvisionReport = {
-  status: 'kept' | 'cloned-gh' | 'cloned-ssh' | 'manual';
+  status: 'kept' | 'cloned-gh' | 'cloned-ssh' | 'initialized' | 'manual';
   path: string | null;
   message: string;
 };
@@ -152,11 +162,28 @@ export function validateStack(stackDir?: string | null): Promise<StackReport> {
 }
 
 /**
- * Provision the stack checkout from the app (same steps as
- * scripts/provision-stack.sh): keep an existing checkout, else gh clone,
- * else batch-mode ssh clone. Never throws: failure is status manual.
+ * Provision the stack checkout from the app: keep an existing checkout, else
+ * gh clone, else batch-mode git/ssh clone. Accepts optional custom repo and
+ * destination overrides. Never throws: failure is status manual.
  */
-export const provisionStack = (): Promise<ProvisionReport> => invoke('provision_stack');
+export function provisionStack(opts?: {
+  repo?: string | null;
+  dest?: string | null;
+}): Promise<ProvisionReport> {
+  return invoke('provision_stack', {
+    ...(opts?.repo ? { repo: opts.repo } : {}),
+    ...(opts?.dest ? { dest: opts.dest } : {}),
+  });
+}
+
+/** Scaffold a new local stack repository at destDir and pin stackPath. */
+export const initStackRepo = (destDir: string): Promise<ProvisionReport> =>
+  invoke('init_stack_repo', { destDir });
+
+/** Fast-forward pull the stack repository (`git -C <stackDir> pull --ff-only`). */
+export function pullStack(stackDir?: string | null): Promise<string> {
+  return invoke('pull_stack', { ...(stackDir ? { stackDir } : {}) });
+}
 
 /** Where the stack command link stands (never changes anything). */
 export function stackCliStatus(stackDir?: string | null): Promise<CliStatus> {
@@ -197,6 +224,10 @@ export type T3ThreadInfo = {
   worktreePath: string | null;
   link: string | null;
   updatedAt: string | null;
+  settled?: boolean;
+  archived?: boolean;
+  pinned?: boolean;
+  pendingRequestCount?: number;
 };
 
 export type T3WorkspaceReport = {
@@ -228,6 +259,8 @@ export function t3StartThread(opts: {
   title?: string | null;
   worktree?: string | null;
   branch?: string | null;
+  provider?: string | null;
+  model?: string | null;
 }): Promise<T3ThreadActionResult> {
   return invoke('t3_start_thread', {
     projectDir: opts.projectDir,
@@ -235,8 +268,20 @@ export function t3StartThread(opts: {
     ...(opts.title ? { title: opts.title } : {}),
     ...(opts.worktree ? { worktree: opts.worktree } : {}),
     ...(opts.branch ? { branch: opts.branch } : {}),
+    ...(opts.provider ? { provider: opts.provider } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
   });
 }
+
+export function t3RegisterProject(projectDir: string, title?: string | null): Promise<string> {
+  return invoke('t3_register_project', {
+    projectDir,
+    ...(title ? { title } : {}),
+  });
+}
+
+export const t3OpenApp = (projectDir: string): Promise<void> =>
+  invoke('t3_open_app', { projectDir });
 
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.

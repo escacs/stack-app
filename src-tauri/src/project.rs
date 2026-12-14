@@ -123,8 +123,11 @@ fn list_project_folders(canon: &Path) -> Vec<String> {
     let mut folders = Vec::new();
     for (root, depth) in FOLDER_ROOTS {
         let dir = canon.join(root);
-        if dir.is_dir() {
-            collect_dirs(&dir, root, *depth, &mut folders);
+        let Ok(confined) = crate::paths::confine_existing(canon, &dir) else {
+            continue;
+        };
+        if confined.is_dir() {
+            collect_dirs(&confined, root, *depth, &mut folders);
         }
     }
     folders.sort();

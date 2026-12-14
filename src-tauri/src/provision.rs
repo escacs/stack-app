@@ -18,16 +18,18 @@ use tauri::{AppHandle, Manager};
 
 use crate::paths::canonical_dir;
 use crate::stack::{
-    find_binary_in, is_executable_file, is_usable_checkout, resolve_stack_dir, run_with_timeout_hint,
-    unpoison_env, STACK_ENV_VAR,
+    env_stack_dir, find_binary_in, is_executable_file, is_usable_checkout, resolve_stack_dir,
+    run_with_timeout_hint, unpoison_env,
 };
 
-/// The private stack repo. Fixed: no frontend input reaches the clone URL.
+/// Default stack repo when no custom `stackRepo` is configured.
 const STACK_REPO: &str = "escacs/stack";
 const SSH_URL: &str = "git@github.com:escacs/stack.git";
 /// A shallow clone of a small repo; past this the network is wedged.
 /// `core.sshCommand` carries its own shorter connect timeout (see below).
 const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
+/// `git pull --ff-only` timeout.
+const PULL_TIMEOUT: Duration = Duration::from_secs(60);
 /// `gh auth status` is local; past this something is wedged.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 /// ssh never prompts, fails fast on connect, and accepts a new host key the
@@ -79,8 +81,12 @@ pub(crate) struct ProvisionInputs {
     pub home: PathBuf,
     /// The already-pinned settings override (`config.stackPath`).
     pub configured: Option<String>,
-    /// `$ESCACS_STACK`.
+    /// `$STACK_DIR` / `$ESCACS_STACK`.
     pub env_stack: Option<String>,
+    /// Optional custom repository (`owner/repo` or git URL).
+    pub repo: Option<String>,
+    /// Optional custom destination directory.
+    pub dest: Option<String>,
 }
 
 /// The side effects provisioning needs, so the decision flow is testable
@@ -91,14 +97,70 @@ pub(crate) trait ProvisionExec {
     fn tool(&self, name: &str) -> Option<PathBuf>;
     fn gh_authenticated(&self, gh: &Path) -> bool;
     /// Clone via `gh` into `dest`, which does not exist yet.
-    fn clone_with_gh(&self, gh: &Path, dest: &Path) -> Result<(), String>;
-    /// Clone via batch-mode ssh into `dest`, which does not exist yet.
-    fn clone_with_ssh(&self, git: &Path, dest: &Path) -> Result<(), String>;
-    /// Remove a half clone after a failed ssh attempt (mirrors the script,
-    /// which only cleans up after ssh, not after `gh`).
+    fn clone_with_gh(&self, gh: &Path, repo: &str, dest: &Path) -> Result<(), String>;
+    /// Clone via batch-mode git/ssh into `dest`, which does not exist yet.
+    fn clone_with_ssh(&self, git: &Path, url: &str, dest: &Path) -> Result<(), String>;
+    /// Remove a half clone after a failed `gh` or `git` attempt.
     fn remove_dir(&self, dest: &Path);
     /// Pin the checkout in the app settings.
     fn pin_stack_path(&self, path: &str) -> Result<(), String>;
+}
+
+/// Validate and normalize a stack repository spec (`owner/repo` slug or
+/// `https://` / `http://` / `ssh://` / `git@...` URL). Returns
+/// `(repo_for_gh_or_label, git_url, is_default_escacs)`.
+pub(crate) fn resolve_repo_spec(repo: Option<&str>) -> Result<(String, String, bool), String> {
+    let raw = match repo.map(str::trim).filter(|s| !s.is_empty()) {
+        None => return Ok((STACK_REPO.to_string(), SSH_URL.to_string(), true)),
+        Some(r) => r,
+    };
+    if raw.starts_with('-')
+        || raw.len() > 512
+        || raw.contains('\0')
+        || raw.chars().any(char::is_whitespace)
+    {
+        return Err(format!("invalid stack repository '{raw}'"));
+    }
+    if raw == STACK_REPO {
+        return Ok((STACK_REPO.to_string(), SSH_URL.to_string(), true));
+    }
+    if raw.starts_with("https://")
+        || raw.starts_with("http://")
+        || raw.starts_with("ssh://")
+        || raw.starts_with("git@")
+    {
+        return Ok((raw.to_string(), raw.to_string(), false));
+    }
+    if let Some((owner, name)) = raw.split_once('/') {
+        let valid_part = |p: &str| {
+            !p.is_empty()
+                && p != "."
+                && p != ".."
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        if !name.contains('/') && valid_part(owner) && valid_part(name) {
+            let ssh = format!("git@github.com:{owner}/{name}.git");
+            return Ok((raw.to_string(), ssh, false));
+        }
+    }
+    Err(format!(
+        "invalid stack repository '{raw}': use owner/repo or an https/ssh git URL"
+    ))
+}
+
+fn expand_dest(home: &Path, dest: Option<&str>, is_default_repo: bool) -> PathBuf {
+    if let Some(raw) = dest.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(rest) = raw.strip_prefix("~/") {
+            return home.join(rest);
+        }
+        return PathBuf::from(raw);
+    }
+    if is_default_repo {
+        home.join("escacs/stack")
+    } else {
+        home.join("stack")
+    }
 }
 
 /// A path for an `export PATH="…"` hint: `$HOME`-relative when under home
@@ -147,22 +209,37 @@ fn pin_note(home: &Path, resolved: &Path, exec: &dyn ProvisionExec, verb: &str) 
 }
 
 /// Provision the stack checkout: keep an existing usable one (settings, then
-/// `$ESCACS_STACK`, then `~/escacs/stack`), else `gh` clone, else batch-mode
-/// ssh clone, else the one actionable error. Never overwrites `dest`.
+/// `$STACK_DIR` / `$ESCACS_STACK`, then the default destination), else `gh`
+/// clone, else batch-mode git/ssh clone, else the one actionable error. Never
+/// overwrites `dest`.
 pub(crate) fn provision_with(inputs: &ProvisionInputs, exec: &dyn ProvisionExec) -> ProvisionReport {
     let home = &inputs.home;
-    let dest = home.join("escacs/stack");
+    let (repo_label, git_url, is_default) = match resolve_repo_spec(inputs.repo.as_deref()) {
+        Ok(spec) => spec,
+        Err(e) => return ProvisionReport::manual(e),
+    };
+    let explicit_target = inputs
+        .repo
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || inputs
+            .dest
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+    let dest = expand_dest(home, inputs.dest.as_deref(), is_default);
 
     // 1. Already resolvable? Keep it and make sure it is pinned.
     let mut candidates: Vec<&str> = Vec::new();
-    if let Some(c) = inputs.configured.as_deref() {
-        if !c.trim().is_empty() {
-            candidates.push(c);
+    if !explicit_target {
+        if let Some(c) = inputs.configured.as_deref() {
+            if !c.trim().is_empty() {
+                candidates.push(c);
+            }
         }
-    }
-    if let Some(e) = inputs.env_stack.as_deref() {
-        if !e.trim().is_empty() {
-            candidates.push(e);
+        if let Some(e) = inputs.env_stack.as_deref() {
+            if !e.trim().is_empty() {
+                candidates.push(e);
+            }
         }
     }
     let default = dest.display().to_string();
@@ -176,25 +253,30 @@ pub(crate) fn provision_with(inputs: &ProvisionInputs, exec: &dyn ProvisionExec)
         return pin_note(home, &resolved, exec, "already at");
     }
 
-    // 2. Clone via gh when authenticated.
+    // 2. Clone via gh when authenticated (for GitHub slugs / https URLs).
     if !dest_taken(&dest) {
-        if let Some(gh) = exec.tool("gh") {
-            if exec.gh_authenticated(&gh) {
-                match exec.clone_with_gh(&gh, &dest) {
-                    Ok(()) => {
-                        let resolved =
-                            canonical_dir(&dest, "resolve stack dir").unwrap_or_else(|_| dest.clone());
-                        return pin_note(home, &resolved, exec, "cloned with gh to");
+        let gh_eligible = !repo_label.starts_with("ssh://") && !repo_label.starts_with("git@");
+        if gh_eligible {
+            if let Some(gh) = exec.tool("gh") {
+                if exec.gh_authenticated(&gh) {
+                    match exec.clone_with_gh(&gh, &repo_label, &dest) {
+                        Ok(()) => {
+                            let resolved = canonical_dir(&dest, "resolve stack dir")
+                                .unwrap_or_else(|_| dest.clone());
+                            return pin_note(home, &resolved, exec, "cloned with gh to");
+                        }
+                        Err(e) => {
+                            eprintln!("stack: gh clone failed ({e}); cleaning up and trying git clone.");
+                            exec.remove_dir(&dest);
+                        }
                     }
-                    Err(e) => eprintln!("stack: gh clone failed ({e}); trying ssh."),
                 }
             }
         }
-        // 3. Batch-mode ssh clone, unless gh left a partial dir behind (the
-        // script re-checks here and cleans up only after ssh).
+        // 3. Batch-mode git/ssh clone.
         if !dest_taken(&dest) {
             if let Some(git) = exec.tool("git") {
-                match exec.clone_with_ssh(&git, &dest) {
+                match exec.clone_with_ssh(&git, &git_url, &dest) {
                     Ok(()) => {
                         let resolved =
                             canonical_dir(&dest, "resolve stack dir").unwrap_or_else(|_| dest.clone());
@@ -215,21 +297,24 @@ pub(crate) fn provision_with(inputs: &ProvisionInputs, exec: &dyn ProvisionExec)
             "{} exists but is not a usable stack checkout (needs .git/HEAD and tools/stack/cli.mjs); leaving it alone. Remove it and retry get stack.",
             tilde(home, &dest)
         ))
-    } else {
+    } else if is_default {
         ProvisionReport::manual(
             "could not fetch the stack: escacs/stack is private and no GitHub auth was found. run gh auth login, then retry."
                 .to_string(),
         )
+    } else {
+        ProvisionReport::manual(format!(
+            "could not fetch the stack from {repo_label}: check your git/GitHub credentials and repository URL, then retry."
+        ))
     }
 }
 
-/// `gh repo clone escacs/stack <dest> -- --depth 1`: fixed repo, fixed
-/// destination, shallow. Built, not parsed, so no input can reshape it.
-pub(crate) fn gh_clone_cmd(gh: &Path, dest: &Path) -> Command {
+/// `gh repo clone <repo> <dest> -- --depth 1`: validated repo, shallow.
+pub(crate) fn gh_clone_cmd(gh: &Path, repo: &str, dest: &Path) -> Command {
     let mut cmd = Command::new(gh);
     cmd.arg("repo")
         .arg("clone")
-        .arg(STACK_REPO)
+        .arg(repo)
         .arg(dest)
         .arg("--")
         .arg("--depth")
@@ -237,16 +322,17 @@ pub(crate) fn gh_clone_cmd(gh: &Path, dest: &Path) -> Command {
     cmd
 }
 
-/// Batch-mode ssh clone: fails fast, never prompts (stdin is null,
-/// `GIT_TERMINAL_PROMPT=0`, `BatchMode=yes`).
-pub(crate) fn ssh_clone_cmd(git: &Path, dest: &Path) -> Command {
+/// Batch-mode git/ssh clone: fails fast, never prompts (stdin is null,
+/// `GIT_TERMINAL_PROMPT=0`, `BatchMode=yes`), uses `--` before `<url>`.
+pub(crate) fn ssh_clone_cmd(git: &Path, url: &str, dest: &Path) -> Command {
     let mut cmd = Command::new(git);
     cmd.arg("-c")
         .arg(format!("core.sshCommand={SSH_COMMAND}"))
         .arg("clone")
         .arg("--depth")
         .arg("1")
-        .arg(SSH_URL)
+        .arg("--")
+        .arg(url)
         .arg(dest);
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     cmd
@@ -298,17 +384,18 @@ impl<F: Fn(&str) -> Result<(), String>> ProvisionExec for ShellExec<F> {
         )
     }
 
-    fn clone_with_gh(&self, gh: &Path, dest: &Path) -> Result<(), String> {
+    fn clone_with_gh(&self, gh: &Path, repo: &str, dest: &Path) -> Result<(), String> {
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
         }
-        let mut cmd = gh_clone_cmd(gh, dest);
+        let mut cmd = gh_clone_cmd(gh, repo, dest);
         unpoison_env(&mut cmd);
+        let label = format!("gh clone of {repo}");
         let (code, _out, err) = run_with_timeout_hint(
             &mut cmd,
             CLONE_TIMEOUT,
-            "gh clone of escacs/stack",
+            &label,
             "the clone timed out; check the network and retry.",
         )?;
         if code == 0 {
@@ -318,23 +405,24 @@ impl<F: Fn(&str) -> Result<(), String>> ProvisionExec for ShellExec<F> {
         }
     }
 
-    fn clone_with_ssh(&self, git: &Path, dest: &Path) -> Result<(), String> {
+    fn clone_with_ssh(&self, git: &Path, url: &str, dest: &Path) -> Result<(), String> {
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
         }
-        let mut cmd = ssh_clone_cmd(git, dest);
+        let mut cmd = ssh_clone_cmd(git, url, dest);
         unpoison_env(&mut cmd);
+        let label = format!("git clone of {url}");
         let (code, _out, err) = run_with_timeout_hint(
             &mut cmd,
             CLONE_TIMEOUT,
-            "ssh clone of escacs/stack",
+            &label,
             "the clone timed out; check the network and retry.",
         )?;
         if code == 0 {
             Ok(())
         } else {
-            Err(clone_failure("ssh clone", code, &err.bytes))
+            Err(clone_failure("git clone", code, &err.bytes))
         }
     }
 
@@ -578,22 +666,29 @@ fn home_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(home) = app.path().home_dir() {
         return Ok(home);
     }
-    std::env::var("HOME")
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
-        .map_err(|_| "could not determine your home folder".to_string())
+        .ok_or_else(|| "could not determine your home folder".to_string())
 }
 
 /// Provision the stack checkout from the app (see [`provision_with`]).
 /// Never throws: failure is `status: "manual"` with the one actionable
 /// error.
-pub fn provision_stack(app: AppHandle) -> ProvisionReport {
+pub fn provision_stack(
+    app: AppHandle,
+    repo: Option<String>,
+    dest: Option<String>,
+) -> ProvisionReport {
     let home = match home_dir(&app) {
         Ok(h) => h,
         Err(e) => return ProvisionReport::manual(format!("{e}; pick the stack folder instead.")),
     };
-    let configured = crate::config::get_config(app.clone())
-        .ok()
-        .and_then(|c| c.stack_path);
+    let cfg = crate::config::get_config(app.clone()).ok();
+    let configured = cfg.as_ref().and_then(|c| c.stack_path.clone());
+    let effective_repo = repo
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| cfg.as_ref().and_then(|c| c.stack_repo.clone()));
     let exec = ShellExec {
         pin: move |p: &str| crate::config::pin_stack_path(&app, p),
         path_var: std::env::var_os("PATH").unwrap_or_default(),
@@ -603,10 +698,218 @@ pub fn provision_stack(app: AppHandle) -> ProvisionReport {
         &ProvisionInputs {
             home,
             configured,
-            env_stack: std::env::var(STACK_ENV_VAR).ok(),
+            env_stack: env_stack_dir(),
+            repo: effective_repo,
+            dest,
         },
         &exec,
     )
+}
+
+const SCAFFOLD_CATALOG: &str = "{\n  \"version\": 1,\n  \"entries\": []\n}\n";
+
+const SCAFFOLD_README: &str = "\
+# Stack Repository
+
+Local stack repository initialized by Stack App.
+
+## Structure
+
+- `skills/` — reusable agent skills (`<name>/SKILL.md`)
+- `components/` — reusable UI components
+- `styles/` — design styles and tokens
+- `presets/` — preset bundles (`<name>.json`)
+- `catalog.json` — catalog metadata
+- `tools/stack/cli.mjs` — Stack CLI entrypoint
+";
+
+const SCAFFOLD_CLI: &str = "\
+#!/usr/bin/env node
+// Minimal Stack CLI shim for locally initialized stack repositories.
+const args = process.argv.slice(2);
+const sub = args[0] || '';
+const json = args.includes('--json');
+
+function out(obj) {
+  process.stdout.write(JSON.stringify(obj, null, 2) + '\\n');
+}
+
+if (sub === 'list' || sub === 'search') {
+  if (json) out({ command: sub, kind: null, count: 0, entries: [], uncommitted: [] });
+  else process.stdout.write('0 entries\\n');
+} else if (sub === 'status') {
+  if (json) out({ command: 'status', commit: '', rows: [] });
+  else process.stdout.write('No tracked imports.\\n');
+} else if (sub === 'preset') {
+  const action = args[1] || 'list';
+  if (action === 'list') {
+    if (json) out({ command: 'preset', action: 'list', count: 0, presets: [] });
+    else process.stdout.write('0 presets\\n');
+  } else {
+    process.stderr.write(`no preset found\\n`);
+    process.exit(1);
+  }
+} else if (sub === 'init') {
+  if (json) out({ command: 'init', migrated: false, entries: 0, gitignore: 'unchanged' });
+  else process.stdout.write('Initialized.\\n');
+} else if (sub === 'sync' || sub === 'restore') {
+  if (json) out({ command: sub, restored: [], kept: [], skipped: [] });
+  else process.stdout.write('Nothing to sync.\\n');
+} else if (sub === 'gitignore') {
+  process.stdout.write('gitignore: unchanged\\n');
+} else {
+  process.stderr.write(`unsupported subcommand: ${sub}\\n`);
+  process.exit(1);
+}
+";
+
+/// Scaffold a new local stack repository at `dest` and create its initial git
+/// commit. Refuses to overwrite an existing non-empty directory or file.
+pub(crate) fn init_stack_repo_at(dest: &Path, git_bin: &Path) -> Result<PathBuf, String> {
+    if let Ok(md) = std::fs::symlink_metadata(dest) {
+        if !md.is_dir() {
+            return Err(format!(
+                "'{}' already exists and is not a directory",
+                dest.display()
+            ));
+        }
+        let has_entries = std::fs::read_dir(dest)
+            .map_err(|e| format!("read '{}': {e}", dest.display()))?
+            .next()
+            .is_some();
+        if has_entries {
+            return Err(format!(
+                "'{}' already exists and is not empty",
+                dest.display()
+            ));
+        }
+    } else {
+        std::fs::create_dir_all(dest)
+            .map_err(|e| format!("create '{}': {e}", dest.display()))?;
+    }
+
+    for sub in ["skills", "components", "styles", "presets", "tools/stack"] {
+        std::fs::create_dir_all(dest.join(sub))
+            .map_err(|e| format!("create {sub}: {e}"))?;
+    }
+    std::fs::write(dest.join("catalog.json"), SCAFFOLD_CATALOG)
+        .map_err(|e| format!("write catalog.json: {e}"))?;
+    std::fs::write(dest.join("README.md"), SCAFFOLD_README)
+        .map_err(|e| format!("write README.md: {e}"))?;
+    std::fs::write(dest.join("tools/stack/cli.mjs"), SCAFFOLD_CLI)
+        .map_err(|e| format!("write tools/stack/cli.mjs: {e}"))?;
+
+    let run_git = |args: &[&str], label: &str| -> Result<(), String> {
+        let mut cmd = Command::new(git_bin);
+        unpoison_env(&mut cmd);
+        cmd.arg("-C").arg(dest).args(args);
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        let (code, out, err) = run_with_timeout_hint(
+            &mut cmd,
+            AUTH_TIMEOUT,
+            label,
+            "git did not finish in time.",
+        )?;
+        if code != 0 {
+            let e = String::from_utf8_lossy(&err.bytes).trim().to_string();
+            let o = String::from_utf8_lossy(&out.bytes).trim().to_string();
+            return Err(if !e.is_empty() {
+                format!("{label}: {e}")
+            } else if !o.is_empty() {
+                format!("{label}: {o}")
+            } else {
+                format!("{label} exited {code}")
+            });
+        }
+        Ok(())
+    };
+
+    run_git(&["init"], "git init")?;
+    run_git(&["add", "-A"], "git add")?;
+    run_git(
+        &[
+            "-c",
+            "user.name=Stack",
+            "-c",
+            "user.email=stack@local",
+            "commit",
+            "-m",
+            "Initial stack repository",
+        ],
+        "git commit",
+    )?;
+
+    canonical_dir(dest, "resolve stack dir")
+}
+
+/// Initialize a new local stack repository at `dest_dir` and pin `stackPath`.
+pub fn init_stack_repo(app: AppHandle, dest_dir: String) -> Result<ProvisionReport, String> {
+    let trimmed = dest_dir.trim();
+    if trimmed.is_empty() {
+        return Err("destination folder cannot be empty".to_string());
+    }
+    let home = home_dir(&app)?;
+    let dest = if let Some(rest) = trimmed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(trimmed)
+    };
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
+    let Some(git) = find_binary_in("git", &path_var, &appdir) else {
+        return Err("git was not found on PATH".to_string());
+    };
+    let canon = init_stack_repo_at(&dest, &git)?;
+    let path_str = canon.display().to_string();
+    let mut message = format!("initialized stack repository at {}", tilde(&home, &canon));
+    if let Err(e) = crate::config::pin_stack_path(&app, &path_str) {
+        message.push_str(&format!(" (could not pin it in the app settings: {e})"));
+    }
+    Ok(ProvisionReport {
+        status: "initialized".to_string(),
+        path: Some(path_str),
+        message,
+    })
+}
+
+/// Fast-forward pull the stack repository (`git -C <stack_dir> pull --ff-only`).
+pub fn pull_stack(stack_dir: Option<String>) -> Result<String, String> {
+    let (stack, _) = resolve_stack_dir(stack_dir.as_deref())?;
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
+    let Some(git) = find_binary_in("git", &path_var, &appdir) else {
+        return Err("git was not found on PATH".to_string());
+    };
+    let mut cmd = Command::new(git);
+    unpoison_env(&mut cmd);
+    cmd.arg("-c")
+        .arg(format!("core.sshCommand={SSH_COMMAND}"))
+        .arg("-C")
+        .arg(&stack)
+        .args(["pull", "--ff-only"]);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    let (code, out, err) = run_with_timeout_hint(
+        &mut cmd,
+        PULL_TIMEOUT,
+        "git pull --ff-only",
+        "git pull timed out; check your network connection and retry.",
+    )?;
+    let stdout_s = String::from_utf8_lossy(&out.bytes).trim().to_string();
+    let stderr_s = String::from_utf8_lossy(&err.bytes).trim().to_string();
+    if code != 0 {
+        return Err(if !stderr_s.is_empty() {
+            stderr_s
+        } else if !stdout_s.is_empty() {
+            stdout_s
+        } else {
+            format!("git pull exited {code}")
+        });
+    }
+    Ok(if stdout_s.is_empty() {
+        "Already up to date.".to_string()
+    } else {
+        stdout_s
+    })
 }
 
 /// Where the `stack` command link stands (never changes anything).
@@ -737,7 +1040,7 @@ mod tests {
             self.gh_auth
         }
 
-        fn clone_with_gh(&self, _gh: &Path, dest: &Path) -> Result<(), String> {
+        fn clone_with_gh(&self, _gh: &Path, _repo: &str, dest: &Path) -> Result<(), String> {
             self.calls.borrow_mut().push("clone-gh".to_string());
             if self.gh_clone_ok {
                 make_usable(dest);
@@ -750,7 +1053,7 @@ mod tests {
             }
         }
 
-        fn clone_with_ssh(&self, _git: &Path, dest: &Path) -> Result<(), String> {
+        fn clone_with_ssh(&self, _git: &Path, _url: &str, dest: &Path) -> Result<(), String> {
             self.calls.borrow_mut().push("clone-ssh".to_string());
             if self.ssh_clone_ok {
                 make_usable(dest);
@@ -786,6 +1089,8 @@ mod tests {
             home: home.to_path_buf(),
             configured,
             env_stack,
+            repo: None,
+            dest: None,
         }
     }
 
@@ -908,19 +1213,16 @@ mod tests {
     }
 
     #[test]
-    fn partial_gh_clone_blocks_ssh_like_the_script() {
-        // The script re-checks `[ ! -e ]` before ssh and never cleans up
-        // after gh: a partial gh dir ends in the manual branch, kept.
+    fn partial_gh_clone_cleans_up_before_ssh_fallback() {
         let home = tmp_home("partial");
         let mut fx = FakeExec::with_tools(&home, &["gh", "git"]);
         fx.gh_auth = true;
         fx.gh_clone_ok = false;
         fx.gh_partial = true;
         let r = provision_with(&inputs(&home, None, None), &fx);
-        assert_eq!(r.status, "manual");
-        assert!(r.message.contains("leaving it alone"), "message: {}", r.message);
-        assert_eq!(fx.cloned(), vec!["clone-gh".to_string()]);
-        assert!(home.join("escacs/stack").is_dir(), "partial dir kept");
+        assert_eq!(r.status, "cloned-ssh");
+        assert!(fx.calls.borrow().contains(&"remove".to_string()));
+        assert_eq!(fx.cloned(), vec!["clone-gh".to_string(), "clone-ssh".to_string()]);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -973,7 +1275,7 @@ mod tests {
     fn clone_argv_is_fixed_and_never_prompts() {
         let gh = Path::new("/usr/bin/gh");
         let dest = Path::new("/home/u/escacs/stack");
-        let cmd = gh_clone_cmd(gh, dest);
+        let cmd = gh_clone_cmd(gh, STACK_REPO, dest);
         assert_eq!(cmd.get_program(), gh.as_os_str());
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -982,7 +1284,7 @@ mod tests {
         );
 
         let git = Path::new("/usr/bin/git");
-        let cmd = ssh_clone_cmd(git, dest);
+        let cmd = ssh_clone_cmd(git, SSH_URL, dest);
         assert_eq!(cmd.get_program(), git.as_os_str());
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -993,6 +1295,7 @@ mod tests {
                 "clone",
                 "--depth",
                 "1",
+                "--",
                 "git@github.com:escacs/stack.git",
                 "/home/u/escacs/stack",
             ]
@@ -1003,6 +1306,28 @@ mod tests {
             envs.get(OsStr::new("GIT_TERMINAL_PROMPT")).and_then(|v| *v),
             Some(OsStr::new("0"))
         );
+    }
+
+    #[test]
+    fn resolve_repo_spec_accepts_custom_orgs_and_rejects_flags() {
+        assert_eq!(
+            resolve_repo_spec(None).unwrap(),
+            (STACK_REPO.to_string(), SSH_URL.to_string(), true)
+        );
+        assert_eq!(
+            resolve_repo_spec(Some("myorg/my-stack")).unwrap(),
+            ("myorg/my-stack".to_string(), "git@github.com:myorg/my-stack.git".to_string(), false)
+        );
+        assert_eq!(
+            resolve_repo_spec(Some("https://github.com/myorg/my-stack.git")).unwrap(),
+            (
+                "https://github.com/myorg/my-stack.git".to_string(),
+                "https://github.com/myorg/my-stack.git".to_string(),
+                false
+            )
+        );
+        assert!(resolve_repo_spec(Some("-u/evil")).is_err());
+        assert!(resolve_repo_spec(Some("file:///etc/passwd")).is_err());
     }
 
     #[test]
