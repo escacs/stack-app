@@ -18,6 +18,47 @@ export const DIR_TO_KIND = Object.fromEntries(
 );
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
+const NOISE_TAGS = new Set(['fixture', 'test', 'wip', 'internal']);
+
+/**
+ * Filters out redundant tags (matching entry name, slug, kind, kind-plural)
+ * and reserved noise tags (`fixture`, `test`, `wip`, `internal`).
+ */
+export function cleanTags(tags, { name, id, kind } = {}) {
+  if (!Array.isArray(tags)) return [];
+  const excluded = new Set(NOISE_TAGS);
+  const addExcluded = (val) => {
+    if (!val) return;
+    const s = String(val).trim().toLowerCase();
+    if (s) excluded.add(s);
+  };
+
+  addExcluded(name);
+  addExcluded(id);
+  if (id && String(id).includes('/')) {
+    const parts = String(id).split('/');
+    addExcluded(parts[0]);
+    addExcluded(parts.slice(1).join('/'));
+  }
+  if (kind) {
+    const k = String(kind).trim().toLowerCase();
+    addExcluded(k);
+    if (KIND_TO_DIR[k]) addExcluded(KIND_TO_DIR[k]);
+    addExcluded(`${k}s`);
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const raw of tags) {
+    const t = String(raw ?? '').trim();
+    if (!t) continue;
+    const lower = t.toLowerCase();
+    if (excluded.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(t);
+  }
+  return out;
+}
 
 /**
  * Returns the path to `<stack>/tools/stack/cli.mjs` if it exists.
@@ -258,7 +299,11 @@ function normalizeEntryFromDir(stackPath, kind, name, entryDir, catalogMeta, git
     origin: meta.origin || 'local',
     usage: meta.usage || defaultUsageForKind(kind),
     doc: docInfo ? docInfo.rel : (meta.doc || ''),
-    tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
+    tags: cleanTags(Array.isArray(meta.tags) ? meta.tags.map(String) : [], {
+      name: meta.name || name,
+      id,
+      kind,
+    }),
     targets: Array.isArray(meta.targets) ? meta.targets.map(String) : [],
     committed,
     files: files.length,
