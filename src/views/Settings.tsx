@@ -1,6 +1,6 @@
 // Settings view (`#/settings`): Account, Stack repository, Appearance,
-// Integrations (CLI, T3 Code, Marketplaces), and Advanced (scan roots, custom repo URL).
-import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
+// Shortcuts, Integrations (CLI, T3 Code), and Advanced (scan roots, custom repo URL).
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   errText,
   pickFolder,
@@ -9,7 +9,6 @@ import {
   t3OpenApp,
   t3RegisterProject,
   type CliStatus,
-  type MarketplaceSource,
 } from '../bridge';
 import {
   addStackCommand,
@@ -25,10 +24,22 @@ import {
   stack,
 } from '../store';
 import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
-import { clearMarketplaceCache, DEFAULT_MARKETPLACES, effectiveMarketplaces } from '../marketplace';
 import { clearCatalogs } from '../browseData';
+import { mac } from '../commands';
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_META,
+  eventToBinding,
+  formatShortcut,
+  recordingShortcut,
+  resetShortcuts,
+  saveShortcuts,
+  setRecordingShortcut,
+  shortcuts,
+  type ShortcutId,
+} from '../shortcuts';
 import { setTheme, theme } from '../theme';
-import { Alert, Badge, Button, CliErr, LinkButton } from '../ui';
+import { Alert, Badge, Button, CliErr, LinkButton, Rich } from '../ui';
 import { Icon } from '../icons';
 import { href } from '../router';
 import { pushToast } from '../toast';
@@ -40,6 +51,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'settings-account', label: 'Account', icon: 'user' },
   { id: 'settings-stack', label: 'Stack repository', icon: 'layers' },
   { id: 'settings-appearance', label: 'Appearance', icon: 'sun' },
+  { id: 'settings-shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'settings-integrations', label: 'Integrations', icon: 'terminal' },
   { id: 'settings-advanced', label: 'Advanced', icon: 'settings' },
 ] as const;
@@ -55,10 +67,6 @@ export default function Settings(props: { scenario: string }) {
   const [newRoot, setNewRoot] = createSignal('');
   const [cliState, setCliState] = createSignal<CliStatus | null>(null);
   const [cliBusy, setCliBusy] = createSignal(false);
-
-  const [mktName, setMktName] = createSignal('');
-  const [mktUrl, setMktUrl] = createSignal('');
-  const [mktKind, setMktKind] = createSignal<MarketplaceSource['kind']>('claude-skills');
   const [t3Busy, setT3Busy] = createSignal(false);
 
   const auth = () => authInfo();
@@ -75,7 +83,56 @@ export default function Settings(props: { scenario: string }) {
     return list;
   });
 
-  const marketplaces = createMemo(() => effectiveMarketplaces(config()?.marketplaces));
+  const hasCustomShortcuts = createMemo(() => {
+    const sc = shortcuts();
+    return (Object.keys(DEFAULT_SHORTCUTS) as ShortcutId[]).some((k) => sc[k] !== DEFAULT_SHORTCUTS[k]);
+  });
+
+  function stopRecording(): void {
+    setRecordingShortcut(null);
+    window.removeEventListener('keydown', onRecordKey, true);
+  }
+
+  function onRecordKey(ev: KeyboardEvent): void {
+    const id = recordingShortcut();
+    if (!id) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === 'Escape') {
+      stopRecording();
+      return;
+    }
+    const binding = eventToBinding(ev);
+    if (!binding) return;
+    saveShortcuts({ [id]: binding });
+    stopRecording();
+    pushToast({
+      tone: 'success',
+      title: 'Shortcut updated',
+      description: formatShortcut(binding, mac),
+      ttl: 2000,
+    });
+  }
+
+  function startRecording(id: ShortcutId): void {
+    if (recordingShortcut() === id) {
+      stopRecording();
+      return;
+    }
+    setRecordingShortcut(id);
+    window.removeEventListener('keydown', onRecordKey, true);
+    window.addEventListener('keydown', onRecordKey, true);
+  }
+
+  function handleResetShortcuts(): void {
+    stopRecording();
+    resetShortcuts();
+    pushToast({ tone: 'info', title: 'Restored default shortcuts', ttl: 2000 });
+  }
+
+  onCleanup(() => {
+    stopRecording();
+  });
 
   async function refreshCli(): Promise<void> {
     try {
@@ -170,42 +227,6 @@ export default function Settings(props: { scenario: string }) {
     }
   }
 
-  async function saveMarketplaces(next: MarketplaceSource[]): Promise<void> {
-    const err = await saveAppConfig({ marketplaces: next });
-    if (!err) clearMarketplaceCache();
-  }
-
-  async function addMarketplace(): Promise<void> {
-    const name = mktName().trim();
-    const url = mktUrl().trim();
-    if (!name || !url) return;
-    const list = marketplaces();
-    if (list.some((m) => m.url === url)) {
-      pushToast({ tone: 'warning', title: 'Marketplace already exists', description: url });
-      return;
-    }
-    await saveMarketplaces([...list, { name, url, kind: mktKind(), enabled: true }]);
-    setMktName('');
-    setMktUrl('');
-    pushToast({ tone: 'success', title: `Added ${name}`, ttl: 2500 });
-  }
-
-  async function toggleMarketplace(url: string): Promise<void> {
-    const next = marketplaces().map((m) => (m.url === url ? { ...m, enabled: m.enabled === false } : m));
-    await saveMarketplaces(next);
-  }
-
-  async function removeMarketplace(url: string): Promise<void> {
-    const next = marketplaces().filter((m) => m.url !== url);
-    await saveMarketplaces(next);
-    pushToast({ tone: 'info', title: 'Marketplace removed', ttl: 2500 });
-  }
-
-  async function resetMarketplaces(): Promise<void> {
-    await saveMarketplaces(DEFAULT_MARKETPLACES.map((m) => ({ ...m })));
-    pushToast({ tone: 'success', title: 'Restored default marketplaces', ttl: 2500 });
-  }
-
   async function registerT3(): Promise<void> {
     const proj = config()?.project;
     if (!proj || t3Busy()) return;
@@ -281,7 +302,6 @@ export default function Settings(props: { scenario: string }) {
                 {stack()?.valid ? 'Valid' : 'Needs setup'}
               </Badge>
             </div>
-            <span class="dimtxt">Source: {stack()?.source ?? 'unknown'}</span>
           </div>
           <div class="settings__row-actions">
             <Button size="sm" variant="ghost" disabled={pulling() || !stack()?.valid} onClick={() => void runPull()}>
@@ -338,7 +358,47 @@ export default function Settings(props: { scenario: string }) {
         </div>
       </section>
 
-      {/* 4. Integrations (CLI, T3 Code, Marketplaces) */}
+      {/* 4. Shortcuts */}
+      <section id="settings-shortcuts" class="settings__section" aria-labelledby="set-shortcuts">
+        <div class="proj-summary__head-row">
+          <h2 id="set-shortcuts" class="settings__head">Shortcuts</h2>
+          <div class="proj-summary__head-actions">
+            <Button size="sm" variant="ghost" disabled={!hasCustomShortcuts()} onClick={handleResetShortcuts}>
+              Reset defaults
+            </Button>
+          </div>
+        </div>
+        <p class="dimtxt">Click any keycap to record a new shortcut. Press Esc to cancel.</p>
+        <div class="shortcuts-list">
+          <For each={SHORTCUT_META}>
+            {(item) => {
+              const isRecording = () => recordingShortcut() === item.id;
+              const binding = () => shortcuts()[item.id];
+              return (
+                <div class="shortcuts-row">
+                  <div class="shortcuts-row__main">
+                    <span class="shortcuts-row__label">{item.label}</span>
+                    <span class="dimtxt shortcuts-row__desc">{item.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="shortcut-cap"
+                    data-recording={isRecording() ? '' : undefined}
+                    aria-label={`${item.label}: ${isRecording() ? 'Press keys' : formatShortcut(binding(), mac)}. Click to rebind.`}
+                    onClick={() => startRecording(item.id)}
+                  >
+                    <Show when={!isRecording()} fallback={<span>Press keys…</span>}>
+                      <kbd class="mono">{formatShortcut(binding(), mac)}</kbd>
+                    </Show>
+                  </button>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </section>
+
+      {/* 5. Integrations (CLI, T3 Code) */}
       <section id="settings-integrations" class="settings__section" aria-labelledby="set-integrations">
         <h2 id="set-integrations" class="settings__head">Integrations</h2>
 
@@ -353,7 +413,7 @@ export default function Settings(props: { scenario: string }) {
                     <Badge tone={st().status === 'linked-ok' ? 'success' : 'warning'} size="xs">
                       {st().status === 'linked-ok' ? 'Linked' : st().status}
                     </Badge>
-                    <span class="dimtxt">{cliStatusText(st())}</span>
+                    <span class="dimtxt"><Rich text={cliStatusText(st())} /></span>
                   </div>
                 </div>
                 <div class="settings__row-actions">
@@ -413,76 +473,6 @@ export default function Settings(props: { scenario: string }) {
               </Show>
             </div>
           </div>
-        </div>
-
-        {/* Marketplaces */}
-        <div class="settings__subgroup">
-          <div class="proj-summary__head-row">
-            <h3 class="settings__subhead">External marketplaces</h3>
-            <div class="proj-summary__head-actions">
-              <Button size="sm" variant="ghost" onClick={() => void resetMarketplaces()}>
-                Reset defaults
-              </Button>
-            </div>
-          </div>
-          <Show
-            when={marketplaces().length > 0}
-            fallback={<p class="dimtxt">No marketplaces configured.</p>}
-          >
-            <ul class="settings__list">
-              <For each={marketplaces()}>
-                {(m) => (
-                  <li class="settings__item">
-                    <Badge tone={m.enabled !== false ? 'info' : 'neutral'} size="xs">{m.kind}</Badge>
-                    <span class="settings__item-name">{m.name}</span>
-                    <span class="settings__item-text mono dimtxt">{m.url}</span>
-                    <Button size="sm" variant="ghost" onClick={() => void toggleMarketplace(m.url)}>
-                      {m.enabled !== false ? 'Disable' : 'Enable'}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => void removeMarketplace(m.url)}>
-                      Remove
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-          <form
-            class="settings__mkt-form"
-            onSubmit={(ev) => {
-              ev.preventDefault();
-              void addMarketplace();
-            }}
-          >
-            <input
-              type="text"
-              value={mktName()}
-              onInput={(ev) => setMktName(ev.currentTarget.value)}
-              placeholder="Name (e.g. Community Skills)"
-              aria-label="Marketplace name"
-            />
-            <input
-              type="text"
-              class="settings__grow"
-              value={mktUrl()}
-              onInput={(ev) => setMktUrl(ev.currentTarget.value)}
-              placeholder="owner/repo or https://.../registry.json"
-              aria-label="Marketplace URL"
-              spellcheck={false}
-            />
-            <select
-              aria-label="Marketplace kind"
-              value={mktKind()}
-              onChange={(ev) => setMktKind(ev.currentTarget.value as MarketplaceSource['kind'])}
-            >
-              <option value="claude-skills">Claude Skills</option>
-              <option value="shadcn">shadcn Registry</option>
-              <option value="github">GitHub Repo</option>
-            </select>
-            <Button type="submit" size="sm" disabled={!mktName().trim() || !mktUrl().trim()}>
-              Add source
-            </Button>
-          </form>
         </div>
       </section>
 

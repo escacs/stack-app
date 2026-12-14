@@ -1,18 +1,17 @@
 // Stack Repository Management (`#/repo`, `#/repo/catalog`, `#/repo/marketplaces`, `#/repo/access`):
-// Admin workspace for curating catalog entries, pulling external marketplace items into the
-// stack repo, and managing `stack-admins.json` access & publish mode.
+// Workspace for curating catalog entries, pulling external marketplace items into the
+// stack repo, and inspecting GitHub-native repository permissions & merge policy.
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from 'solid-js';
 import {
   errText,
   pullStack,
   repoCurateEntry,
-  repoManageAdmins,
   repoRemoveEntry,
   repoUpdateEntry,
   type AuthReport,
 } from '../bridge';
 import type { JsonEntry } from '../json';
-import { authInfo, authLoading, config, refreshAuth, revalidateStack, setAuthInfo, stack } from '../store';
+import { authInfo, authLoading, config, refreshAuth, revalidateStack, stack } from '../store';
 import { catalogEntries, ensureCatalog } from '../catalog';
 import { clearCatalogs } from '../browseData';
 import {
@@ -31,7 +30,15 @@ import { Icon } from '../icons';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { confirmDialog } from '../dialog';
-import { canManageRepo, roleLabel, roleTone } from './Home';
+import {
+  canManageRepo,
+  resolveWorkflow,
+  roleLabel,
+  roleTone,
+  workflowLabel,
+  workflowTone,
+  type RepoWorkflow,
+} from './Home';
 
 export type RepoTab = 'catalog' | 'marketplaces' | 'access';
 
@@ -47,7 +54,8 @@ const ENTRY_STATUSES = ['active', 'experimental', 'deprecated'] as const;
 export default function RepoManage(props: { scenario: string; segs: string[] }) {
   const tab = () => resolveRepoTab(props.segs);
   const auth = () => authInfo();
-  const isAdmin = () => canManageRepo(auth());
+  const canContribute = () => canManageRepo(auth());
+  const workflow = () => resolveWorkflow(auth());
 
   createEffect(() => {
     if (stack()?.valid) void ensureCatalog(config());
@@ -69,28 +77,33 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
           </div>
         </div>
         <Show when={auth()}>
-          {(a) => <Badge tone={roleTone(a().role)}>{roleLabel(a().role)}</Badge>}
+          {(a) => (
+            <div class="repo-manage__badges">
+              <Badge tone={roleTone(a().role)} size="xs">{roleLabel(a().role)}</Badge>
+              <Badge tone={workflowTone(workflow())} size="xs">{workflowLabel(workflow())}</Badge>
+            </div>
+          )}
         </Show>
       </header>
 
-      <Show when={auth() && !isAdmin()}>
+      <Show when={auth() && (workflow() === 'read-only' || !canContribute())}>
         <Alert tone="info" icon="shield" role="status">
           <span class="sa-alert__title">Read-only access</span>
           <span class="sa-alert__description">
-            You are signed in as a {roleLabel(auth()?.role)}. Only repository admins or local owners can edit catalog entries, curate from marketplaces, or change access settings.
+            You have {roleLabel(auth()?.role).toLowerCase()} access on this repository. You can inspect entries and permissions here, while editing or curating requires push or pull-request access on GitHub.
           </span>
         </Alert>
       </Show>
 
       <Switch>
         <Match when={tab() === 'catalog'}>
-          <RepoCatalogTab isAdmin={isAdmin()} />
+          <RepoCatalogTab canContribute={canContribute()} workflow={workflow()} />
         </Match>
         <Match when={tab() === 'marketplaces'}>
-          <RepoMarketplacesTab scenario={props.scenario} isAdmin={isAdmin()} />
+          <RepoMarketplacesTab scenario={props.scenario} canContribute={canContribute()} workflow={workflow()} />
         </Match>
         <Match when={tab() === 'access'}>
-          <RepoAccessTab isAdmin={isAdmin()} />
+          <RepoAccessTab />
         </Match>
       </Switch>
     </div>
@@ -101,7 +114,7 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
 /* 1. Catalog tab                                                             */
 /* -------------------------------------------------------------------------- */
 
-function RepoCatalogTab(props: { isAdmin: boolean }) {
+function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow }) {
   const [query, setQuery] = createSignal('');
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [summaryDraft, setSummaryDraft] = createSignal('');
@@ -111,6 +124,8 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
   const [removing, setRemoving] = createSignal(false);
   const [pulling, setPulling] = createSignal(false);
   const [opErr, setOpErr] = createSignal<string | null>(null);
+
+  const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
 
   const filtered = createMemo(() => {
     const q = query().trim().toLowerCase();
@@ -139,6 +154,16 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
     setOpErr(null);
   }
 
+  // Auto-select the first visible entry so the right editor pane is immediately populated.
+  createEffect(() => {
+    const list = filtered();
+    if (!list.length) return;
+    const cur = selectedId();
+    if (!cur || !list.some((e) => e.id === cur)) {
+      selectEntry(list[0]);
+    }
+  });
+
   async function runPull(): Promise<void> {
     if (pulling()) return;
     setPulling(true);
@@ -160,7 +185,7 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
   async function saveEntry(ev: SubmitEvent): Promise<void> {
     ev.preventDefault();
     const e = selectedEntry();
-    if (!e || !props.isAdmin || saving()) return;
+    if (!e || !props.canContribute || saving()) return;
     setSaving(true);
     setOpErr(null);
     const parsedTags = tagsDraft()
@@ -190,7 +215,7 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
   }
 
   async function handleRemove(e: JsonEntry): Promise<void> {
-    if (!props.isAdmin || removing()) return;
+    if (!props.canContribute || removing()) return;
     const ok = await confirmDialog({
       title: `Remove ${e.name ?? e.id}?`,
       description: `This removes ${e.id} from your stack repository.`,
@@ -308,7 +333,7 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
                   <textarea
                     rows={3}
                     value={summaryDraft()}
-                    disabled={!props.isAdmin || saving()}
+                    disabled={!props.canContribute || saving()}
                     onInput={(ev) => setSummaryDraft(ev.currentTarget.value)}
                     placeholder="Concise one-line description"
                   />
@@ -319,7 +344,7 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
                   <input
                     type="text"
                     value={tagsDraft()}
-                    disabled={!props.isAdmin || saving()}
+                    disabled={!props.canContribute || saving()}
                     onInput={(ev) => setTagsDraft(ev.currentTarget.value)}
                     placeholder="e.g. git, review, react"
                   />
@@ -329,7 +354,7 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
                   <span class="repo-field__label">Status</span>
                   <select
                     value={statusDraft()}
-                    disabled={!props.isAdmin || saving()}
+                    disabled={!props.canContribute || saving()}
                     onChange={(ev) => setStatusDraft(ev.currentTarget.value)}
                   >
                     <For each={ENTRY_STATUSES}>
@@ -338,10 +363,10 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
                   </select>
                 </label>
 
-                <Show when={props.isAdmin}>
+                <Show when={props.canContribute}>
                   <div class="repo-editor-form__actions">
                     <Button type="submit" variant="obsidian" size="sm" disabled={saving()}>
-                      {saving() ? 'Saving…' : 'Save changes'}
+                      {saving() ? 'Saving…' : usesPr() ? 'Open PR' : 'Push changes'}
                     </Button>
                     <Button
                       type="button"
@@ -367,7 +392,8 @@ function RepoCatalogTab(props: { isAdmin: boolean }) {
 /* 2. Add from Marketplaces tab                                               */
 /* -------------------------------------------------------------------------- */
 
-function RepoMarketplacesTab(props: { scenario: string; isAdmin: boolean }) {
+function RepoMarketplacesTab(props: { scenario: string; canContribute: boolean; workflow: RepoWorkflow }) {
+  const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
   const [items, setItems] = createSignal<MarketplaceItem[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [errors, setErrors] = createSignal<{ name: string; error: string }[]>([]);
@@ -431,7 +457,7 @@ function RepoMarketplacesTab(props: { scenario: string; isAdmin: boolean }) {
   async function submitCurate(ev: SubmitEvent): Promise<void> {
     ev.preventDefault();
     const item = curatingItem();
-    if (!item || !props.isAdmin || curatingBusy()) return;
+    if (!item || !props.canContribute || curatingBusy()) return;
     setCuratingBusy(true);
     setCurateErr(null);
     const parsedTags = curateTags()
@@ -572,7 +598,7 @@ function RepoMarketplacesTab(props: { scenario: string; isAdmin: boolean }) {
             </label>
             <div class="repo-editor-form__actions">
               <Button type="submit" variant="obsidian" size="sm" disabled={curatingBusy() || !curateName().trim()}>
-                {curatingBusy() ? 'Adding…' : 'Add to stack'}
+                {curatingBusy() ? 'Adding…' : usesPr() ? 'Open PR' : 'Push to stack'}
               </Button>
             </div>
           </form>
@@ -610,14 +636,14 @@ function RepoMarketplacesTab(props: { scenario: string; isAdmin: boolean }) {
                   </Show>
                 </div>
                 <div class="mktrow__actions">
-                  <Show when={props.isAdmin}>
+                  <Show when={props.canContribute}>
                     <Button
                       size="sm"
                       variant="obsidian"
                       disabled={curatingBusy()}
                       onClick={() => openCurateForm(item)}
                     >
-                      <Icon name="plus" size={13} /> Add to stack
+                      <Icon name="plus" size={13} /> {usesPr() ? 'Add via PR' : 'Add to stack'}
                     </Button>
                   </Show>
                 </div>
@@ -631,171 +657,120 @@ function RepoMarketplacesTab(props: { scenario: string; isAdmin: boolean }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. Access & Admins tab                                                     */
+/* 3. Access & Permissions tab (GitHub-native permissions & merge policy)     */
 /* -------------------------------------------------------------------------- */
 
-function RepoAccessTab(props: { isAdmin: boolean }) {
-  const [newAdmin, setNewAdmin] = createSignal('');
-  const [busy, setBusy] = createSignal(false);
-  const [err, setErr] = createSignal<string | null>(null);
-
-  const auth = () => authInfo();
-
-  async function mutateAccess(opts: {
-    action: 'add' | 'remove' | 'set-publish';
-    target?: string;
-    publishMode?: AuthReport['publishMode'];
-  }): Promise<void> {
-    if (!props.isAdmin || busy()) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      const updated = await repoManageAdmins({
-        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
-        action: opts.action,
-        target: opts.target,
-        publishMode: opts.publishMode,
-      });
-      setAuthInfo(updated);
-      if (opts.action === 'add') {
-        setNewAdmin('');
-        pushToast({ tone: 'success', title: `Added @${opts.target} as admin`, ttl: 2500 });
-      } else if (opts.action === 'remove') {
-        pushToast({ tone: 'info', title: `Removed @${opts.target} from admins`, ttl: 2500 });
-      } else if (opts.action === 'set-publish') {
-        pushToast({ tone: 'success', title: `Publish mode set to ${opts.publishMode}`, ttl: 2500 });
-      }
-    } catch (e) {
-      setErr(errText(e));
-      toastFailure('Could not update repository access', e);
-    } finally {
-      setBusy(false);
+function branchProtectionSummary(auth: AuthReport | null): string {
+  const branch = auth?.defaultBranch || 'main';
+  if (auth?.defaultBranchProtected) {
+    if (auth.requiresPullRequest) {
+      const n = auth.requiredApprovals ?? 0;
+      const approvalText = n > 0 ? `, ${n} ${n === 1 ? 'approval' : 'approvals'}` : '';
+      return `${branch} · Protected (PR required${approvalText})`;
     }
+    return `${branch} · Protected`;
   }
+  return `${branch} · Direct push allowed`;
+}
+
+function resolveCapabilities(auth: AuthReport | null) {
+  const isOwnerOrAdmin = auth?.role === 'admin' || auth?.role === 'local-owner';
+  const isMaintainer = auth?.role === 'maintainer';
+  const isContributor = auth?.role === 'contributor';
+  const canPushDirect =
+    auth?.canPushDirect ?? (isOwnerOrAdmin && !auth?.defaultBranchProtected && auth?.publishMode !== 'pr');
+  const canOpenPr = auth?.canOpenPr ?? (isOwnerOrAdmin || isMaintainer || isContributor);
+  const canMerge = auth?.canMerge ?? (isOwnerOrAdmin || isMaintainer);
+  const canManageSettings = auth?.canManageSettings ?? isOwnerOrAdmin;
+  return [
+    { key: 'push', label: 'Push directly', allowed: Boolean(canPushDirect) },
+    { key: 'pr', label: 'Open pull requests', allowed: Boolean(canOpenPr) },
+    { key: 'merge', label: 'Merge pull requests', allowed: Boolean(canMerge) },
+    { key: 'settings', label: 'Manage repo settings', allowed: Boolean(canManageSettings) },
+  ] as const;
+}
+
+function RepoAccessTab() {
+  const auth = () => authInfo();
+  const workflow = () => resolveWorkflow(auth());
+  const capabilities = createMemo(() => resolveCapabilities(auth()));
 
   return (
     <div class="repo-access">
-      <section class="settings__section">
-        <h2 class="settings__head">Your identity</h2>
-        <div class="facts">
-          <div class="fact">
-            <div class="fact__label">Signed-in user</div>
-            <div class="fact__value">
-              {auth()?.signedIn && auth()?.login ? `@${auth()?.login}` : 'Not signed in'}
-            </div>
+      <section class="perm-panel">
+        <div class="perm-panel__head">
+          <div>
+            <h2 class="perm-panel__title">GitHub Permissions &amp; Merge Policy</h2>
+            <p class="dimtxt perm-panel__sub">
+              Resolved directly from your GitHub repository role and branch protection rules.
+            </p>
           </div>
-          <div class="fact">
-            <div class="fact__label">Resolved role</div>
-            <div class="fact__value">
-              <Badge tone={roleTone(auth()?.role)}>{roleLabel(auth()?.role)}</Badge>
-            </div>
-          </div>
-          <div class="fact">
-            <div class="fact__label">Publish mode</div>
-            <div class="fact__value">
-              <Show
-                when={props.isAdmin}
-                fallback={<span>{auth()?.publishMode === 'push' ? 'Direct push' : 'Pull request (PR)'}</span>}
-              >
-                <div class="sa-segmented-control sa-segmented-control--sub" role="group" aria-label="Publish mode">
-                  <button
-                    type="button"
-                    class="sa-segmented-control__item"
-                    disabled={busy()}
-                    aria-pressed={auth()?.publishMode === 'pr'}
-                    data-checked={auth()?.publishMode === 'pr' ? '' : undefined}
-                    onClick={() => void mutateAccess({ action: 'set-publish', publishMode: 'pr' })}
-                  >
-                    Pull request
-                  </button>
-                  <button
-                    type="button"
-                    class="sa-segmented-control__item"
-                    disabled={busy()}
-                    aria-pressed={auth()?.publishMode === 'push'}
-                    data-checked={auth()?.publishMode === 'push' ? '' : undefined}
-                    onClick={() => void mutateAccess({ action: 'set-publish', publishMode: 'push' })}
-                  >
-                    Direct push
-                  </button>
-                </div>
-              </Show>
-            </div>
-          </div>
-        </div>
-        <div class="settings__actions">
           <Button size="sm" variant="ghost" disabled={authLoading()} onClick={() => void refreshAuth()}>
             <Icon name="refresh" size={13} /> {authLoading() ? 'Checking…' : 'Refresh auth'}
           </Button>
         </div>
+
+        <div class="perm-rows">
+          <div class="perm-row">
+            <span class="perm-row__label">Signed-in user</span>
+            <span class="perm-row__value">
+              <Show when={auth()?.signedIn && auth()?.login} fallback={<span class="dimtxt">Not signed in</span>}>
+                <span class="perm-row__strong">@{auth()?.login}</span>
+                <Show when={auth()?.name}>
+                  <span class="dimtxt">({auth()?.name})</span>
+                </Show>
+              </Show>
+            </span>
+          </div>
+
+          <div class="perm-row">
+            <span class="perm-row__label">GitHub role</span>
+            <span class="perm-row__value">
+              <Badge tone={roleTone(auth()?.role)} size="xs">{roleLabel(auth()?.role)}</Badge>
+            </span>
+          </div>
+
+          <div class="perm-row">
+            <span class="perm-row__label">Default branch</span>
+            <span class="perm-row__value">
+              <Icon name="branch" size={13} />
+              <span class="mono">{branchProtectionSummary(auth())}</span>
+            </span>
+          </div>
+
+          <div class="perm-row">
+            <span class="perm-row__label">Recommended workflow</span>
+            <span class="perm-row__value">
+              <Badge tone={workflowTone(workflow())} size="xs">{workflowLabel(workflow())}</Badge>
+            </span>
+          </div>
+        </div>
       </section>
 
-      <Show when={err()}>{(m) => <CliErr text={m()} />}</Show>
+      <section class="perm-panel">
+        <div class="perm-panel__head">
+          <div>
+            <h2 class="perm-panel__title">Capabilities</h2>
+            <p class="dimtxt perm-panel__sub">
+              Actions available to your account on {auth()?.repoSlug || config()?.stackRepo || 'this repository'}.
+            </p>
+          </div>
+        </div>
 
-      <section class="settings__section">
-        <h2 class="settings__head">Repository admins</h2>
-        <p class="dimtxt">
-          Stored in <code class="mono">stack-admins.json</code> in the stack repository.
-        </p>
-
-        <Show
-          when={(auth()?.admins ?? []).length > 0}
-          fallback={<p class="dimtxt">No admins listed yet. The local repository owner has admin access by default.</p>}
-        >
-          <ul class="settings__list">
-            <For each={auth()?.admins ?? []}>
-              {(handle) => (
-                <li class="settings__item">
-                  <Icon name="user" size={14} />
-                  <span class="settings__item-name">{handle.startsWith('@') ? handle : `@${handle}`}</span>
-                  <span class="settings__item-text" />
-                  <Show when={props.isAdmin}>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy()}
-                      onClick={() => void mutateAccess({ action: 'remove', target: handle })}
-                    >
-                      Remove
-                    </Button>
-                  </Show>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-
-        <Show when={props.isAdmin}>
-          <form
-            class="settings__row-form"
-            onSubmit={(ev) => {
-              ev.preventDefault();
-              const handle = newAdmin().trim().replace(/^@/, '');
-              if (handle) void mutateAccess({ action: 'add', target: handle });
-            }}
-          >
-            <input
-              type="text"
-              class="settings__grow"
-              value={newAdmin()}
-              onInput={(ev) => setNewAdmin(ev.currentTarget.value)}
-              placeholder="GitHub username (e.g. octocat)"
-              aria-label="Add admin GitHub username"
-              spellcheck={false}
-            />
-            <Button type="submit" size="sm" variant="obsidian" disabled={busy() || !newAdmin().trim()}>
-              Add admin
-            </Button>
-          </form>
-        </Show>
+        <div class="perm-matrix" role="list">
+          <For each={capabilities()}>
+            {(cap) => (
+              <div class="perm-cap" role="listitem" data-allowed={cap.allowed ? '' : undefined}>
+                <span class="perm-cap__indicator" aria-hidden="true">
+                  <Icon name={cap.allowed ? 'check' : 'x'} size={14} />
+                </span>
+                <span class="perm-cap__label">{cap.label}</span>
+                <span class="perm-cap__state">{cap.allowed ? 'Allowed' : 'Not allowed'}</span>
+              </div>
+            )}
+          </For>
+        </div>
       </section>
-
-      <Alert tone="info" icon="shield">
-        <span class="sa-alert__title">Server-side enforcement</span>
-        <span class="sa-alert__description">
-          <code class="mono">stack-admins.json</code> controls in-app admin tools and workflow defaults. For hard server-side enforcement, enable GitHub branch protection and add a <code class="mono">CODEOWNERS</code> file to your stack repository.
-        </span>
-      </Alert>
     </div>
   );
 }

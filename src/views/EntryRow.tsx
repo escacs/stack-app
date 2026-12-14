@@ -77,7 +77,7 @@ export function EntryRow(props: {
           </Show>
         </span>
         <Show when={kindText()}>
-          <span class="erow__lib" title={kindText()}>
+          <span class="erow__lib">
             {kindText().split(' · ')[0]}
             <Show when={kindText().includes(' · ')}>
               <span class="erow__lib-x"> · {kindText().split(' · ').slice(1).join(' · ')}</span>

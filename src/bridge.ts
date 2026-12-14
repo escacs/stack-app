@@ -308,7 +308,7 @@ export type AuthReport = {
   login: string | null;
   name: string | null;
   avatarUrl: string | null;
-  role: 'admin' | 'maintainer' | 'contributor' | 'reader' | 'local-owner';
+  role: 'admin' | 'maintainer' | 'contributor' | 'reader' | 'member' | 'local-owner';
   publishMode: 'pr' | 'push';
   source: 'github' | 'local-owner' | 'offline';
   repoSlug: string | null;

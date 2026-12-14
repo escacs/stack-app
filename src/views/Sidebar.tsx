@@ -11,6 +11,7 @@ import { KINDS, countUpdates, hasMissing, kindOf, pluralOf, rowState, rowTone, r
 import { href, resolveView } from '../router';
 import { appVersion, attentionCount, authInfo, config, lock, stack } from '../store';
 import { mac } from '../commands';
+import { formatShortcut, shortcuts } from '../shortcuts';
 import { catalogEntries, catalogQuery, catalogScope, ensureCatalog, kindCount } from '../catalog';
 import { countByKind } from '../browseList';
 import { ensurePresets, presetCount, presetsState } from '../presets';
@@ -224,7 +225,7 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  const toggleHint = mac ? '⌘\\ or ⌘S' : 'Ctrl+\\ or Ctrl+S';
+  const toggleHint = () => formatShortcut(shortcuts().sidebar, mac);
 
   return (
     <aside
@@ -253,7 +254,7 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
                 onClick={() => props.onToggle?.()}
                 aria-label="Expand sidebar"
                 aria-expanded={false}
-                title={`Expand sidebar (${toggleHint})`}
+                title={`Expand sidebar (${toggleHint()})`}
               >
                 <Icon name="sidebar" size={16} />
               </button>
@@ -323,7 +324,7 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
             onClick={() => props.onToggle?.()}
             aria-label="Collapse sidebar"
             aria-expanded={true}
-            title={`Collapse sidebar (${toggleHint})`}
+            title={`Collapse sidebar (${toggleHint()})`}
           >
             <Icon name="sidebar" size={15} />
           </button>
@@ -430,7 +431,7 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
                     href={href(props.scenario, 'repo', 'marketplaces')}
                   />
                   <NavItem
-                    label="Access & Admins"
+                    label="Access & Permissions"
                     icon={<Icon name="shield" size={15} />}
                     state={repoTab() === 'access' ? 'selected' : 'default'}
                     href={href(props.scenario, 'repo', 'access')}

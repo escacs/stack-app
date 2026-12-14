@@ -20,7 +20,12 @@ function current() {
   }
 }
 
-export default function TitleBar(props: { center?: JSX.Element; right?: JSX.Element }) {
+export default function TitleBar(props: {
+  homeHref?: string;
+  breadcrumb?: string | null;
+  center?: JSX.Element;
+  right?: JSX.Element;
+}) {
   const act =
     (fn: (w: NonNullable<ReturnType<typeof current>>) => Promise<void>) => () => {
       const w = current();
@@ -61,14 +66,36 @@ export default function TitleBar(props: { center?: JSX.Element; right?: JSX.Elem
           />
         </div>
         <div class="sa-shell__brand" data-tauri-drag-region>
-          <BrandMark />
-          <span class="sa-shell__brand-title">stack</span>
+          <Show
+            when={props.homeHref}
+            fallback={
+              <span class="sa-shell__brand-static">
+                <BrandMark />
+                <span class="sa-shell__brand-title">stack</span>
+              </span>
+            }
+          >
+            {(home) => (
+              <a class="sa-shell__brand-link" href={home()} title="Go to Home" aria-label="stack Home">
+                <BrandMark />
+                <span class="sa-shell__brand-title">stack</span>
+              </a>
+            )}
+          </Show>
           <Show when={isNightly(appVersion())}>
             <span class="sa-shell__channel">
               <Badge tone="warning" size="xs" title={`Nightly build v${appVersion()}: ahead of the next stable release, expect rough edges. It updates itself to the next stable release.`}>
                 nightly
               </Badge>
             </span>
+          </Show>
+          <Show when={props.breadcrumb}>
+            {(crumb) => (
+              <span class="sa-shell__crumb-wrap" data-tauri-drag-region>
+                <span class="sa-shell__crumb-sep" aria-hidden="true">/</span>
+                <span class="sa-shell__crumb" title={crumb()}>{crumb()}</span>
+              </span>
+            )}
           </Show>
         </div>
       </div>
