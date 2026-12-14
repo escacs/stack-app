@@ -8,6 +8,7 @@ import {
   addRecentProject,
   errText,
   getConfig,
+  initStackRepo,
   linkStackCli,
   nodeStatus,
   pickFolder,
@@ -299,11 +300,12 @@ let backgroundRunning = false;
  * visibility together), and never shows the busy text.
  */
 export async function backgroundRefresh(): Promise<void> {
-  if (backgroundRunning || busy() !== null || inflight.length || !config()?.project || stack()?.valid === false) return;
-  if (lastLock && lastLock.proj === config()?.project && Date.now() - lastLock.at < BACKGROUND_MIN_MS) return;
+  const proj = config()?.project ?? null;
+  if (backgroundRunning || busy() !== null || inflight.length || !proj || stack()?.valid === false) return;
+  if (lastLock && lastLock.proj === proj && Date.now() - lastLock.at < BACKGROUND_MIN_MS) return;
   backgroundRunning = true;
   try {
-    await refreshLock({ silent: true });
+    await Promise.all([refreshLock({ silent: true }), refreshT3Workspace(proj)]);
   } finally {
     backgroundRunning = false;
   }
@@ -359,15 +361,19 @@ export async function refreshLock(opts: { silent?: boolean; maxAge?: number } = 
 }
 
 /** Re-run stack validation (after the override changes) and refresh data. */
-export async function revalidateStack(): Promise<void> {
+export async function revalidateStack(prevalidated?: StackReport): Promise<void> {
   const c = config();
   if (!c) return;
   let s: StackReport;
-  try {
-    s = await validateStack(c.stackPath);
-  } catch (err) {
-    setActionError(errText(err));
-    return;
+  if (prevalidated) {
+    s = prevalidated;
+  } else {
+    try {
+      s = await validateStack(c.stackPath);
+    } catch (err) {
+      setActionError(errText(err));
+      return;
+    }
   }
   setStack(s);
   if (s.valid) setShowSetup(false);
@@ -387,10 +393,12 @@ export async function revalidateStack(): Promise<void> {
 async function setStackOverride(next: AppConfig): Promise<string | null> {
   // A picked folder is checked before it is remembered: saving a bad one
   // would block the app on every launch until another is picked.
+  let prevalidated: StackReport | undefined;
   if (next.stackPath) {
     try {
       const s = await validateStack(next.stackPath);
       if (!s.valid) return s.error ?? `${next.stackPath} is not a usable stack checkout.`;
+      prevalidated = s;
     } catch (e) {
       return errText(e);
     }
@@ -398,7 +406,7 @@ async function setStackOverride(next: AppConfig): Promise<string | null> {
   const err = await persist('stack', next);
   if (err) return err;
   setConfig(next);
-  await revalidateStack();
+  await revalidateStack(prevalidated);
   return null;
 }
 
@@ -451,12 +459,12 @@ async function autoLinkCli(stackDir: string | null, prefix: string | null): Prom
  * provision + link report lands on the quiet cli line instead, since the
  * setup screen unmounts).
  */
-export async function provisionCheckout(): Promise<string | null> {
+export async function provisionCheckout(opts?: { repo?: string; dest?: string }): Promise<string | null> {
   const c = config();
   if (!c) return null;
   let r: ProvisionReport;
   try {
-    r = await guard('get stack', () => provisionStack());
+    r = await guard('get stack', () => provisionStack(opts));
   } catch (err) {
     return errText(err);
   }
@@ -464,9 +472,46 @@ export async function provisionCheckout(): Promise<string | null> {
   if (r.status === 'manual' || !r.path) return r.message;
   // Rust already pinned the path in the settings; mirror it locally so the
   // revalidation below (and the session) uses this checkout.
-  setConfig({ ...c, stackPath: r.path });
+  const next: AppConfig = {
+    ...c,
+    stackPath: r.path,
+    ...(opts?.repo ? { stackRepo: opts.repo } : {}),
+  };
+  setConfig(next);
   await revalidateStack();
   await autoLinkCli(r.path, r.message);
+  return null;
+}
+
+/** Create and initialize a new local stack repository in a picked folder. */
+export async function createLocalStack(destDir: string): Promise<string | null> {
+  const c = config();
+  if (!c) return null;
+  let r: ProvisionReport;
+  try {
+    r = await guard('init stack', () => initStackRepo(destDir));
+  } catch (err) {
+    return errText(err);
+  }
+  if (!r || typeof r.status !== 'string') return errText(r);
+  if (r.status === 'manual' || !r.path) return r.message;
+  const err = await setStackOverride({ ...c, stackPath: r.path });
+  if (err) return err;
+  await autoLinkCli(r.path, r.message);
+  return null;
+}
+
+/** Update and persist non-project config fields (e.g. scanRoots, stackRepo, marketplaces). */
+export async function saveAppConfig(patch: Partial<AppConfig>): Promise<string | null> {
+  const c = config();
+  if (!c) return 'No configuration loaded.';
+  const next: AppConfig = { ...c, ...patch };
+  const err = await persist('settings', next);
+  if (err) {
+    setActionError(err);
+    return err;
+  }
+  setConfig(next);
   return null;
 }
 
@@ -536,6 +581,7 @@ export async function chooseProject(path: string | null): Promise<void> {
   if (!c) return;
   setActionError(null);
   if (!path) {
+    homeProject = null;
     const next = { ...c, project: null };
     setReport(null);
     clearLock();

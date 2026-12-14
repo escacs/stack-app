@@ -102,8 +102,10 @@ export function buildInjectionPrompt(opts: {
   mode: InjectMode;
   dest?: string | null;
   docBody?: string | null;
+  note?: string | null;
 }): string {
-  const { entry, mode, dest, docBody } = opts;
+  const { entry, mode, dest, docBody, note } = opts;
+  const trimmedNote = note?.trim() ?? '';
   const lines: string[] = [];
   if (mode === 'workspace') {
     const mention = entry.kind === 'skill' && entry.name ? `$${entry.name}` : null;
@@ -113,11 +115,13 @@ export function buildInjectionPrompt(opts: {
     const where = dest ? ` imported at \`${dest}\`` : '';
     lines.push(`${head}${where}.`);
     if (entry.summary) lines.push('', entry.summary);
+    if (trimmedNote) lines.push('', trimmedNote);
     return lines.join('\n');
   }
 
   lines.push(`Apply stack entry \`${entry.id}\` (${entry.kind}, usage: ${entry.usage}).`);
   if (entry.summary) lines.push('', entry.summary);
+  if (trimmedNote) lines.push('', trimmedNote);
   const body = docBody?.trim();
   if (body) {
     const clipped =

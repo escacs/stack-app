@@ -105,6 +105,30 @@ describe('buildInjectionPrompt', () => {
     const out = buildInjectionPrompt({ entry: sys, mode: 'inline', docBody: longBody });
     expect(out).toContain('…[truncated 50 chars]');
   });
+
+  it('includes an optional custom task note in both modes', () => {
+    expect(
+      buildInjectionPrompt({
+        entry: skill,
+        mode: 'workspace',
+        dest: '.agents/skills/file-pr',
+        note: '  Focus on the auth changes.  ',
+      }),
+    ).toBe(
+      'Use $file-pr (stack entry `skills/file-pr`) imported at `.agents/skills/file-pr`.\n\nFile a PR.\n\nFocus on the auth changes.',
+    );
+
+    expect(
+      buildInjectionPrompt({
+        entry: skill,
+        mode: 'inline',
+        docBody: '# Steps',
+        note: 'Apply to src/login.ts',
+      }),
+    ).toBe(
+      'Apply stack entry `skills/file-pr` (skill, usage: link).\n\nFile a PR.\n\nApply to src/login.ts\n\n---\n\n# Steps',
+    );
+  });
 });
 
 describe('syncAllWorktrees', () => {

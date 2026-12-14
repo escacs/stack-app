@@ -24,6 +24,8 @@ pub struct MarketplaceSource {
     pub name: String,
     pub url: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

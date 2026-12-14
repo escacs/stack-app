@@ -17,7 +17,7 @@ import { scoreEntries } from '../site';
 import { t3Info, worktreeLabel } from '../t3';
 import { Icon, type IconName } from '../icons';
 import { roving } from '../roving';
-import { NavItem, Well } from '../ui';
+import { NavItem, Picker, Well } from '../ui';
 import { LABEL, TARGET_LABEL, navTone, wordFor } from '../vocab';
 import { Updates } from './Updates';
 import { kindOf, rowState } from '../parse';
@@ -181,11 +181,12 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
   const matchCounts = createMemo(() => (searching() ? countByKind(scoreEntries(catalogEntries(), catalogQuery())) : new Map<string, number>()));
   const kindMeta = (k: string): string | undefined => (loaded() ? String(searching() ? matchCounts().get(k) ?? 0 : kindCount(k)) : undefined);
   const allMeta = (): string | undefined => (loaded() ? String(searching() ? [...matchCounts().values()].reduce((a, b) => a + b, 0) : catalogEntries().length) : undefined);
-  // Tracked imports sit next to the project routes only.
-  const onProject = () => ['project', 'installed', 'missing'].includes(props.segs[0] ?? '');
+  // Tracked imports sit next to the project routes only (including default empty home route).
+  const onProject = () => ['', 'project', 'installed'].includes(props.segs[0] ?? '');
   const loaded = () => catalogEntries().length > 0;
   const worktrees = (): WorktreeInfo[] => t3Info()?.worktrees ?? [];
-    const curImport = () => (props.segs[0] === 'project' || props.segs[0] === 'installed' ? props.segs.slice(1).join('/') : '');
+  const currentWorktree = (): WorktreeInfo | null => worktrees().find((w) => w.isCurrent) ?? null;
+  const curImport = () => (props.segs[0] === 'project' || props.segs[0] === 'installed' ? props.segs.slice(1).join('/') : '');
   createEffect(() => {
     if (stack()?.valid) {
       void ensureCatalog(config());
@@ -214,9 +215,9 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
       });
     if (lockedWorktrees() > 0 && worktrees().length > 1)
       items.push({
-        key: 'update worktrees',
-        label: 'Update all worktrees',
-        title: 'Run the same update in every worktree that holds a lock entry',
+        key: 'sync worktrees',
+        label: 'Sync all worktrees',
+        title: 'Sync missing imports across every worktree that holds a lock entry',
         onPick: () => void runSyncAllWorktrees(),
       });
     items.push({
@@ -250,7 +251,7 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
             <NavItem
               label="Summary"
               icon={<Icon name="compass" size={15} />}
-              state={curImport() === '' && props.segs[0] === 'project' ? 'selected' : 'default'}
+              state={curImport() === '' && onProject() ? 'selected' : 'default'}
               href={href(props.scenario, 'project')}
               title="Project summary: what needs attention and the project-level actions"
             />
@@ -311,12 +312,62 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
                 title="Named bundles of entries: Open shows what a preset bundles, Import brings them all in"
               />
             </Show>
+            <div class="navgroup__sub" role="presentation">External</div>
+            <NavItem
+              label="Marketplaces"
+              icon={<Icon name="globe" size={15} />}
+              state={curKind() === 'marketplaces' ? 'selected' : 'default'}
+              href={href(props.scenario, 'browse', 'marketplaces')}
+              title="Browse external Claude Skills marketplaces and shadcn/ui component registries"
+            />
           </div>
         </section>
 
         </Show>
 
-        <Show when={!onBrowse() && config()?.project}>
+        <Show when={onBrowse() && currentWorktree()}>
+          {(wt) => (
+            <section class="navgroup" aria-labelledby="ng-active-wt">
+              <h2 class="navgroup__head" id="ng-active-wt">
+                <span>Active worktree</span>
+              </h2>
+              <div class="navgroup__list">
+                <Show
+                  when={worktrees().length > 1}
+                  fallback={
+                    <NavItem
+                      label={wt().branch ?? (wt().detached ? 'detached' : worktreeLabel(wt()))}
+                      icon={<Icon name="branch" size={15} />}
+                      state="target"
+                      targetLabel={TARGET_LABEL}
+                      title={wt().path}
+                    />
+                  }
+                >
+                  <div class="sidebar-wt-picker">
+                    <Picker
+                      variant="ghost"
+                      placement="down"
+                      label="Active worktree"
+                      prefix="Target"
+                      title="Switch active worktree for imports"
+                      value={wt().path}
+                      options={worktrees().map((w) => ({
+                        value: w.path,
+                        label: w.branch ?? (w.detached ? 'detached' : worktreeLabel(w)),
+                        hint: w.hasLock ? wordFor('Tracked') : wordFor('No lock'),
+                        title: w.path,
+                      }))}
+                      onChange={(p) => void switchTargetDir(p)}
+                    />
+                  </div>
+                </Show>
+              </div>
+            </section>
+          )}
+        </Show>
+
+        <Show when={onProject() && config()?.project}>
           <section class="navgroup" aria-labelledby="ng-wt" ref={roving}>
             <h2 class="navgroup__head" id="ng-wt">
               <span>Worktrees</span>
@@ -351,6 +402,15 @@ export default function Sidebar(props: { scenario: string; segs: string[] }) {
       </div>
 
       <div class="sa-shell__sidebar-footer">
+        <div class="sidebar-settings">
+          <NavItem
+            label="Settings"
+            icon={<Icon name="settings" size={15} />}
+            state={props.segs[0] === 'settings' ? 'selected' : 'default'}
+            href={href(props.scenario, 'settings')}
+            title="Configure stack repository, scan roots, CLI link, marketplaces, and T3 Code"
+          />
+        </div>
         <Well variant="footer" class="footcard">
           <Updates version={appVersion()} tip={stackTip()} />
         </Well>

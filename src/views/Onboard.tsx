@@ -28,13 +28,15 @@ import {
 const focusSoon = (el: HTMLElement) => queueMicrotask(() => el.focus());
 
 /** One first-run question on a centred sheet: brand mark, step, title, lead. */
-function Shell(props: { step: 1 | 2; title: string; lead?: string; children: unknown }) {
+function Shell(props: { step: 1 | 2; total?: 1 | 2; title: string; lead?: string; children: unknown }) {
   return (
     <div class="onboard">
       <div class="onboard__mark">
         <BrandMark />
       </div>
-      <p class="onboard__step">Step {props.step} of 2</p>
+      <Show when={(props.total ?? 2) > 1}>
+        <p class="onboard__step">Step {props.step} of {props.total ?? 2}</p>
+      </Show>
       <h1 class="prompt">{props.title}</h1>
       <Show when={props.lead}>
         <p class="onboard__lead">{props.lead}</p>
@@ -162,6 +164,11 @@ export function WhoScreen() {
             <Kbd>↑</Kbd> <Kbd>↓</Kbd> move · <Kbd>Enter</Kbd> choose · <Kbd>1</Kbd>–<Kbd>9</Kbd> jump
             <Show when={config()?.worker}> · <Kbd>Esc</Kbd> keep {config()?.worker}</Show>
           </p>
+          <p class="dimtxt">
+            <button type="button" class="linklike" onClick={() => skipWorker()}>
+              Continue without a worker
+            </button>
+          </p>
         </Match>
       </Switch>
     </Shell>
@@ -215,17 +222,19 @@ export function ProjectScreen() {
     }
   }
 
+  const hasWorkers = () => workers().length > 0;
+
   // Escape cancels a project switch (the open project stays); on a first
-  // run it goes back to who.
+  // run it goes back to who (only if workers exist).
   const onEscape = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
-    if (!cancelSwitchProject()) switchWorker();
+    if (!cancelSwitchProject() && hasWorkers()) switchWorker();
   };
   onMount(() => addEventListener('keydown', onEscape));
   onCleanup(() => removeEventListener('keydown', onEscape));
 
   return (
-    <Shell step={2} title="Choose a project" lead="The folder stack imports into. Recent projects are one key away.">
+    <Shell step={hasWorkers() ? 2 : 1} total={hasWorkers() ? 2 : 1} title="Choose a project" lead="The folder stack imports into. Recent projects are one key away.">
       <Show when={notice()}>
         <CliErr text={notice() ?? ''} />
       </Show>
@@ -280,9 +289,11 @@ export function ProjectScreen() {
         <Show
           when={config()?.project}
           fallback={
-            <button class="linklike" onClick={() => switchWorker()}>
-              ‹ Back to {workerName() ?? 'who'}
-            </button>
+            <Show when={hasWorkers()}>
+              <button class="linklike" onClick={() => switchWorker()}>
+                ‹ Back to {workerName() ?? 'who'}
+              </button>
+            </Show>
           }
         >
           <button class="linklike" onClick={() => cancelSwitchProject()}>

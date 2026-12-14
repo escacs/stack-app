@@ -42,7 +42,7 @@ export function ViewSwitch(props: { scenario: string; segs: string[] }) {
 
 type MenuKind = 'project' | 'worker';
 
-export function TitleTools(_props: { scenario: string; segs: string[] }) {
+export function TitleTools(props: { scenario: string; segs: string[] }) {
   const [open, setOpen] = createSignal<MenuKind | null>(null);
   const [pos, setPos] = createSignal({ top: 0, right: 0 });
   let trigger: HTMLButtonElement | undefined;
@@ -152,6 +152,14 @@ export function TitleTools(_props: { scenario: string; segs: string[] }) {
           </button>
         </div>
       </Show>
+      <IconButton
+        label="Settings"
+        onClick={() => {
+          location.hash = href(props.scenario, 'settings');
+        }}
+      >
+        <Icon name="settings" size={15} />
+      </IconButton>
       <IconButton label="Toggle theme" onClick={toggleTheme}>
         <Icon name={theme() === 'dark' ? 'moon' : 'sun'} size={15} />
       </IconButton>

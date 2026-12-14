@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml --lib",
-    "test:ui": "vitest run --environment node",
+    "test:ui": "vitest run --environment node src dev",
+    "test:cli": "node --test packages/cli/test/*.test.mjs",
     "tauri": "tauri",
     "dev:app": "tauri dev",
     "build:app": "tauri build --no-bundle"

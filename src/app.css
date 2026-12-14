@@ -1471,3 +1471,44 @@ html, body { background: transparent; }
 html[data-square] { --window-radius: 0px; }
 /* Nothing shows through a square window: paint the page itself, so no default webview colour ever peeks out. */
 html[data-square], html[data-square] body { background: var(--background); }
+
+/* Project workspace & T3 header row */
+.proj-summary__head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-4); }
+.proj-summary__head-row .proj-summary__head { margin: 0; }
+.proj-summary__head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.proj-workspace { margin-top: var(--space-5); }
+
+/* Sidebar worktree picker and Settings link */
+.sidebar-wt-picker { padding: 0 var(--space-2); }
+.sidebar-settings { margin-bottom: var(--space-2); }
+
+/* Stack setup custom repo form */
+.setup-repo { margin: var(--space-3) 0; max-width: 460px; width: 100%; }
+
+/* Settings view */
+.settings { display: grid; gap: var(--space-6); padding-bottom: var(--space-8); }
+.settings__section { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--outline-variant); }
+.settings__head { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+.settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.settings__cli-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.settings__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.settings__item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--surface-low); }
+.settings__item-name { font-weight: var(--font-weight-medium); }
+.settings__item-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; font-size: var(--font-size-sm); }
+.settings__row-form, .settings__mkt-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.settings__grow { flex: 1 1 220px; min-width: 0; }
+.settings__row-form input, .settings__mkt-form input, .settings__mkt-form select { height: var(--control-height-md); padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--outline-variant); background: var(--surface); color: var(--on-surface); font-size: var(--font-size-sm); }
+
+/* External Marketplace browser inside Browse */
+.marketplace { display: grid; gap: var(--space-3); padding: var(--space-2) 0 var(--space-6); }
+.marketplace__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketplace__bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.marketplace__list { display: grid; gap: var(--space-2); }
+.mktrow { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-low); border: 1px solid var(--outline-variant); }
+.mktrow__main { flex: 1 1 260px; min-width: 0; display: grid; gap: var(--space-1); }
+.mktrow__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.mktrow__title { font-weight: var(--font-weight-semibold); }
+.mktrow__desc { margin: 0; font-size: var(--font-size-sm); color: var(--on-surface-variant); }
+.mktrow__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--font-size-xs); }
+.mktrow__cmd { padding: 2px 6px; border-radius: var(--radius-sm, 4px); background: var(--surface); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+.mktrow__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

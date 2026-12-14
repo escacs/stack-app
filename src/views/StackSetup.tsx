@@ -1,23 +1,46 @@
 // First-run gate: when the stack checkout does not validate, every
 // stack_run would fail — show the one actionable error and the way out
-// instead of the views. Rendered by App above the router. The only place
-// that names the stack folder in normal use (the version tooltip aside):
-// `auto` drops a saved override back to the automatic lookup.
+// instead of the views. Rendered by App above the router.
 import { Show, createSignal } from 'solid-js';
+import { errText, pickFolder } from '../bridge';
 import { Alert, Button, CliErr, HumanBody, Rich } from '../ui';
 import { humanizeCliError } from '../humanize';
 import { BrandMark } from '../icons';
-import { chooseStackPath, clearStackPath, config, provisionCheckout, revalidateStack, setShowSetup, stack } from '../store';
+import {
+  chooseStackPath,
+  clearStackPath,
+  config,
+  createLocalStack,
+  provisionCheckout,
+  revalidateStack,
+  setShowSetup,
+  stack,
+} from '../store';
 
 export default function StackSetup() {
   const [notice, setNotice] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<'get' | 'pick' | 'auto' | null>(null);
+  const [repoInput, setRepoInput] = createSignal(config()?.stackRepo ?? '');
+  const [busy, setBusy] = createSignal<'get' | 'create' | 'pick' | 'auto' | null>(null);
 
   async function get() {
     setBusy('get');
     setNotice(null);
-    setNotice(await provisionCheckout());
+    const repo = repoInput().trim();
+    setNotice(await provisionCheckout(repo ? { repo } : undefined));
     setBusy(null);
+  }
+
+  async function createNew() {
+    setBusy('create');
+    setNotice(null);
+    try {
+      const dir = await pickFolder();
+      if (dir) setNotice(await createLocalStack(dir));
+    } catch (err) {
+      setNotice(errText(err));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function pick() {
@@ -34,14 +57,14 @@ export default function StackSetup() {
   }
 
   // Which check actually failed decides the heading, the message and the
-  // primary action: Node missing -> the Node fix; otherwise -> Get stack.
+  // primary action: Node missing -> the Node fix; otherwise -> Clone / Create / Pick.
   const nodeBroken = () => stack()?.node?.ok === false;
   const reason = () => {
     const e = stack()?.error?.trim();
     if (e && e !== '.') return e;
     return nodeBroken()
       ? (stack()?.node?.error ?? 'Node.js 22 or newer was not found.')
-      : 'No usable escacs/stack checkout was found.';
+      : 'No usable stack repository checkout was found.';
   };
 
   return (
@@ -49,11 +72,11 @@ export default function StackSetup() {
       <div class="onboard__mark">
         <BrandMark />
       </div>
-      <h1 class="prompt">{nodeBroken() ? 'Install Node.js' : 'Set up the stack'}</h1>
+      <h1 class="prompt">{nodeBroken() ? 'Install Node.js' : 'Set up your stack repository'}</h1>
       <p class="onboard__lead">
         {nodeBroken()
           ? 'The app runs the stack CLI with Node.js 22 or newer.'
-          : 'The app needs an escacs/stack checkout to read the catalog from.'}
+          : 'Clone a stack repository, create a new local stack repository, or pick an existing local checkout.'}
       </p>
       <Show
         when={!stack()?.valid}
@@ -63,7 +86,7 @@ export default function StackSetup() {
             role="status"
             actions={<Button variant="obsidian" size="sm" onClick={() => setShowSetup(false)}>Back to the app</Button>}
           >
-            The stack was found and works. Pick another folder below only if you want to use a different copy.
+            The stack repository was found and works. Pick or clone another repository below only if you want to switch.
           </Alert>
         }
       >
@@ -72,10 +95,32 @@ export default function StackSetup() {
         </Alert>
       </Show>
       <Show when={stack()?.path}>
-        {(p) => <p class="dimtxt"><Rich text={`Looked for the stack in \`${p()}\`${stack()?.source === 'settings' ? ' (the folder you picked)' : ''}.`} /></p>}
+        {(p) => <p class="dimtxt"><Rich text={`Looked for the stack repository in \`${p()}\`${stack()?.source === 'settings' ? ' (the folder you picked)' : ''}.`} /></p>}
       </Show>
       <Show when={notice()}>
         <CliErr text={notice() ?? ''} />
+      </Show>
+      <Show when={!nodeBroken()}>
+        <form
+          class="setup-repo"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            void get();
+          }}
+        >
+          <label class="t3field">
+            <span class="t3field__label">Repository URL or owner/repo <span class="t3field__opt">(optional)</span></span>
+            <input
+              type="text"
+              value={repoInput()}
+              onInput={(ev) => setRepoInput(ev.currentTarget.value)}
+              placeholder="org/stack or https://github.com/org/stack.git"
+              autocomplete="off"
+              spellcheck={false}
+              disabled={busy() !== null}
+            />
+          </label>
+        </form>
       </Show>
       <p class="actions">
         <Show
@@ -83,12 +128,15 @@ export default function StackSetup() {
           fallback={
             <>
               <Button variant="obsidian" disabled={busy() !== null} onClick={() => void get()}>
-                {busy() === 'get' ? 'Getting…' : 'Get stack'}
+                {busy() === 'get' ? 'Cloning…' : repoInput().trim() ? 'Clone repository' : 'Get stack'}
+              </Button>
+              <Button disabled={busy() !== null} onClick={() => void createNew()}>
+                {busy() === 'create' ? 'Creating…' : 'Create local stack…'}
               </Button>
               <Button disabled={busy() !== null} onClick={() => void pick()}>
-                {busy() === 'pick' ? 'Picking…' : 'Pick stack folder'}
+                {busy() === 'pick' ? 'Picking…' : 'Pick existing folder…'}
               </Button>
-              <Button onClick={() => void revalidateStack()}>Re-check</Button>
+              <Button variant="ghost" onClick={() => void revalidateStack()}>Re-check</Button>
             </>
           }
         >
@@ -102,7 +150,7 @@ export default function StackSetup() {
           </a>
           <Button onClick={() => void revalidateStack()}>Re-check</Button>
           <Button variant="ghost" disabled={busy() !== null} onClick={() => void pick()}>
-            {busy() === 'pick' ? 'Picking…' : 'Pick stack folder'}
+            {busy() === 'pick' ? 'Picking…' : 'Pick existing folder…'}
           </Button>
         </Show>
         <Show when={config()?.stackPath}>

@@ -7,7 +7,8 @@ import { withOffline } from './stackArgs';
 export type MarketplaceSource = {
   name: string;
   url: string;
-  kind: 'claude-skills' | 'shadcn' | 'github' | string;
+  kind: 'claude-skills' | 'shadcn' | 'github';
+  enabled?: boolean;
 };
 
 export type AppConfig = {
@@ -15,13 +16,13 @@ export type AppConfig = {
   stackPath: string | null;
   /** Custom git repo URL or owner/repo slug for provisioning a non-default stack. */
   stackRepo?: string | null;
-  /** Optional external marketplaces (claude-skills, shadcn, github). */
-  marketplaces?: MarketplaceSource[];
   scanRoot: string | null;
   /** Extra scan roots beyond scanRoot; round-tripped verbatim by save_config. */
   scanRoots: string[];
   worker: string | null;
   project: string | null;
+  /** Optional external marketplaces (claude-skills, shadcn, github). */
+  marketplaces?: MarketplaceSource[];
   /** One-line notice when get_config recovered from a corrupt file, else null. Never persisted. */
   notice: string | null;
 };

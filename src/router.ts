@@ -5,8 +5,8 @@
 // route-only.
 export type Hash = { scenario: string; segs: string[] };
 
-/** Top-level view: the project page, the browse catalog, or no such route. Presets live in Browse. */
-export type View = 'project' | 'browse' | 'missing';
+/** Top-level view: the project page, the browse catalog, settings, or no such route. Presets live in Browse. */
+export type View = 'project' | 'browse' | 'settings' | 'missing';
 
 /**
  * Map route segments onto a view. `installed` is the old project-page route
@@ -16,6 +16,7 @@ export function resolveView(segs: string[]): View {
   const v = segs[0] ?? '';
   if (v === '' || v === 'project' || v === 'installed') return 'project';
   if (v === 'browse') return 'browse';
+  if (v === 'settings') return 'settings';
   // Old `#/presets` links: Presets is a catalog kind now (see `legacyRedirect`).
   if (v === 'presets') return 'browse';
   return 'missing';

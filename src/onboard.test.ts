@@ -16,6 +16,13 @@ describe('onboardStep', () => {
     expect(onboardStep(null, null, true)).toBe('project');
     expect(onboardStep(null, '/p', true)).toBe(null);
   });
+
+  it('auto-skips worker selection when the stack has no workers', () => {
+    expect(onboardStep(null, null, false, true, true, false)).toBe('project');
+    expect(onboardStep(null, '/p', false, true, true, false)).toBe(null);
+    // Explicit worker switch still opens who when requested.
+    expect(onboardStep(null, '/p', false, false, true, false)).toBe('who');
+  });
 });
 
 describe('onboardStep when switching', () => {
