@@ -151,12 +151,16 @@ pub fn run() {
             commands::validate_stack,
             commands::stack_run,
             commands::provision_stack,
+            commands::init_stack_repo,
+            commands::pull_stack,
             provision::stack_cli_status,
             provision::link_stack_cli,
             commands::t3_status,
             commands::t3_workspace,
             commands::t3_send_thread,
             commands::t3_start_thread,
+            commands::t3_register_project,
+            commands::t3_open_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

@@ -48,8 +48,22 @@ pub async fn stack_run(
 }
 
 #[tauri::command]
-pub async fn provision_stack(app: AppHandle) -> Result<ProvisionReport, String> {
-    blocking(move || crate::provision::provision_stack(app)).await
+pub async fn provision_stack(
+    app: AppHandle,
+    repo: Option<String>,
+    dest: Option<String>,
+) -> Result<ProvisionReport, String> {
+    blocking(move || crate::provision::provision_stack(app, repo, dest)).await
+}
+
+#[tauri::command]
+pub async fn init_stack_repo(app: AppHandle, dest_dir: String) -> Result<ProvisionReport, String> {
+    blocking(move || crate::provision::init_stack_repo(app, dest_dir)).await?
+}
+
+#[tauri::command]
+pub async fn pull_stack(stack_dir: Option<String>) -> Result<String, String> {
+    blocking(move || crate::provision::pull_stack(stack_dir)).await?
 }
 
 #[tauri::command]
@@ -77,7 +91,32 @@ pub async fn t3_start_thread(
     title: Option<String>,
     worktree: Option<String>,
     branch: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
 ) -> Result<T3ThreadActionResult, String> {
-    blocking(move || crate::t3::t3_start_thread(project_dir, message, title, worktree, branch))
-        .await?
+    blocking(move || {
+        crate::t3::t3_start_thread(
+            project_dir,
+            message,
+            title,
+            worktree,
+            branch,
+            provider,
+            model,
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn t3_register_project(
+    project_dir: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    blocking(move || crate::t3::t3_register_project(project_dir, title)).await?
+}
+
+#[tauri::command]
+pub async fn t3_open_app(project_dir: String) -> Result<(), String> {
+    blocking(move || crate::t3::t3_open_app(project_dir)).await?
 }

@@ -369,6 +369,8 @@
   const baseConfig = {
     recentProjects: [],
     stackPath: '/home/dev/escacs/stack',
+    stackRepo: null,
+    marketplaces: [],
     scanRoot: null,
     scanRoots: [],
     worker: 'mel',
@@ -1320,8 +1322,14 @@
     validate_stack: async () => structuredClone(fx.stack),
     // A successful provision pins the path and validates from then on (the
     // no-node scenario keeps its node error: provisioning never fixes node).
-    provision_stack: async () => {
+    provision_stack: async ({ repo, dest } = {}) => {
       const r = structuredClone(fx.provision);
+      if (dest && r.status !== 'manual') {
+        r.path = dest;
+      }
+      if (repo && r.status !== 'manual') {
+        r.message = `cloned ${repo} to ${r.path || '~/stack'}`;
+      }
       if (r.status !== 'manual' && r.path) {
         fx.config.stackPath = r.path;
         fx.stack = fx.node.ok
@@ -1330,6 +1338,19 @@
       }
       return r;
     },
+    init_stack_repo: async ({ destDir } = {}) => {
+      const target = destDir || '/home/dev/stack';
+      fx.config.stackPath = target;
+      if (fx.node.ok) {
+        fx.stack = { ...structuredClone(okStack), path: target, source: 'settings' };
+      }
+      return {
+        status: 'initialized',
+        path: target,
+        message: `initialized stack repository at ${target}`,
+      };
+    },
+    pull_stack: async () => 'Already up to date.',
     stack_cli_status: async () => structuredClone(fx.cli),
     // Linking flips a missing link to linked (or bin-not-on-PATH when the
     // bin dir is off PATH); anything else is reported unchanged, like Rust.
@@ -1385,6 +1406,10 @@
           worktreePath: '/home/dev/.t3/worktrees/folio/feat-ui',
           link: 't3://thread/t3-fixture-1',
           updatedAt: '2026-11-18T00:10:00Z',
+          settled: false,
+          archived: false,
+          pinned: false,
+          pendingRequestCount: 0,
         },
         {
           threadId: 't3-fixture-2',
@@ -1396,6 +1421,10 @@
           worktreePath: null,
           link: 't3://thread/t3-fixture-2',
           updatedAt: '2026-11-18T00:05:00Z',
+          settled: false,
+          archived: false,
+          pinned: true,
+          pendingRequestCount: 0,
         },
       ];
       return {
@@ -1418,19 +1447,23 @@
         status: 'running',
       };
     },
-    t3_start_thread: async ({ title, worktree, branch }) => {
+    t3_start_thread: async ({ title, worktree, branch, provider, model }) => {
       const id = `t3-fixture-${(fx.t3Threads?.length ?? 2) + 1}`;
       const label = title || 'Fixture thread';
       const created = {
         threadId: id,
         title: label,
         status: 'running',
-        provider: 'claude-code',
-        model: 'sonnet-4',
+        provider: provider || 'claude-code',
+        model: model || 'sonnet-4',
         branch: branch || (worktree ? `t3/${id}` : 'main'),
         worktreePath: worktree ? `/home/dev/.t3/worktrees/folio/${id}` : null,
         link: `t3://thread/${id}`,
         updatedAt: new Date().toISOString(),
+        settled: false,
+        archived: false,
+        pinned: false,
+        pendingRequestCount: 0,
       };
       if (fx.t3Threads) fx.t3Threads.unshift(created);
       if (worktree && fx.t3Worktrees) {
@@ -1450,6 +1483,11 @@
         status: 'running',
       };
     },
+    t3_register_project: async ({ projectDir } = {}) => {
+      fx.t3Registered = true;
+      return projectDir || '/home/dev/projects/folio';
+    },
+    t3_open_app: async () => null,
   };
 
   // Deterministic reloads per scenario.

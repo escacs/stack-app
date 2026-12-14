@@ -4,6 +4,8 @@
 import { createSignal } from 'solid-js';
 import {
   errText,
+  t3OpenApp,
+  t3RegisterProject,
   t3Workspace,
   type StackOut,
   type T3ThreadInfo,
@@ -48,6 +50,26 @@ export async function refreshT3Workspace(projectDir: string | null): Promise<voi
   } finally {
     if (seq === workspaceSeq) setT3Loading(false);
   }
+}
+
+/** Register the project with T3 Code and refresh workspace state. */
+export async function registerT3Project(
+  projectDir: string,
+  title?: string | null,
+): Promise<string> {
+  const out = await t3RegisterProject(projectDir, title);
+  await refreshT3Workspace(projectDir);
+  return out;
+}
+
+/** Open the project in the T3 Code app. */
+export async function openT3App(projectDir: string): Promise<void> {
+  await t3OpenApp(projectDir);
+}
+
+/** True when a T3 thread is active (not archived or settled). */
+export function isActiveThread(t: T3ThreadInfo): boolean {
+  return !t.archived && !t.settled;
 }
 
 /** Short label for a worktree option in TopBar and Project. */
