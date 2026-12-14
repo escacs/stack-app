@@ -6,6 +6,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import {
   addRecentProject,
+  authStatus,
   errText,
   getConfig,
   initStackRepo,
@@ -20,6 +21,7 @@ import {
   validateProject,
   validateStack,
   type AppConfig,
+  type AuthReport,
   type NodeStatus,
   type ProjectReport,
   type ProvisionReport,
@@ -58,6 +60,23 @@ export const [lock, setLock] = createSignal<LockStatus>(emptyLock());
 export const [lockError, setLockError] = createSignal<string | null>(null);
 export const [busy, setBusy] = createSignal<string | null>(null);
 export const [stack, setStack] = createSignal<StackReport | null>(null);
+export const [authInfo, setAuthInfo] = createSignal<AuthReport | null>(null);
+export const [authLoading, setAuthLoading] = createSignal(false);
+
+/** Probe GitHub / local auth status and role for the active stack checkout. */
+export async function refreshAuth(stackDir?: string | null): Promise<AuthReport | null> {
+  const dir = stackDir !== undefined ? stackDir : (stack()?.path ?? config()?.stackPath ?? null);
+  setAuthLoading(true);
+  try {
+    const info = await authStatus(dir);
+    setAuthInfo(info);
+    return info;
+  } catch {
+    return null;
+  } finally {
+    setAuthLoading(false);
+  }
+}
 // Release version from tauri.conf (matches the GitHub release tag minus
 // the `v`). Null until boot resolves it (or when the bridge lacks it).
 export const [appVersion, setAppVersion] = createSignal<string | null>(null);
@@ -247,7 +266,7 @@ export async function boot(): Promise<void> {
         // No cli state (older shell, odd checkout): stay quiet.
       },
     );
-    await Promise.all([cliP, c.project && n.ok ? refreshLock() : null]);
+    await Promise.all([cliP, refreshAuth(s.path), c.project && n.ok ? refreshLock() : null]);
   } catch (err) {
     setBootError(errText(err));
   }
@@ -385,7 +404,7 @@ export async function revalidateStack(prevalidated?: StackReport): Promise<void>
     clearLock();
     return;
   }
-  await refreshWorkers();
+  await Promise.all([refreshWorkers(), refreshAuth(s.path)]);
   await refreshLock();
 }
 

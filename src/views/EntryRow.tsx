@@ -87,15 +87,11 @@ export function EntryRow(props: {
       </span>
       <span class="erow__sum"><Marked text={props.e.summary} query={props.query} /></span>
       <span class="erow__acts" onClick={(ev) => ev.stopPropagation()} onDblClick={(ev) => ev.stopPropagation()}>
-          <Button class="erow__open" size="sm" variant="ghost" tabindex={props.cursor ? 0 : -1} aria-label={`Open ${props.e.name ?? props.e.id}`} title="Open the details (Enter)" onClick={() => props.onOpen()}>
-            <span class="erow__open-t">Open</span>
-            <Icon name="chevronDown" size={14} class="erow__open-i" />
-          </Button>
           <Show
             when={!props.imported}
             fallback={
-              <span class="erow__imported" title="Already in this project">
-                Imported ✓
+              <span class="erow__imported" role="img" aria-label="Imported" title="Already in this project">
+                <Icon name="check" size={15} />
               </span>
             }
           >

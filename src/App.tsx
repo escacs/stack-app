@@ -13,8 +13,10 @@ import { Overlays } from './views/Palette';
 import TitleBar from './views/TitleBar';
 import { TitleTools, ViewSwitch } from './views/TopBar';
 import Sidebar from './views/Sidebar';
+import Home from './views/Home';
 import Browse from './views/Browse';
 import Project from './views/Project';
+import RepoManage from './views/RepoManage';
 import Settings from './views/Settings';
 import { NotFound } from './views/NotFound';
 import StackSetup from './views/StackSetup';
@@ -128,6 +130,7 @@ export default function App() {
   };
   // The sidebar and the titlebar tools only exist once first-run questions are answered.
   const chrome = () => !step() && !!config();
+  const showSidebar = () => chrome() && !blocked() && view() !== 'home';
   // Remember the route once the shell shows (not while onboarding).
   createEffect(() => {
     if (chrome() && !blocked()) saveRoute(segs());
@@ -141,8 +144,8 @@ export default function App() {
     <div
       id="shell"
       class="sa-shell"
-      data-nosidebar={chrome() && !blocked() ? undefined : ''}
-      data-sidebar-collapsed={chrome() && !blocked() && sidebarCollapsed() ? '' : undefined}
+      data-nosidebar={showSidebar() ? undefined : ''}
+      data-sidebar-collapsed={showSidebar() && sidebarCollapsed() ? '' : undefined}
     >
       <TitleBar
         center={
@@ -157,7 +160,7 @@ export default function App() {
         }
       />
       <div class="sa-shell__workspace">
-        <Show when={chrome() && !blocked()}>
+        <Show when={showSidebar()}>
           <Sidebar scenario={hash().scenario} segs={segs()} collapsed={sidebarCollapsed()} onToggle={toggleSidebar} />
         </Show>
         <div class="sa-shell__sheet-wrap">
@@ -205,11 +208,17 @@ export default function App() {
         </Show>
         <Show when={config() && !blocked() && !step()}>
           <Switch>
+            <Match when={view() === 'home'}>
+              <Home scenario={hash().scenario} />
+            </Match>
             <Match when={view() === 'project'}>
               <Project scenario={hash().scenario} segs={segs()} />
             </Match>
             <Match when={view() === 'browse'}>
               <Browse scenario={hash().scenario} segs={segs()} />
+            </Match>
+            <Match when={view() === 'repo'}>
+              <RepoManage scenario={hash().scenario} segs={segs()} />
             </Match>
             <Match when={view() === 'settings'}>
               <Settings scenario={hash().scenario} />

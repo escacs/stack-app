@@ -1606,6 +1606,11 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             onClose={closeDetail}
             onPlan={(e) => openPlan(e)}
             onImported={() => void load()}
+            onTagClick={(tag) => {
+              setQ(tag);
+              if (inputEl) inputEl.value = tag;
+              if (narrow()) closeDetail();
+            }}
             entryPlan={single()?.id === ie().id ? entryPlanNode() : null}
           />
         )}

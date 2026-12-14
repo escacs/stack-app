@@ -1,44 +1,83 @@
-// The titlebar's two slots. Center: the Project | Browse switcher
-// (a link per view; the hash router stays the source of truth). Right: busy
-// text, the command-palette button (Cmd/Ctrl+K; `/` stays the catalog
-// search), the project | user split pill (each half opens a small menu to
-// switch: recents or workers, plus the full onboarding step), the node face
-// only when node is broken, and the theme button.
+// The titlebar's two slots.
+// Center: Home button + contextual switcher (Project | Browse in a project,
+// Stack Repo in #/repo) + centered Omnibar pill (⌘K).
+// Right: busy indicator, node-missing badge, compact worktree pill, compact
+// project picker, and a clean user/avatar menu (Settings, Toggle theme, Home,
+// worker switch).
 import { placeFixed } from '../menuPlace';
 import { For, Show, createSignal, onCleanup } from 'solid-js';
-import { attentionCount, busy, chooseProject, chooseWorker, config, node, project, switchProject, switchTargetDir, switchWorker, workerName, workers } from '../store';
+import {
+  attentionCount,
+  authInfo,
+  busy,
+  chooseProject,
+  chooseWorker,
+  config,
+  node,
+  project,
+  switchProject,
+  switchTargetDir,
+  switchWorker,
+  workerName,
+  workers,
+} from '../store';
 import { href, resolveView } from '../router';
 import { Icon } from '../icons';
 import { mac } from '../commands';
 import { openPalette } from '../overlays';
 import { t3Info, worktreeLabel } from '../t3';
 import { theme, toggleTheme } from '../theme';
-import { Badge, IconButton, Kbd, SegmentedNav } from '../ui';
+import { Badge, Kbd, SegmentedNav } from '../ui';
 import { Keys } from './Palette';
+import { canManageRepo, roleLabel } from './Home';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
-const VIEWS = [
+const PROJECT_VIEWS = [
   { key: 'project', label: 'Project' },
   { key: 'browse', label: 'Browse' },
 ] as const;
 
 export function ViewSwitch(props: { scenario: string; segs: string[] }) {
   const view = () => resolveView(props.segs);
+  const inProjectContext = () => view() === 'project' || view() === 'browse';
+  const inRepoContext = () => view() === 'repo';
+
   return (
     <div class="topbar-center">
-      <SegmentedNav
-        label="views"
-        current={view()}
-        items={VIEWS.map((v) => ({
-          key: v.key,
-          label: v.label,
-          href: href(props.scenario, v.key),
-          ...(v.key === 'project' && attentionCount() > 0
-            ? { badge: attentionCount(), badgeLabel: `Project, ${attentionCount()} ${attentionCount() === 1 ? 'needs' : 'need'} attention` }
-            : {}),
-        }))}
-      />
+      <a
+        class="topbar-home-btn"
+        href={href(props.scenario, 'home')}
+        data-active={view() === 'home' ? '' : undefined}
+        aria-current={view() === 'home' ? 'page' : undefined}
+        aria-label="Home"
+        title="Home"
+      >
+        <Icon name="home" size={14} />
+      </a>
+
+      <Show when={inProjectContext()}>
+        <SegmentedNav
+          label="views"
+          current={view()}
+          items={PROJECT_VIEWS.map((v) => ({
+            key: v.key,
+            label: v.label,
+            href: href(props.scenario, v.key),
+            ...(v.key === 'project' && attentionCount() > 0
+              ? { badge: attentionCount(), badgeLabel: `Project, ${attentionCount()} ${attentionCount() === 1 ? 'needs' : 'need'} attention` }
+              : {}),
+          }))}
+        />
+      </Show>
+
+      <Show when={inRepoContext()}>
+        <span class="topbar-context-pill">
+          <Icon name="shield" size={13} />
+          <span>Stack Repo</span>
+        </span>
+      </Show>
+
       <button
         type="button"
         class="omnibar"
@@ -57,7 +96,7 @@ export function ViewSwitch(props: { scenario: string; segs: string[] }) {
   );
 }
 
-type MenuKind = 'project' | 'worker' | 'worktree';
+type MenuKind = 'project' | 'user' | 'worktree';
 
 export function TitleTools(props: { scenario: string; segs: string[] }) {
   const [open, setOpen] = createSignal<MenuKind | null>(null);
@@ -105,9 +144,17 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
     ev.preventDefault();
     ev.stopPropagation();
   };
+
+  const view = () => resolveView(props.segs);
+  const inProjectContext = () => view() === 'project' || view() === 'browse';
   const recents = () => (config()?.recentProjects ?? []).filter((p) => p !== project()).slice(0, 5);
   const worktrees = () => t3Info()?.worktrees ?? [];
   const currentWorktree = () => worktrees().find((w) => w.isCurrent) ?? null;
+
+  const userInitial = () => {
+    const name = authInfo()?.login || workerName();
+    return name ? name.slice(0, 1).toUpperCase() : null;
+  };
 
   const pick = (fn: () => void) => () => {
     close(false);
@@ -126,7 +173,7 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
           node missing
         </Badge>
       </Show>
-      <Show when={currentWorktree()}>
+      <Show when={inProjectContext() && currentWorktree()}>
         {(wt) => (
           <button
             type="button"
@@ -145,55 +192,46 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
         )}
       </Show>
       <Show when={config()}>
-        <div class="sa-split-pill" role="group" aria-label="project and user">
-          <button
-            type="button"
-            class="sa-split-pill__segment sa-split-pill__segment--left"
-            title={project() ?? 'choose a project'}
-            aria-haspopup="menu"
-            aria-expanded={open() === 'project'}
-            onClick={(e) => show('project', e.currentTarget)}
-          >
-            <span class="sa-split-pill__icon" aria-hidden="true">
-              <Icon name="folder" size={12} />
-            </span>
-            <span class="sa-split-pill__label">{project() ? leaf(project() as string) : 'project'}</span>
-          </button>
-          <span class="sa-split-pill__divider" aria-hidden="true" />
-          <button
-            type="button"
-            class="sa-split-pill__segment sa-split-pill__segment--right"
-            title="switch worker"
-            aria-haspopup="menu"
-            aria-expanded={open() === 'worker'}
-            onClick={(e) => show('worker', e.currentTarget)}
-          >
-            <span class="sa-split-pill__icon" aria-hidden="true">
-              <Icon name="user" size={12} />
-            </span>
-            <span class="sa-split-pill__label">{workerName() ?? 'who'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          class="projpill"
+          title={project() ?? 'Choose a project'}
+          aria-haspopup="menu"
+          aria-expanded={open() === 'project'}
+          onClick={(e) => show('project', e.currentTarget)}
+        >
+          <Icon name="folder" size={12} />
+          <span class="projpill__label">{project() ? leaf(project() as string) : 'Project'}</span>
+          <Icon name="chevronDown" size={11} class="projpill__caret" />
+        </button>
       </Show>
-      <IconButton
-        class="sa-icon-button--sm"
-        variant="ghost"
-        label="Settings"
-        onClick={() => {
-          location.hash = href(props.scenario, 'settings');
-        }}
+      <button
+        type="button"
+        class="avatar-btn"
+        aria-label="Account and menu"
+        aria-haspopup="menu"
+        aria-expanded={open() === 'user'}
+        title={authInfo()?.login ? `@${authInfo()?.login}` : workerName() ?? 'Account and settings'}
+        onClick={(e) => show('user', e.currentTarget)}
       >
-        <Icon name="settings" size={14} />
-      </IconButton>
-      <IconButton class="sa-icon-button--sm" variant="ghost" label="Toggle theme" onClick={toggleTheme}>
-        <Icon name={theme() === 'dark' ? 'moon' : 'sun'} size={14} />
-      </IconButton>
+        <Show
+          when={authInfo()?.avatarUrl}
+          fallback={
+            <Show when={userInitial()} fallback={<Icon name="user" size={13} />}>
+              {(ch) => <span class="avatar-btn__initial">{ch()}</span>}
+            </Show>
+          }
+        >
+          {(url) => <img class="avatar-btn__img" src={url()} alt="" />}
+        </Show>
+      </button>
+
       <Show when={open()}>
         <div
           ref={menu}
           class="pillmenu"
           role="menu"
-          aria-label={open() === 'project' ? 'project' : open() === 'worktree' ? 'worktree' : 'worker'}
+          aria-label={open() === 'project' ? 'project' : open() === 'worktree' ? 'worktree' : 'account'}
           style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
           onKeyDown={onMenuKey}
         >
@@ -215,6 +253,7 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
               )}
             </For>
           </Show>
+
           <Show when={open() === 'project'}>
             <p class="pillmenu__cur" title={project() ?? ''}>{project() ?? 'No project open'}</p>
             <For each={recents()}>
@@ -233,28 +272,75 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
               <Keys combo={{ mod: true, key: 'o' }} />
             </button>
           </Show>
-          <Show when={open() === 'worker'}>
-            <p class="pillmenu__cur">Working as <strong>{workerName() ?? 'nobody'}</strong></p>
-            <For each={workers()}>
-              {(w) => (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={w.name === workerName()}
-                  class="pillmenu__item"
-                  onClick={pick(() => w.name !== workerName() && void chooseWorker(w.name))}
-                >
-                  <Icon name={w.name === workerName() ? 'check' : 'user'} size={14} />
-                  <span class="pillmenu__label">{w.name}</span>
-                </button>
-              )}
-            </For>
-            <div class="pillmenu__sep" role="separator" />
-            <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(switchWorker)}>
-              <Icon name="search" size={14} />
-              <span class="pillmenu__label">Switch worker…</span>
-              <Keys combo={{ mod: true, shift: true, key: 'o' }} />
+
+          <Show when={open() === 'user'}>
+            <p class="pillmenu__cur">
+              <Show when={authInfo()?.login} fallback={<span>{workerName() ? `Worker: ${workerName()}` : 'Stack'}</span>}>
+                <strong>@{authInfo()?.login}</strong> · {roleLabel(authInfo()?.role)}
+              </Show>
+            </p>
+            <button
+              type="button"
+              role="menuitem"
+              class="pillmenu__item"
+              onClick={pick(() => {
+                location.hash = href(props.scenario, 'home');
+              })}
+            >
+              <Icon name="home" size={14} />
+              <span class="pillmenu__label">Home</span>
             </button>
+            <Show when={canManageRepo(authInfo())}>
+              <button
+                type="button"
+                role="menuitem"
+                class="pillmenu__item"
+                onClick={pick(() => {
+                  location.hash = href(props.scenario, 'repo');
+                })}
+              >
+                <Icon name="shield" size={14} />
+                <span class="pillmenu__label">Manage stack repo</span>
+              </button>
+            </Show>
+            <button
+              type="button"
+              role="menuitem"
+              class="pillmenu__item"
+              onClick={pick(() => {
+                location.hash = href(props.scenario, 'settings');
+              })}
+            >
+              <Icon name="settings" size={14} />
+              <span class="pillmenu__label">Settings</span>
+              <Keys combo={{ mod: true, key: ',' }} />
+            </button>
+            <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(toggleTheme)}>
+              <Icon name={theme() === 'dark' ? 'sun' : 'moon'} size={14} />
+              <span class="pillmenu__label">{theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}</span>
+            </button>
+            <Show when={workers().length > 0}>
+              <div class="pillmenu__sep" role="separator" />
+              <For each={workers()}>
+                {(w) => (
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={w.name === workerName()}
+                    class="pillmenu__item"
+                    onClick={pick(() => w.name !== workerName() && void chooseWorker(w.name))}
+                  >
+                    <Icon name={w.name === workerName() ? 'check' : 'user'} size={14} />
+                    <span class="pillmenu__label">{w.name}</span>
+                  </button>
+                )}
+              </For>
+              <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(switchWorker)}>
+                <Icon name="search" size={14} />
+                <span class="pillmenu__label">Switch worker…</span>
+                <Keys combo={{ mod: true, shift: true, key: 'o' }} />
+              </button>
+            </Show>
           </Show>
         </div>
       </Show>
