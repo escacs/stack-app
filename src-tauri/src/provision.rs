@@ -83,8 +83,10 @@ pub(crate) struct ProvisionInputs {
     pub configured: Option<String>,
     /// `$STACK_DIR` / `$ESCACS_STACK`.
     pub env_stack: Option<String>,
-    /// Optional custom repository (`owner/repo` or git URL).
+    /// Optional custom repository explicitly passed to this call (`owner/repo` or git URL).
     pub repo: Option<String>,
+    /// Saved `config.stackRepo` fallback (used only when cloning, does not override pinned `configured`).
+    pub configured_repo: Option<String>,
     /// Optional custom destination directory.
     pub dest: Option<String>,
 }
@@ -107,8 +109,8 @@ pub(crate) trait ProvisionExec {
 }
 
 /// Validate and normalize a stack repository spec (`owner/repo` slug or
-/// `https://` / `http://` / `ssh://` / `git@...` URL). Returns
-/// `(repo_for_gh_or_label, git_url, is_default_escacs)`.
+/// `https://` / `ssh://` / `git@...` URL). Plain `http://` is rejected.
+/// Returns `(repo_for_gh_or_label, git_url, is_default_escacs)`.
 pub(crate) fn resolve_repo_spec(repo: Option<&str>) -> Result<(String, String, bool), String> {
     let raw = match repo.map(str::trim).filter(|s| !s.is_empty()) {
         None => return Ok((STACK_REPO.to_string(), SSH_URL.to_string(), true)),
@@ -124,11 +126,7 @@ pub(crate) fn resolve_repo_spec(repo: Option<&str>) -> Result<(String, String, b
     if raw == STACK_REPO {
         return Ok((STACK_REPO.to_string(), SSH_URL.to_string(), true));
     }
-    if raw.starts_with("https://")
-        || raw.starts_with("http://")
-        || raw.starts_with("ssh://")
-        || raw.starts_with("git@")
-    {
+    if raw.starts_with("https://") || raw.starts_with("ssh://") || raw.starts_with("git@") {
         return Ok((raw.to_string(), raw.to_string(), false));
     }
     if let Some((owner, name)) = raw.split_once('/') {
@@ -149,17 +147,34 @@ pub(crate) fn resolve_repo_spec(repo: Option<&str>) -> Result<(String, String, b
     ))
 }
 
-fn expand_dest(home: &Path, dest: Option<&str>, is_default_repo: bool) -> PathBuf {
+fn resolve_dest_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("destination folder cannot be empty".to_string());
+    }
+    if trimmed == "~" {
+        return Ok(home.to_path_buf());
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        return Ok(home.join(rest));
+    }
+    let p = PathBuf::from(trimmed);
+    if !p.is_absolute() {
+        return Err(format!(
+            "destination path '{trimmed}' must be an absolute path (or start with ~/)"
+        ));
+    }
+    Ok(p)
+}
+
+fn expand_dest(home: &Path, dest: Option<&str>, is_default_repo: bool) -> Result<PathBuf, String> {
     if let Some(raw) = dest.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(rest) = raw.strip_prefix("~/") {
-            return home.join(rest);
-        }
-        return PathBuf::from(raw);
+        return resolve_dest_path(home, raw);
     }
     if is_default_repo {
-        home.join("escacs/stack")
+        Ok(home.join("escacs/stack"))
     } else {
-        home.join("stack")
+        Ok(home.join("stack"))
     }
 }
 
@@ -214,10 +229,23 @@ fn pin_note(home: &Path, resolved: &Path, exec: &dyn ProvisionExec, verb: &str) 
 /// overwrites `dest`.
 pub(crate) fn provision_with(inputs: &ProvisionInputs, exec: &dyn ProvisionExec) -> ProvisionReport {
     let home = &inputs.home;
-    let (repo_label, git_url, is_default) = match resolve_repo_spec(inputs.repo.as_deref()) {
+    let effective_repo = inputs
+        .repo
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            inputs
+                .configured_repo
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    let (repo_label, git_url, is_default) = match resolve_repo_spec(effective_repo) {
         Ok(spec) => spec,
         Err(e) => return ProvisionReport::manual(e),
     };
+    // Only an explicit repo/dest argument overrides an already-pinned stackPath.
     let explicit_target = inputs
         .repo
         .as_deref()
@@ -226,7 +254,10 @@ pub(crate) fn provision_with(inputs: &ProvisionInputs, exec: &dyn ProvisionExec)
             .dest
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
-    let dest = expand_dest(home, inputs.dest.as_deref(), is_default);
+    let dest = match expand_dest(home, inputs.dest.as_deref(), is_default) {
+        Ok(d) => d,
+        Err(e) => return ProvisionReport::manual(e),
+    };
 
     // 1. Already resolvable? Keep it and make sure it is pinned.
     let mut candidates: Vec<&str> = Vec::new();
@@ -686,9 +717,7 @@ pub fn provision_stack(
     };
     let cfg = crate::config::get_config(app.clone()).ok();
     let configured = cfg.as_ref().and_then(|c| c.stack_path.clone());
-    let effective_repo = repo
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| cfg.as_ref().and_then(|c| c.stack_repo.clone()));
+    let configured_repo = cfg.as_ref().and_then(|c| c.stack_repo.clone());
     let exec = ShellExec {
         pin: move |p: &str| crate::config::pin_stack_path(&app, p),
         path_var: std::env::var_os("PATH").unwrap_or_default(),
@@ -699,7 +728,8 @@ pub fn provision_stack(
             home,
             configured,
             env_stack: env_stack_dir(),
-            repo: effective_repo,
+            repo: repo.filter(|s| !s.trim().is_empty()),
+            configured_repo,
             dest,
         },
         &exec,
@@ -723,45 +753,522 @@ Local stack repository initialized by Stack App.
 - `tools/stack/cli.mjs` — Stack CLI entrypoint
 ";
 
-const SCAFFOLD_CLI: &str = "\
-#!/usr/bin/env node
-// Minimal Stack CLI shim for locally initialized stack repositories.
-const args = process.argv.slice(2);
-const sub = args[0] || '';
-const json = args.includes('--json');
+const SCAFFOLD_CLI: &str = r#"// @stack-cli-shim
+// Functional Stack CLI shim for locally initialized stack repositories.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-function out(obj) {
-  process.stdout.write(JSON.stringify(obj, null, 2) + '\\n');
+const STACK_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const KIND_MAP = [
+  ['skills', 'skill', 'link'],
+  ['components', 'component', 'copy'],
+  ['styles', 'style', 'link'],
+  ['systems', 'system', 'reference'],
+  ['libraries', 'library', 'package'],
+  ['assets', 'asset', 'copy'],
+  ['templates', 'template', 'copy'],
+  ['workers', 'worker', 'reference'],
+];
+const PLURAL_TO_SINGULAR = Object.fromEntries(KIND_MAP.map(([p, s]) => [p, s]));
+const SINGULAR_TO_PLURAL = Object.fromEntries(KIND_MAP.map(([p, s]) => [s, p]));
+const USAGE_FOR = Object.fromEntries(KIND_MAP.map(([, s, u]) => [s, u]));
+const IMAGE_RE = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i;
+const GI_START = '# >>> escacs-stack managed >>>';
+const GI_END = '# <<< escacs-stack managed <<<';
+
+function normalizeKind(k) {
+  if (!k) return null;
+  const low = String(k).toLowerCase();
+  if (USAGE_FOR[low]) return low;
+  return PLURAL_TO_SINGULAR[low] || null;
 }
 
-if (sub === 'list' || sub === 'search') {
-  if (json) out({ command: sub, kind: null, count: 0, entries: [], uncommitted: [] });
-  else process.stdout.write('0 entries\\n');
-} else if (sub === 'status') {
-  if (json) out({ command: 'status', commit: '', rows: [] });
-  else process.stdout.write('No tracked imports.\\n');
-} else if (sub === 'preset') {
-  const action = args[1] || 'list';
-  if (action === 'list') {
-    if (json) out({ command: 'preset', action: 'list', count: 0, presets: [] });
-    else process.stdout.write('0 presets\\n');
-  } else {
-    process.stderr.write(`no preset found\\n`);
-    process.exit(1);
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function gitHead() {
+  try {
+    return execFileSync('git', ['-C', STACK_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
   }
-} else if (sub === 'init') {
-  if (json) out({ command: 'init', migrated: false, entries: 0, gitignore: 'unchanged' });
-  else process.stdout.write('Initialized.\\n');
-} else if (sub === 'sync' || sub === 'restore') {
-  if (json) out({ command: sub, restored: [], kept: [], skipped: [] });
-  else process.stdout.write('Nothing to sync.\\n');
-} else if (sub === 'gitignore') {
-  process.stdout.write('gitignore: unchanged\\n');
-} else {
-  process.stderr.write(`unsupported subcommand: ${sub}\\n`);
-  process.exit(1);
 }
-";
+
+function walkFiles(dir, base = dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === '.git' || ent.name === 'node_modules') continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkFiles(full, base));
+    else if (ent.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+
+function parseFrontmatter(text) {
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return {};
+  const data = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx === -1) continue;
+    const k = line.slice(0, idx).trim();
+    let v = line.slice(idx + 1).trim();
+    if (v.startsWith('[') && v.endsWith(']')) {
+      data[k] = v.slice(1, -1).split(',').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+    } else {
+      data[k] = v.replace(/^['"]|['"]$/g, '');
+    }
+  }
+  return data;
+}
+
+function scanEntries() {
+  const entries = [];
+  for (const [plural, singular, defaultUsage] of KIND_MAP) {
+    const kindDir = path.join(STACK_ROOT, plural);
+    if (!fs.existsSync(kindDir) || !fs.statSync(kindDir).isDirectory()) continue;
+    for (const ent of fs.readdirSync(kindDir, { withFileTypes: true })) {
+      if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+      const entryDir = path.join(kindDir, ent.name);
+      const id = `${plural}/${ent.name}`;
+      const files = walkFiles(entryDir);
+      if (!files.length) continue;
+      let manifest = {};
+      const mPath = path.join(entryDir, 'stack.json');
+      if (fs.existsSync(mPath)) {
+        try { manifest = JSON.parse(fs.readFileSync(mPath, 'utf8')); } catch {}
+      }
+      const docName = files.includes('SKILL.md') ? 'SKILL.md' : (files.includes('README.md') ? 'README.md' : files[0]);
+      const docFull = path.join(entryDir, docName);
+      const docText = fs.existsSync(docFull) && !IMAGE_RE.test(docName) ? fs.readFileSync(docFull, 'utf8') : '';
+      const fm = docText ? parseFrontmatter(docText) : {};
+      let bytes = 0;
+      for (const f of files) {
+        try { bytes += fs.statSync(path.join(entryDir, f)).size; } catch {}
+      }
+      const preview = files.find((f) => IMAGE_RE.test(f)) || null;
+      const summary = String(manifest.summary || fm.description || fm.summary || '').trim();
+      const tags = Array.isArray(manifest.tags) ? manifest.tags : (Array.isArray(fm.tags) ? fm.tags : []);
+      entries.push({
+        id,
+        kind: singular,
+        name: String(manifest.name || ent.name),
+        summary,
+        status: String(manifest.status || 'stable'),
+        origin: String(manifest.origin || 'custom'),
+        usage: String(manifest.usage || defaultUsage),
+        doc: `${id}/${docName}`,
+        tags,
+        targets: Array.isArray(manifest.targets) ? manifest.targets : ['any'],
+        ...(manifest.requires ? { requires: manifest.requires } : {}),
+        ...(manifest.payload ? { payload: manifest.payload } : {}),
+        committed: true,
+        files: files.length,
+        bytes,
+        preview,
+        _dir: entryDir,
+        _files: files,
+        _docName: docName,
+        _manifest: {
+          name: String(manifest.name || ent.name),
+          kind: singular,
+          summary,
+          status: String(manifest.status || 'stable'),
+          origin: String(manifest.origin || 'custom'),
+          tags,
+          targets: Array.isArray(manifest.targets) ? manifest.targets : ['any'],
+          ...manifest,
+        },
+      });
+    }
+  }
+  return entries.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function publicEntry(e) {
+  const { _dir, _files, _docName, _manifest, ...rest } = e;
+  return rest;
+}
+
+function findEntry(entries, rawId) {
+  if (!rawId) return null;
+  const clean = String(rawId).replace(/^\/+|\/+$/g, '');
+  let hit = entries.find((e) => e.id === clean);
+  if (hit) return hit;
+  const parts = clean.split('/');
+  if (parts.length >= 2 && SINGULAR_TO_PLURAL[parts[0]]) {
+    const alt = `${SINGULAR_TO_PLURAL[parts[0]]}/${parts.slice(1).join('/')}`;
+    hit = entries.find((e) => e.id === alt);
+  }
+  return hit || null;
+}
+
+function scanPresets() {
+  const dir = path.join(STACK_ROOT, 'presets');
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(dir, ent.name), 'utf8'));
+      const name = String(data.name || ent.name.replace(/\.json$/, ''));
+      const imports = Array.isArray(data.imports)
+        ? data.imports.map((x) => (typeof x === 'string' ? { id: x, to: null } : { id: String(x.id || ''), to: x.to ?? null })).filter((x) => x.id)
+        : [];
+      out.push({ name, description: String(data.description || ''), source: `presets/${ent.name}`, imports });
+    } catch {}
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function readLock(projectDir) {
+  const p = path.join(projectDir, 'stack.toml');
+  if (!fs.existsSync(p)) return { exists: false, imports: [] };
+  const text = fs.readFileSync(p, 'utf8');
+  const imports = [];
+  let cur = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line === '[[imports]]') {
+      cur = { id: '', path: '', commit: '', files: [], hashes: {} };
+      imports.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1).trim();
+    try {
+      const parsed = JSON.parse(v);
+      if (k === 'id' || k === 'path' || k === 'commit') cur[k] = String(parsed);
+      else if (k === 'files' && Array.isArray(parsed)) cur.files = parsed.map(String);
+      else if (k === 'hashes' && parsed && typeof parsed === 'object') cur.hashes = parsed;
+    } catch {}
+  }
+  return { exists: true, imports: imports.filter((x) => x.id) };
+}
+
+function writeLock(projectDir, imports) {
+  const lines = ['# Managed by stack', 'version = 1', ''];
+  for (const row of imports) {
+    lines.push('[[imports]]');
+    lines.push(`id = ${JSON.stringify(row.id)}`);
+    lines.push(`path = ${JSON.stringify(row.path)}`);
+    lines.push(`commit = ${JSON.stringify(row.commit || '')}`);
+    lines.push(`files = ${JSON.stringify(row.files || [])}`);
+    lines.push(`hashes = ${JSON.stringify(row.hashes || {})}`);
+    lines.push('');
+  }
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.writeFileSync(path.join(projectDir, 'stack.toml'), lines.join('\n'), 'utf8');
+}
+
+function updateGitignore(projectDir) {
+  const gi = path.join(projectDir, '.gitignore');
+  const block = `${GI_START}\n.stack/\n${GI_END}`;
+  if (!fs.existsSync(gi)) {
+    fs.writeFileSync(gi, `${block}\n`, 'utf8');
+    return 'updated';
+  }
+  const cur = fs.readFileSync(gi, 'utf8');
+  if (cur.includes(GI_START) && cur.includes(GI_END)) return 'unchanged';
+  const sep = cur.endsWith('\n') || !cur ? '' : '\n';
+  fs.writeFileSync(gi, `${cur}${sep}\n${block}\n`, 'utf8');
+  return 'updated';
+}
+
+function defaultDest(entry) {
+  if (entry.kind === 'skill' || entry.kind === 'style') return `.agents/skills/${entry.name}`;
+  if (entry.payload) return '.';
+  return `.stack/${entry.id}`;
+}
+
+function parseArgs(argv) {
+  const pos = [];
+  const flags = {};
+  let afterDD = false;
+  const valFlags = new Set(['--project', '--kind', '--to', '--ref', '--file', '--keep-mine', '--take-upstream', '--resolve']);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (afterDD) { pos.push(a); continue; }
+    if (a === '--') { afterDD = true; continue; }
+    if (valFlags.has(a)) { flags[a.slice(2)] = argv[++i] || ''; continue; }
+    if (a.startsWith('--')) { flags[a.slice(2)] = true; continue; }
+    pos.push(a);
+  }
+  return { pos, flags };
+}
+
+function out(obj) { process.stdout.write(JSON.stringify(obj, null, 2) + '\n'); }
+function fail(msg) { process.stderr.write(`${msg}\n`); process.exit(1); }
+
+const { pos, flags } = parseArgs(process.argv.slice(2));
+const sub = pos[0] || '';
+const asJson = Boolean(flags.json);
+const dryRun = Boolean(flags['dry-run']);
+const projectDir = path.resolve(flags.project || process.cwd());
+const entries = scanEntries();
+const head = gitHead();
+
+function doImportOne(entry, toOverride, dry) {
+  const lock = readLock(projectDir);
+  const existing = lock.imports.find((r) => r.id === entry.id);
+  if (existing) {
+    return { already: [entry.id], imported: [], conflicts: [], gitignore: 'unchanged' };
+  }
+  let destRel = defaultDest(entry);
+  if (toOverride) {
+    destRel = path.isAbsolute(toOverride)
+      ? path.relative(projectDir, toOverride).split(path.sep).join('/') || '.'
+      : String(toOverride).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || '.';
+  }
+  const destAbs = path.resolve(projectDir, destRel);
+  const conflicts = [];
+  const hashes = {};
+  for (const rel of entry._files) {
+    const srcBuf = fs.readFileSync(path.join(entry._dir, rel));
+    const h = sha256(srcBuf);
+    hashes[rel] = h;
+    const dst = path.join(destAbs, rel);
+    if (fs.existsSync(dst)) {
+      const dstBuf = fs.readFileSync(dst);
+      if (sha256(dstBuf) !== h) {
+        conflicts.push(path.relative(projectDir, dst).split(path.sep).join('/'));
+      }
+    }
+  }
+  if (dry) {
+    return { already: [], imported: [{ id: entry.id, path: destRel }], conflicts, gitignore: 'unchanged' };
+  }
+  if (conflicts.length) {
+    fail(`files already exist with other content:\n${conflicts.map((f) => `- ${f}`).join('\n')}`);
+  }
+  for (const rel of entry._files) {
+    const dst = path.join(destAbs, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(path.join(entry._dir, rel), dst);
+  }
+  lock.imports.push({ id: entry.id, path: destRel, commit: head, files: entry._files, hashes });
+  writeLock(projectDir, lock.imports);
+  const gi = updateGitignore(projectDir);
+  return { already: [], imported: [{ id: entry.id, path: destRel }], conflicts: [], gitignore: gi };
+}
+
+if (sub === 'list') {
+  const k = normalizeKind(flags.kind || pos[1]);
+  const filtered = k ? entries.filter((e) => e.kind === k) : entries;
+  if (asJson) out({ command: 'list', kind: k, count: filtered.length, entries: filtered.map(publicEntry), uncommitted: [] });
+  else process.stdout.write(filtered.map((e) => `- ${e.id} [${e.usage}]: ${e.summary}`).join('\n') + (filtered.length ? '\n' : '0 entries\n'));
+} else if (sub === 'search') {
+  const k = normalizeKind(flags.kind);
+  const q = pos.slice(1).join(' ').trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  const filtered = entries.filter((e) => {
+    if (k && e.kind !== k) return false;
+    const hay = `${e.id} ${e.name} ${e.summary} ${e.tags.join(' ')}`.toLowerCase();
+    return terms.every((t) => hay.includes(t));
+  });
+  if (asJson) out({ command: 'search', query: q, kind: k, count: filtered.length, entries: filtered.map(publicEntry), uncommitted: [] });
+  else process.stdout.write(filtered.map((e) => `- ${e.id}: ${e.summary}`).join('\n') + (filtered.length ? '\n' : '0 entries\n'));
+} else if (sub === 'show') {
+  const entry = findEntry(entries, pos[1]);
+  if (!entry) fail(`no entry "${pos[1] || ''}"`);
+  if (flags.file) {
+    const rel = String(flags.file);
+    if (!entry._files.includes(rel)) fail(`file "${rel}" not found in ${entry.id}`);
+    const buf = fs.readFileSync(path.join(entry._dir, rel));
+    const isImg = IMAGE_RE.test(rel);
+    const isBin = !isImg && buf.includes(0);
+    if (asJson) {
+      out({
+        command: 'show', id: entry.id, file: rel,
+        binary: isBin, markdown: rel.endsWith('.md'),
+        text: isImg || isBin ? null : buf.toString('utf8'),
+        base64: isImg ? buf.toString('base64') : null,
+      });
+    } else {
+      process.stdout.write(isBin ? '' : buf.toString('utf8'));
+    }
+  } else {
+    const docFull = path.join(entry._dir, entry._docName);
+    const doc = fs.existsSync(docFull) && !IMAGE_RE.test(entry._docName) ? fs.readFileSync(docFull, 'utf8') : null;
+    if (asJson) {
+      out({
+        command: 'show', id: entry.id, committed: true, usage: entry.usage,
+        manifest: entry._manifest,
+        files: entry._files.map((f) => ({ path: f, size: fs.statSync(path.join(entry._dir, f)).size })),
+        doc,
+      });
+    } else {
+      process.stdout.write(`# ${entry.id}\n\n${doc || ''}\n`);
+    }
+  }
+} else if (sub === 'path') {
+  const entry = findEntry(entries, pos[1]);
+  if (!entry) fail(`no entry "${pos[1] || ''}"`);
+  if (asJson) out({ command: 'path', id: entry.id, path: entry._dir });
+  else process.stdout.write(`${entry._dir}\n`);
+} else if (sub === 'init') {
+  const lock = readLock(projectDir);
+  if (!lock.exists) writeLock(projectDir, []);
+  const gi = updateGitignore(projectDir);
+  if (asJson) out({ command: 'init', migrated: false, entries: lock.imports.length, gitignore: gi });
+  else process.stdout.write('Initialized stack.toml.\n');
+} else if (sub === 'import') {
+  const entry = findEntry(entries, pos[1]);
+  if (!entry) fail(`no entry "${pos[1] || ''}"`);
+  const res = doImportOne(entry, flags.to, dryRun);
+  if (asJson) out({ command: 'import', ...(dryRun ? { dryRun: true, conflicts: res.conflicts } : {}), commit: head, imported: res.imported, already: res.already, gitignore: res.gitignore });
+  else process.stdout.write(res.already.length ? `Already imported: ${entry.id}\n` : `Imported ${entry.id}\n`);
+} else if (sub === 'status') {
+  const lock = readLock(projectDir);
+  const rows = lock.imports.map((row) => {
+    const entry = findEntry(entries, row.id);
+    const gone = !entry;
+    const local = [];
+    const missing = [];
+    const upstream = [];
+    const destAbs = path.resolve(projectDir, row.path || '.');
+    for (const rel of row.files || []) {
+      const dst = path.join(destAbs, rel);
+      if (!fs.existsSync(dst)) { missing.push(rel); local.push(rel); }
+      else if (row.hashes?.[rel] && sha256(fs.readFileSync(dst)) !== row.hashes[rel]) local.push(rel);
+      if (entry && entry._files.includes(rel)) {
+        const upHash = sha256(fs.readFileSync(path.join(entry._dir, rel)));
+        if (row.hashes?.[rel] && upHash !== row.hashes[rel]) upstream.push(rel);
+      }
+    }
+    const state = gone ? 'gone' : missing.length ? 'missing' : upstream.length ? 'update-available' : local.length ? 'edited' : 'up-to-date';
+    return { id: row.id, path: row.path, commit: row.commit || head, local, upstream, missing, state, gone };
+  });
+  if (asJson) out({ command: 'status', commit: head, rows });
+  else process.stdout.write(rows.length ? rows.map((r) => `${r.id} -> ${r.path} (${r.state})`).join('\n') + '\n' : 'No tracked imports.\n');
+} else if (sub === 'update') {
+  const lock = readLock(projectDir);
+  const targetId = pos[1] || null;
+  const updated = [];
+  const gone = [];
+  for (const row of lock.imports) {
+    if (targetId && row.id !== targetId) continue;
+    const entry = findEntry(entries, row.id);
+    if (!entry) { gone.push(row.id); continue; }
+    let changed = 0;
+    const destAbs = path.resolve(projectDir, row.path || '.');
+    const newHashes = { ...(row.hashes || {}) };
+    for (const rel of entry._files) {
+      const srcBuf = fs.readFileSync(path.join(entry._dir, rel));
+      const upHash = sha256(srcBuf);
+      if (newHashes[rel] !== upHash) {
+        changed++;
+        if (!dryRun) {
+          const dst = path.join(destAbs, rel);
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          fs.writeFileSync(dst, srcBuf);
+          newHashes[rel] = upHash;
+        }
+      }
+    }
+    if (changed > 0) {
+      if (!dryRun) { row.files = entry._files; row.hashes = newHashes; row.commit = head; }
+      updated.push({ id: row.id, changed });
+    }
+  }
+  if (!dryRun && updated.length) writeLock(projectDir, lock.imports);
+  if (asJson) out({ command: 'update', ...(dryRun ? { dryRun: true } : {}), commit: head, updated, conflicts: [], merged: [], kept: [], skipped: [], gone, imported: [], upToDate: updated.length === 0 });
+  else process.stdout.write(updated.length ? `Updated ${updated.length} import(s).\n` : 'Up to date.\n');
+} else if (sub === 'remove') {
+  const targetId = pos[1];
+  const lock = readLock(projectDir);
+  const idx = lock.imports.findIndex((r) => r.id === targetId);
+  if (idx === -1) fail(`"${targetId || ''}" is not tracked in stack.toml`);
+  const [row] = lock.imports.splice(idx, 1);
+  const kept = [];
+  const destAbs = path.resolve(projectDir, row.path || '.');
+  for (const rel of row.files || []) {
+    const dst = path.join(destAbs, rel);
+    if (!fs.existsSync(dst)) continue;
+    if (row.hashes?.[rel] && sha256(fs.readFileSync(dst)) !== row.hashes[rel]) kept.push(rel);
+    else { try { fs.unlinkSync(dst); } catch {} }
+  }
+  writeLock(projectDir, lock.imports);
+  const gi = updateGitignore(projectDir);
+  if (asJson) out({ command: 'remove', removed: row.id, kept, requiredBy: [], gitignore: gi });
+  else process.stdout.write(`Removed ${row.id}\n`);
+} else if (sub === 'sync' || sub === 'restore') {
+  const lock = readLock(projectDir);
+  const filterIds = pos.slice(1);
+  const restored = [];
+  const kept = [];
+  const skipped = [];
+  for (const row of lock.imports) {
+    if (filterIds.length && !filterIds.includes(row.id)) continue;
+    const entry = findEntry(entries, row.id);
+    if (!entry) { skipped.push(row.id); continue; }
+    const destAbs = path.resolve(projectDir, row.path || '.');
+    let didRestore = false;
+    for (const rel of row.files || entry._files) {
+      const dst = path.join(destAbs, rel);
+      const src = path.join(entry._dir, rel);
+      if (!fs.existsSync(dst) && fs.existsSync(src)) {
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          fs.copyFileSync(src, dst);
+        }
+        didRestore = true;
+      }
+    }
+    if (didRestore) restored.push(row.id);
+    else kept.push(row.id);
+  }
+  if (asJson) out({ command: sub, ...(dryRun ? { dryRun: true } : {}), restored, kept, skipped });
+  else process.stdout.write(restored.length ? `Restored: ${restored.join(', ')}\n` : 'Nothing to sync.\n');
+} else if (sub === 'gitignore') {
+  const gi = updateGitignore(projectDir);
+  process.stdout.write(`gitignore: ${gi}\n`);
+} else if (sub === 'preset') {
+  const presets = scanPresets();
+  const action = pos[1] || 'list';
+  if (action === 'list') {
+    if (asJson) out({ command: 'preset', action: 'list', count: presets.length, presets: presets.map(({ name, description, imports }) => ({ name, description, imports })) });
+    else process.stdout.write(presets.length ? presets.map((p) => `- ${p.name}: ${p.description}`).join('\n') + '\n' : '0 presets\n');
+  } else if (action === 'show') {
+    const p = presets.find((x) => x.name === pos[2]);
+    if (!p) fail(`no preset "${pos[2] || ''}"`);
+    if (asJson) out({ command: 'preset', action: 'show', preset: p });
+    else process.stdout.write(`${p.name}: ${p.description}\n`);
+  } else if (action === 'apply') {
+    const p = presets.find((x) => x.name === pos[2]);
+    if (!p) fail(`no preset "${pos[2] || ''}"`);
+    const imported = [];
+    const already = [];
+    const conflicts = [];
+    let gi = 'unchanged';
+    for (const item of p.imports) {
+      const entry = findEntry(entries, item.id);
+      if (!entry) fail(`preset "${p.name}" references unknown entry "${item.id}"`);
+      const res = doImportOne(entry, item.to, dryRun);
+      imported.push(...res.imported);
+      already.push(...res.already);
+      conflicts.push(...res.conflicts);
+      if (res.gitignore === 'updated') gi = 'updated';
+    }
+    if (asJson) out({ command: 'preset', action: 'apply', preset: p.name, ...(dryRun ? { dryRun: true, conflicts } : {}), commit: head, imported, already, gitignore: gi });
+    else process.stdout.write(`Applied preset ${p.name}\n`);
+  } else {
+    fail(`unknown preset action "${action}"`);
+  }
+} else {
+  fail(`unsupported subcommand: ${sub}`);
+}
+"#;
 
 /// Scaffold a new local stack repository at `dest` and create its initial git
 /// commit. Refuses to overwrite an existing non-empty directory or file.
@@ -832,6 +1339,8 @@ pub(crate) fn init_stack_repo_at(dest: &Path, git_bin: &Path) -> Result<PathBuf,
             "user.name=Stack",
             "-c",
             "user.email=stack@local",
+            "-c",
+            "commit.gpgsign=false",
             "commit",
             "-m",
             "Initial stack repository",
@@ -844,16 +1353,8 @@ pub(crate) fn init_stack_repo_at(dest: &Path, git_bin: &Path) -> Result<PathBuf,
 
 /// Initialize a new local stack repository at `dest_dir` and pin `stackPath`.
 pub fn init_stack_repo(app: AppHandle, dest_dir: String) -> Result<ProvisionReport, String> {
-    let trimmed = dest_dir.trim();
-    if trimmed.is_empty() {
-        return Err("destination folder cannot be empty".to_string());
-    }
     let home = home_dir(&app)?;
-    let dest = if let Some(rest) = trimmed.strip_prefix("~/") {
-        home.join(rest)
-    } else {
-        PathBuf::from(trimmed)
-    };
+    let dest = resolve_dest_path(&home, &dest_dir)?;
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let appdir = std::env::var_os("APPDIR").unwrap_or_default();
     let Some(git) = find_binary_in("git", &path_var, &appdir) else {
@@ -1090,6 +1591,7 @@ mod tests {
             configured,
             env_stack,
             repo: None,
+            configured_repo: None,
             dest: None,
         }
     }
@@ -1328,6 +1830,56 @@ mod tests {
         );
         assert!(resolve_repo_spec(Some("-u/evil")).is_err());
         assert!(resolve_repo_spec(Some("file:///etc/passwd")).is_err());
+        assert!(resolve_repo_spec(Some("http://github.com/myorg/my-stack.git")).is_err());
+    }
+
+    #[test]
+    fn configured_repo_does_not_override_pinned_stack_path() {
+        let home = tmp_home("cfg-repo");
+        let pinned = home.join("pinned-stack");
+        make_usable(&pinned);
+        let fx = FakeExec::with_tools(&home, &["gh", "git"]);
+        let r = provision_with(
+            &ProvisionInputs {
+                home: home.clone(),
+                configured: Some(pinned.display().to_string()),
+                env_stack: None,
+                repo: None,
+                configured_repo: Some("otherorg/other-stack".to_string()),
+                dest: None,
+            },
+            &fx,
+        );
+        assert_eq!(r.status, "kept");
+        assert!(fx.cloned().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn relative_dest_is_rejected_and_tilde_expands() {
+        let home = tmp_home("rel-dest");
+        assert!(resolve_dest_path(&home, "relative/path").is_err());
+        assert_eq!(resolve_dest_path(&home, "~/my-stack").unwrap(), home.join("my-stack"));
+        let fx = FakeExec::bare();
+        let r = provision_with(
+            &ProvisionInputs {
+                home: home.clone(),
+                configured: None,
+                env_stack: None,
+                repo: None,
+                configured_repo: None,
+                dest: Some("relative/stack".to_string()),
+            },
+            &fx,
+        );
+        assert_eq!(r.status, "manual");
+        assert!(r.message.contains("must be an absolute path"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn scaffold_cli_starts_with_shim_marker() {
+        assert_eq!(SCAFFOLD_CLI.lines().next(), Some("// @stack-cli-shim"));
     }
 
     #[test]

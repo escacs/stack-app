@@ -1025,7 +1025,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           </section>
         </Show>
         {/* Worktrees & T3 Code threads: shown for both populated and empty projects. */}
-        <Show when={worktrees().length > 1 || t3Info()?.t3Available || t3Info()?.t3Error}>
+        <Show when={worktrees().length > 1 || t3Info()?.t3Available || (t3Info()?.t3Version != null && !!t3Info()?.t3Error)}>
           <section class="proj-summary proj-workspace" aria-label="Workspace and T3 Code">
             <Show when={worktrees().length > 1}>
               <div class="proj-summary__head-row">
@@ -1081,7 +1081,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             <Show
               when={t3Info()?.t3Available}
               fallback={
-                <Show when={t3Info()?.t3Error}>
+                <Show when={t3Info()?.t3Version != null ? t3Info()?.t3Error : null}>
                   {(errMsg) => (
                     <Alert
                       tone="neutral"

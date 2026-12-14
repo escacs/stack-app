@@ -9,6 +9,7 @@
 
 mod commands;
 mod config;
+pub mod marketplace;
 pub mod paths;
 pub mod project;
 pub mod provision;
@@ -161,6 +162,8 @@ pub fn run() {
             commands::t3_start_thread,
             commands::t3_register_project,
             commands::t3_open_app,
+            commands::marketplace_fetch,
+            commands::marketplace_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

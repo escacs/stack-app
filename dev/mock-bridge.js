@@ -15,7 +15,6 @@
     recentProjects: [],
     stackPath: "/home/dev/escacs/stack",
     stackRepo: null,
-    marketplaces: [],
     scanRoot: "/home/dev/projects",
     scanRoots: [],
     worker: "mel",
@@ -177,6 +176,20 @@
     t3_start_thread: async ({ title }) => ({ threadId: "t3-mock-new", title: title ?? "Fixture thread", link: "t3://thread/t3-mock-new", status: "running" }),
     t3_register_project: async ({ projectDir } = {}) => projectDir || "/home/dev/projects/folio",
     t3_open_app: async () => null,
+    marketplace_fetch: async () => JSON.stringify({ items: [] }),
+    marketplace_install: async ({ source, to, dryRun } = {}) =>
+      json({
+        command: "marketplace",
+        action: "install",
+        dryRun: Boolean(dryRun),
+        id: `skill/${String(source || "item").split("/").pop()}`,
+        kind: "skill",
+        name: String(source || "item").split("/").pop(),
+        path: to || ".agents/skills/item",
+        source: String(source || ""),
+        files: ["SKILL.md"],
+        gitignore: "unchanged",
+      }),
   };
 
   // Deterministic reloads per scenario.

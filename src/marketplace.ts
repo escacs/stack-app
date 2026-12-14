@@ -2,7 +2,7 @@
 // Marketplaces (.claude-plugin/marketplace.json & GitHub skills/*/SKILL.md
 // repos) and shadcn/ui component registries (registry.json).
 // Pure parsers live here so vitest can cover them without network access.
-import type { MarketplaceSource } from './bridge';
+import { marketplaceFetch, type MarketplaceSource } from './bridge';
 
 export type { MarketplaceSource };
 
@@ -40,9 +40,13 @@ export const DEFAULT_MARKETPLACES: readonly MarketplaceSource[] = [
   },
 ];
 
-/** Return configured marketplaces if any exist, else the curated defaults. */
+/**
+ * Return configured marketplaces when explicitly saved (including an explicit
+ * empty array `[]` when the user removed all sources), or curated defaults when
+ * `configured` is `undefined` / `null`.
+ */
 export function effectiveMarketplaces(configured?: readonly MarketplaceSource[] | null): MarketplaceSource[] {
-  if (configured && configured.length > 0) {
+  if (configured !== undefined && configured !== null) {
     return configured.map((m) => ({ ...m, enabled: m.enabled !== false }));
   }
   return DEFAULT_MARKETPLACES.map((m) => ({ ...m }));
@@ -238,6 +242,20 @@ export function marketplaceInstallCommand(item: MarketplaceItem): string {
   return `stack marketplace install ${src} ${item.installRef}`;
 }
 
+/** Build the single `<source>` argument expected by `stack marketplace install <source>`. */
+export function marketplaceInstallSource(item: MarketplaceItem): string {
+  if (item.sourceKind === 'shadcn') {
+    const base = item.sourceUrl.replace(/\/+$/, '').replace(/\/registry\.json$/, '');
+    return `${base}/${item.installRef.replace(/\.json$/, '')}.json`;
+  }
+  const gh = parseGitHubRepo(item.sourceUrl);
+  if (gh) {
+    const cleanRef = item.installRef.replace(/^\/+|\/+$/g, '').replace(/^skills\//, '');
+    return `${gh.owner}/${gh.repo}/${cleanRef || item.name}`;
+  }
+  return item.sourceUrl;
+}
+
 /** Filter marketplace items by search query and optional kind filter. */
 export function filterMarketplaceItems(
   items: readonly MarketplaceItem[],
@@ -262,8 +280,21 @@ export function clearMarketplaceCache(url?: string): void {
   else marketplaceCache.clear();
 }
 
-async function fetchJson(url: string, fetchImpl: typeof fetch): Promise<unknown | null> {
-  const res = await fetchImpl(url, { headers: { Accept: 'application/json' } });
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function fetchJson(url: string, fetchImpl?: typeof fetch): Promise<unknown | null> {
+  if (!fetchImpl && isTauriRuntime()) {
+    try {
+      const text = await marketplaceFetch(url);
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  const impl = fetchImpl ?? globalThis.fetch;
+  const res = await impl(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) return null;
   return res.json();
 }
@@ -276,7 +307,7 @@ export async function fetchMarketplaceSource(
   source: MarketplaceSource,
   opts: { force?: boolean; fetchImpl?: typeof fetch } = {},
 ): Promise<MarketplaceItem[]> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const fetchImpl = opts.fetchImpl;
   if (!opts.force && marketplaceCache.has(source.url)) {
     return marketplaceCache.get(source.url) as MarketplaceItem[];
   }
