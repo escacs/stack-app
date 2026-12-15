@@ -491,7 +491,7 @@
     track.appendChild(thumb);
     document.body.appendChild(track);
 
-    var LAMBDA = 14; // damping constant (s^-1); identical feel across 60–240Hz
+    var LAMBDA = 7.2; // buttery exponential glide (~0.7s settle); identical feel across 60–240Hz
     var curY = window.scrollY;
     var tgtY = curY;
     var rafId = 0;
@@ -503,7 +503,7 @@
     var maxScroll = 0;
     var trackH = 0;
     var thumbH = 36;
-    var programmatic = false;
+    var lastAppliedY = curY;
 
     function measure() {
       var vh = window.innerHeight;
@@ -529,7 +529,7 @@
       clearTimeout(hideTimer);
       hideTimer = setTimeout(function () {
         if (!dragging) track.classList.remove('is-visible');
-      }, 900);
+      }, 1100);
     }
 
     function canScrollInner(el, dy) {
@@ -548,27 +548,27 @@
       return false;
     }
 
+    function applyScroll(y) {
+      lastAppliedY = y;
+      window.scrollTo(0, y);
+      paintThumb(y);
+    }
+
     function tick(now) {
       rafId = 0;
       if (!lastT) lastT = now;
       var dt = Math.min((now - lastT) / 1000, 0.05);
       lastT = now;
       var diff = tgtY - curY;
-      if (Math.abs(diff) < 0.25) {
+      if (Math.abs(diff) < 0.35) {
         curY = tgtY;
-        programmatic = true;
-        window.scrollTo(0, curY);
-        programmatic = false;
-        paintThumb(curY);
+        applyScroll(curY);
         lastT = 0;
         return;
       }
       var alpha = 1 - Math.exp(-LAMBDA * dt);
       curY += diff * alpha;
-      programmatic = true;
-      window.scrollTo(0, curY);
-      programmatic = false;
-      paintThumb(curY);
+      applyScroll(curY);
       rafId = requestAnimationFrame(tick);
     }
 
@@ -586,18 +586,21 @@
       if (maxScroll <= 0) return;
       e.preventDefault();
       var dy = e.deltaY;
-      if (e.deltaMode === 1) dy *= 32;
+      if (e.deltaMode === 1) dy *= 34;
       else if (e.deltaMode === 2) dy *= window.innerHeight;
+      else if (Math.abs(dy) >= 40) dy *= 1.15; // slight boost for notched mouse wheels
       if (!rafId) curY = tgtY = window.scrollY;
       tgtY = Math.max(0, Math.min(maxScroll, tgtY + dy));
       flash();
       start();
     }, { passive: false });
 
-    // Sync when scrolled by keyboard, anchor jumps, or find-in-page.
+    // Sync only on genuine external scrolls (keyboard, find-in-page, etc.),
+    // ignoring async scroll events fired by our own window.scrollTo calls.
     window.addEventListener('scroll', function () {
-      if (programmatic) return;
-      curY = tgtY = window.scrollY;
+      var actual = window.scrollY;
+      if (Math.abs(actual - lastAppliedY) <= 2) return;
+      curY = tgtY = lastAppliedY = actual;
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastT = 0; }
       paintThumb(curY);
       flash();
@@ -651,10 +654,7 @@
       var next = Math.max(0, Math.min(maxScroll, dragStartScroll + (delta / avail) * maxScroll));
       tgtY = curY = next;
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastT = 0; }
-      programmatic = true;
-      window.scrollTo(0, curY);
-      programmatic = false;
-      paintThumb(curY);
+      applyScroll(curY);
     });
 
     function endDrag(e) {
