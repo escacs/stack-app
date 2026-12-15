@@ -3209,9 +3209,9 @@ html[data-square], html[data-square] body { background: var(--background); }
 .home__remote-manage { font-size: var(--font-size-xs); color: var(--on-surface-variant); text-decoration: none; }
 .home__remote-manage:hover, .home__remote-manage:focus-visible { color: var(--on-surface); text-decoration: underline; }
 a.home__project-row { text-decoration: none; }
-.rpush { position: relative; display: flex; align-items: center; }
+.rpush { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .rpush__row { display: flex; align-items: center; gap: var(--space-1); }
 .rpush__select { height: var(--control-height-md); max-width: 14ch; padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--outline-variant); background: var(--surface); color: var(--on-surface); font-size: var(--font-size-sm); }
-.rpush__note { position: absolute; top: calc(100% + 4px); right: 0; z-index: 1; margin: 0; max-width: min(28rem, 70vw); font-size: var(--font-size-xs); color: var(--on-surface-variant); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpush__note { margin: 0; max-width: min(28rem, 70vw); font-size: var(--font-size-xs); color: var(--on-surface-variant); text-align: right; }
 .rpush__note[data-tone="ok"] { color: var(--success); }
-.rpush__note[data-tone="err"] { color: var(--error); white-space: normal; }
+.rpush__note[data-tone="err"] { color: var(--error); }

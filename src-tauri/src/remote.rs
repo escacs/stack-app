@@ -143,6 +143,11 @@ pub fn validate_ssh_host(host: &str) -> Result<String, String> {
     if h.matches('@').count() > 1 || h.starts_with('@') || h.ends_with('@') {
         return Err(format!("host '{h}' is not a valid user@host"));
     }
+    if h.split_once('@')
+        .is_some_and(|(_, host)| host.starts_with('-'))
+    {
+        return Err("host cannot start with '-'".to_string());
+    }
     Ok(h.to_string())
 }
 
@@ -478,6 +483,9 @@ pub fn parse_t3_environments_json(raw: &str) -> Result<Vec<T3LinkedEnv>, String>
         let Some(id) = first_str(item, &["environmentId", "environment_id", "id"]) else {
             continue;
         };
+        if !crate::t3::is_thread_id(&id) {
+            continue;
+        }
         let name = first_str(item, &["name", "label", "title", "displayName"])
             .unwrap_or_else(|| id.clone());
         let url = first_str(item, &["url", "baseUrl", "origin", "endpoint", "address"]);
@@ -711,13 +719,18 @@ fn collect_files(dir: &Path) -> Result<Vec<PackFile>, String> {
 }
 
 /// Write `value` as zero-padded octal into `field`, NUL-terminated.
-fn put_octal(field: &mut [u8], value: u64) {
+fn put_octal(field: &mut [u8], value: u64) -> Result<(), String> {
     let width = field.len() - 1;
     let s = format!("{value:0width$o}");
     let bytes = s.as_bytes();
-    let start = bytes.len().saturating_sub(width);
-    field[..width].copy_from_slice(&bytes[start..]);
+    if bytes.len() > width {
+        return Err(format!(
+            "tar octal field overflow ({value} > {width} octal digits)"
+        ));
+    }
+    field[..width].copy_from_slice(bytes);
     field[width] = 0;
+    Ok(())
 }
 
 /// Split a path for ustar's `prefix` (155) + `name` (100) fields.
@@ -738,15 +751,24 @@ fn ustar_split(path: &str) -> Option<(&str, &str)> {
 
 /// One ustar header block for a regular file.
 pub fn ustar_header(path: &str, size: u64, mode: u32, mtime: u64) -> Result<[u8; 512], String> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.contains('\0')
+        || path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(format!("unsafe archive path: {path}"));
+    }
     let (prefix, name) =
         ustar_split(path).ok_or_else(|| format!("path is too long to transfer: {path}"))?;
     let mut h = [0u8; 512];
     h[..name.len()].copy_from_slice(name.as_bytes());
-    put_octal(&mut h[100..108], mode as u64);
-    put_octal(&mut h[108..116], 0);
-    put_octal(&mut h[116..124], 0);
-    put_octal(&mut h[124..136], size);
-    put_octal(&mut h[136..148], mtime);
+    put_octal(&mut h[100..108], mode as u64)?;
+    put_octal(&mut h[108..116], 0)?;
+    put_octal(&mut h[116..124], 0)?;
+    put_octal(&mut h[124..136], size)?;
+    put_octal(&mut h[136..148], mtime)?;
     h[148..156].copy_from_slice(b"        ");
     h[156] = b'0';
     h[257..263].copy_from_slice(b"ustar\0");
@@ -761,8 +783,16 @@ pub fn ustar_header(path: &str, size: u64, mode: u32, mtime: u64) -> Result<[u8;
 /// A ustar archive (what `tar -cf -` writes) of `files`, in memory.
 fn build_tar(files: &[PackFile]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
+    let mut total_bytes: u64 = 0;
     for f in files {
         let data = std::fs::read(&f.full).map_err(|e| format!("read {}: {e}", f.rel))?;
+        total_bytes = total_bytes.saturating_add(data.len() as u64);
+        if total_bytes > MAX_PUSH_BYTES {
+            return Err(format!(
+                "entry exceeds the {} MiB transfer limit",
+                MAX_PUSH_BYTES / (1024 * 1024)
+            ));
+        }
         let mode = if f.exec { 0o755 } else { 0o644 };
         out.extend_from_slice(&ustar_header(&f.rel, data.len() as u64, mode, f.mtime)?);
         out.extend_from_slice(&data);

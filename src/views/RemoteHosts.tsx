@@ -36,6 +36,7 @@ export function RemoteHosts() {
   const [sshHosts, setSshHosts] = createSignal<string[]>([]);
   const [tests, setTests] = createSignal<Record<string, TestState>>({});
   const [adding, setAdding] = createSignal(false);
+  const [editingId, setEditingId] = createSignal<string | null>(null);
   const [draft, setDraft] = createSignal<RemoteDraft>(emptyDraft());
   const [formErr, setFormErr] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
@@ -65,10 +66,25 @@ export function RemoteHosts() {
       .catch(() => setSshHosts([]));
   });
 
-  function openForm(d: RemoteDraft = emptyDraft()): void {
+  function openForm(d: RemoteDraft = emptyDraft(), editId: string | null = null): void {
+    setEditingId(editId);
     setDraft(d);
     setFormErr(null);
     setAdding(true);
+  }
+
+  function editRemote(t: RemoteTarget): void {
+    openForm(
+      {
+        label: t.label,
+        kind: t.kind === 't3-connect' ? 't3-connect' : 'ssh',
+        host: t.host,
+        port: t.port ? String(t.port) : '',
+        projectPath: t.projectPath,
+        environmentId: t.environmentId ?? '',
+      },
+      t.id,
+    );
   }
 
   async function saveDraft(): Promise<void> {
@@ -79,16 +95,24 @@ export function RemoteHosts() {
       return;
     }
     setSaving(true);
-    const target = draftToRemote(d, newRemoteId());
-    const err = await saveAppConfig({ remotes: [...remotes(), target] });
+    const editId = editingId();
+    const target = draftToRemote(d, editId ?? newRemoteId());
+    const next = editId ? remotes().map((r) => (r.id === editId ? target : r)) : [...remotes(), target];
+    const err = await saveAppConfig({ remotes: next });
     setSaving(false);
     if (err) {
       setFormErr(err);
       return;
     }
     setAdding(false);
+    setEditingId(null);
     setDraft(emptyDraft());
-    pushToast({ tone: 'success', title: 'Remote project saved', description: remoteMeta(target), ttl: 2500 });
+    pushToast({
+      tone: 'success',
+      title: editId ? 'Remote project updated' : 'Remote project saved',
+      description: remoteMeta(target),
+      ttl: 2500,
+    });
   }
 
   async function remove(t: RemoteTarget): Promise<void> {
@@ -199,6 +223,9 @@ export function RemoteHosts() {
                       <Button size="sm" variant="ghost" disabled={st()?.busy} onClick={() => void test(t)}>
                         {st()?.busy ? 'Testing…' : 'Test'}
                       </Button>
+                      <Button size="sm" variant="ghost" onClick={() => editRemote(t)}>
+                        Edit
+                      </Button>
                       <Button size="sm" variant="ghost" onClick={() => void remove(t)}>
                         Remove
                       </Button>
@@ -291,11 +318,19 @@ export function RemoteHosts() {
             </label>
             <div class="remote-form__actions">
               <Show when={formErr()}>{(m) => <span class="settings__status-err" role="alert">{m()}</span>}</Show>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setAdding(false);
+                  setEditingId(null);
+                }}
+              >
                 Cancel
               </Button>
               <Button type="submit" size="sm" variant="obsidian" disabled={saving()}>
-                {saving() ? 'Saving…' : 'Save'}
+                {saving() ? 'Saving…' : editingId() ? 'Save changes' : 'Save'}
               </Button>
             </div>
           </form>

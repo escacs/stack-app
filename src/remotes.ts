@@ -49,6 +49,7 @@ export function hostError(host: string): string | null {
   if (!/^[A-Za-z0-9._@:%[\]-]+$/.test(h)) return 'Host can only use letters, digits and . _ - @ : [ ] %.';
   const ats = h.split('@').length - 1;
   if (ats > 1 || h.startsWith('@') || h.endsWith('@')) return 'Use user@host.';
+  if (ats === 1 && h.slice(h.indexOf('@') + 1).startsWith('-')) return "Host can't start with '-'.";
   return null;
 }
 
@@ -56,6 +57,7 @@ export function hostError(host: string): string | null {
 export function pathError(path: string): string | null {
   const p = path.trim();
   if (!p) return 'Enter the project folder on the remote, like ~/code/app.';
+  if (p.length > 1024) return 'Path is too long.';
   // eslint-disable-next-line no-control-regex
   if (/[\u0000\r\n]/.test(p)) return 'Path has a control character.';
   if (p.includes('\\')) return "Path can't contain a backslash.";
@@ -74,7 +76,10 @@ export function portError(port: string): string | null {
 
 /** First problem with the add form, or null when it can be saved. */
 export function draftError(d: RemoteDraft): string | null {
-  if (!d.label.trim()) return 'Give the remote a label.';
+  const label = d.label.trim();
+  if (!label) return 'Give the remote a label.';
+  // eslint-disable-next-line no-control-regex
+  if (label.length > 200 || /[\u0000\r\n]/.test(label)) return 'Label is too long or has a control character.';
   if (d.kind === 't3-connect') {
     if (!d.environmentId.trim() && !d.host.trim()) return 'Pick a T3 Connect environment or enter an SSH host.';
     if (d.host.trim()) {

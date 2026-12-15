@@ -22,15 +22,16 @@ export function RemotePush(props: { entryId: string; disabled?: boolean }) {
   async function push(): Promise<void> {
     const t = target();
     if (!t || busy()) return;
+    const entryId = props.entryId;
     setBusy(true);
     setNote(null);
     try {
-      const r = await remotePushEntry({ target: t, entryId: props.entryId, stackPath: config()?.stackPath });
+      const r = await remotePushEntry({ target: t, entryId, stackPath: config()?.stackPath });
       const text = pushLine(r, t);
-      setNote({ ok: r.ok, text });
+      if (props.entryId === entryId) setNote({ ok: r.ok, text });
       if (r.ok) pushToast({ tone: 'success', title: `Pushed to ${t.label}`, description: r.remotePath, ttl: 3000 });
     } catch (err) {
-      setNote({ ok: false, text: errText(err) });
+      if (props.entryId === entryId) setNote({ ok: false, text: errText(err) });
     } finally {
       setBusy(false);
     }
