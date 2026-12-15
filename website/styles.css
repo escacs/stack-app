@@ -279,6 +279,22 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .install__tabs [aria-selected="true"], .seg [aria-selected="true"], .stage__tabs [aria-selected="true"] {
   color: var(--fg); background: var(--bg-card); box-shadow: 0 0 0 1px var(--border-strong);
 }
+/* Sliding pill: main.js inserts one .tab-pill per tablist and adds .has-pill.
+   Without JS the selected tab keeps its own background (rule above). */
+.install__tabs, .stage__tabs, .seg { position: relative; }
+.has-pill > [role="tab"] { z-index: 1; }
+.has-pill > [aria-selected="true"] { background: transparent; box-shadow: none; }
+.tab-pill {
+  position: absolute; top: 0; left: 0; z-index: 0;
+  width: 0; height: 0;
+  border-radius: var(--r-ctl);
+  background: var(--bg-card); box-shadow: 0 0 0 1px var(--border-strong);
+  pointer-events: none;
+  will-change: transform;
+}
+.pill-ready > .tab-pill {
+  transition: transform 220ms cubic-bezier(.23, 1, .32, 1), width 220ms cubic-bezier(.23, 1, .32, 1), height 220ms cubic-bezier(.23, 1, .32, 1);
+}
 .install__body {
   display: flex; align-items: center; gap: 8px;
   min-height: 48px; padding: 0 6px 0 16px;
@@ -330,16 +346,88 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   background: #fafafa;
   box-shadow: var(--stage-ring);
 }
+/* Crossfade: the outgoing panel only fades; its transform resets after the fade.
+   The incoming panel fades in while it settles from 4px low and 98.8% scale. */
 .stage__panel {
   position: absolute; inset: 0;
   opacity: 0; visibility: hidden;
-  transition: opacity 220ms var(--ease-out), visibility 0s linear 220ms;
+  transform: translate3d(0, 4px, 0) scale(.988);
+  transition: opacity 180ms ease-out, transform 0s linear 180ms, visibility 0s linear 180ms;
 }
-.stage__panel.is-active { opacity: 1; visibility: visible; transition: opacity 220ms var(--ease-out), visibility 0s; }
+.stage__panel.is-active {
+  opacity: 1; visibility: visible; transform: none;
+  transition: opacity 180ms ease-out, transform 180ms ease-out, visibility 0s;
+}
 .stage__panel img {
   max-width: none; width: calc(100% + 4px); height: calc(100% + 4px);
   margin: -2px; object-fit: cover; object-position: center top;
 }
+
+/* Expand control: shown by main.js once the lightbox is wired. */
+.stage__zoom {
+  position: absolute; top: 12px; right: 12px; z-index: 2;
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border-radius: var(--r-ctl);
+  color: #fafafa; background: rgb(17 17 19 / .72);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .12), 0 4px 12px -4px rgb(0 0 0 / .4);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  opacity: .88;
+  transition: opacity 180ms ease, transform 160ms var(--ease-out), background-color 160ms ease;
+}
+.stage__zoom[hidden] { display: none; }
+.stage__zoom svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.stage__zoom:hover { background: rgb(17 17 19 / .88); }
+.stage__zoom:active { transform: scale(.94); }
+@media (hover: hover) and (pointer: fine) {
+  .stage__frame.is-zoomable { cursor: zoom-in; }
+  .stage__zoom { opacity: 0; }
+  .stage__frame:hover .stage__zoom, .stage__zoom:focus-visible { opacity: 1; }
+}
+/* Hover zoom on the visible screenshot; the frame's overflow clips it. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .stage__panel img { transition: transform 520ms cubic-bezier(.23, 1, .32, 1); }
+  .stage__frame:hover .stage__panel.is-active img { transform: scale(1.015); }
+}
+
+/* ---------- Lightbox (native <dialog>, FLIP zoom in main.js) ---------- */
+.lb {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: transparent; color: var(--fg);
+  overflow: hidden; overscroll-behavior: contain;
+}
+.lb[open] { display: grid; place-items: center; }
+.lb::backdrop { background: transparent; }
+.lb__scrim {
+  position: absolute; inset: 0;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  cursor: zoom-out;
+}
+.lb__fig { position: relative; margin: 0; display: grid; justify-items: center; gap: 14px; padding: 16px; }
+.lb__img {
+  width: min(92vw, 134dvh, 1600px); height: auto; aspect-ratio: 2560 / 1600;
+  max-width: none;
+  border-radius: var(--r-card);
+  background: #fafafa;
+  box-shadow: var(--stage-ring);
+  transform-origin: 0 0;
+  object-fit: cover; object-position: center top;
+}
+.lb__bar { display: flex; align-items: center; gap: 10px; }
+.lb__cap { min-width: 168px; text-align: center; font-size: 13px; font-weight: 500; color: var(--fg); }
+.lb__count { margin-left: 6px; font: 500 12px/1 var(--font-mono); color: var(--fg-dim); font-variant-numeric: tabular-nums; }
+.lb__btn {
+  width: 36px; height: 36px; display: inline-grid; place-items: center;
+  border-radius: var(--r-ctl); color: var(--fg-muted);
+  background: var(--bg-elev); box-shadow: 0 0 0 1px var(--border-strong);
+  transition: color 160ms ease, background-color 160ms ease, transform 140ms var(--ease-out);
+}
+.lb__btn:hover { color: var(--fg); background: var(--fill-hover); }
+.lb__btn:active { transform: scale(.94); }
+.lb__btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lb__close { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px; }
+html.lb-open { overflow: hidden; scrollbar-gutter: stable; }
 
 /* ---------- Sections ---------- */
 .section { padding: var(--sec) 0; border-top: 1px solid var(--border); }
@@ -401,6 +489,7 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .term__title { font: 500 12px/1 var(--font-mono); color: var(--fg-dim); padding-right: 6px; white-space: nowrap; }
 .term__body { height: 340px; position: relative; }
 .term__panel {
+  position: absolute; inset: 0;   /* stacked so Human / --json can crossfade */
   margin: 0; height: 100%; overflow: auto; padding: 16px 18px;
   font-size: 12.5px; line-height: 1.7; white-space: pre; color: var(--fg);
   scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
@@ -477,14 +566,116 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .closer p { font-size: 18px; line-height: 1.55; max-width: 520px; margin: 18px auto 32px; color: var(--fg-muted); }
 .btn-row--center { justify-content: center; gap: 12px; }
 
-/* ---------- Footer (FOOT-1) ---------- */
-.footer { border-top: 1px solid var(--border); padding: 32px 0 calc(32px + env(safe-area-inset-bottom)); }
-.footer__row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px 24px; }
-.footer__legal { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--fg-dim); }
-.footer__mark { width: 18px; height: 18px; fill: var(--fg-muted); }
-.footer__nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
-.footer__nav a { font-size: 13px; color: var(--fg-dim); min-height: 32px; display: inline-flex; align-items: center; transition: color 160ms ease; }
-.footer__nav a:hover { color: var(--fg); }
+/* ---------- Specular sheen (main.js adds .fx-sheen + .is-lit on fine pointers) ----------
+   ::after  = soft surface light, painted under content (z -1 inside an isolated box).
+   ::before = 1px masked ring that brightens the hairline edge near the cursor.
+   Peak sheen keeps --fg-dim text above 5.3:1 in both themes. */
+.fx-sheen { position: relative; isolation: isolate; --sheen: rgb(var(--ink) / .05); --sheen-ring: rgb(var(--ink) / .3); --sheen-r: 260px; }
+:root[data-theme="light"] .fx-sheen { --sheen: rgb(var(--ink) / .03); --sheen-ring: rgb(var(--ink) / .24); }
+.strip > li.fx-sheen { --sheen-r: 220px; }
+.fx-sheen::after, .fx-sheen::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  opacity: 0; transition: opacity 260ms ease;
+}
+.fx-sheen::after {
+  z-index: -1;
+  background: radial-gradient(circle var(--sheen-r) at var(--mx, 50%) var(--my, 50%), var(--sheen), transparent 70%);
+}
+.fx-sheen::before {
+  z-index: 2; padding: 1px;
+  background: radial-gradient(circle calc(var(--sheen-r) * .8) at var(--mx, 50%) var(--my, 50%), var(--sheen-ring), transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.is-lit.fx-sheen::after, .is-lit.fx-sheen::before,
+.is-lit .fx-sheen::after, .is-lit .fx-sheen::before { opacity: 1; }
+
+/* ---------- Footer (FOOT-1, architectural) ---------- */
+.footer {
+  --seam-hi: rgb(255 255 255 / .05);
+  position: relative;
+  border-top: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--seam-hi);           /* etched double hairline */
+  background: var(--bg);
+  padding: 72px 0 calc(28px + env(safe-area-inset-bottom));
+}
+:root[data-theme="light"] .footer { --seam-hi: rgb(255 255 255 / .95); }
+.footer__grid {
+  display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  gap: 48px 32px;
+}
+.footer__brand { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-width: 0; }
+.footer__brand .brand { margin-left: -2px; }
+.footer__desc { font-size: 14px; color: var(--fg-muted); max-width: 34ch; }
+.footer__pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.fpill {
+  font: 500 11.5px/1 var(--font-mono); color: var(--fg-muted);
+  height: 24px; padding: 0 8px; display: inline-flex; align-items: center;
+  border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border-strong);
+  font-variant-numeric: tabular-nums;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+.fpill:hover { color: var(--fg); background: var(--fill); }
+.cmd-pill {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  min-height: 36px; padding: 0 6px 0 12px; margin-top: 4px;
+  border-radius: var(--r-ctl);
+  background: var(--fill); box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 12.5px; color: var(--fg);
+  transition: background-color 160ms ease, box-shadow 160ms ease, transform 140ms var(--ease-out);
+}
+.cmd-pill:hover { background: var(--fill-hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.cmd-pill:active { transform: scale(.98); }
+.cmd-pill code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-pill__p { font-family: var(--font-mono); color: var(--fg-dim); }
+.cmd-pill__icon { display: grid; width: 24px; height: 24px; place-items: center; color: var(--fg-dim); }
+.cmd-pill__icon svg {
+  grid-area: 1 / 1; width: 14px; height: 14px;
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+.cmd-pill .i-check { opacity: 0; transform: scale(.6); }
+.cmd-pill.is-done .i-copy { opacity: 0; transform: scale(.6); }
+.cmd-pill.is-done .i-check { opacity: 1; transform: none; }
+.cmd-pill.is-done .cmd-pill__icon { color: var(--fg); }
+
+.footer__h { font-size: 13px; font-weight: 500; letter-spacing: -0.005em; color: var(--fg); margin-bottom: 12px; }
+.footer__col ul { display: grid; gap: 2px; }
+.footer__col a {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 32px;
+  font-size: 14px; color: var(--fg-dim);
+  transition: color 160ms ease;
+}
+.footer__col a:hover { color: var(--fg); }
+.footer__col a code { font-size: 12.5px; }
+.footer__col .ext { font-size: 11px; opacity: .7; display: inline-block; transition: transform 180ms var(--ease-out), opacity 160ms ease; }
+.footer__col a:hover .ext { opacity: 1; transform: translate(1px, -1px); }
+
+/* Monumental outlined wordmark. Base = static etched outline; lit = same glyphs
+   in full ink, revealed only inside a pointer-following radial mask. */
+.footer__wordmark {
+  position: relative; margin-top: 72px;
+  aspect-ratio: 4903 / 1545;
+  --fx: 50%; --fy: 50%;
+  user-select: none;
+}
+.wm { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; display: block; }
+.wm--base { fill: transparent; stroke: var(--border-strong); stroke-width: 1.25; }
+.wm--lit {
+  fill: rgb(var(--ink) / .045); stroke: rgb(var(--ink) / .9); stroke-width: 1.25;
+  opacity: 0; transition: opacity 420ms ease;
+  -webkit-mask-image: radial-gradient(circle 300px at var(--fx) var(--fy), #000 0%, rgb(0 0 0 / .35) 45%, transparent 100%);
+          mask-image: radial-gradient(circle 300px at var(--fx) var(--fy), #000 0%, rgb(0 0 0 / .35) 45%, transparent 100%);
+}
+.footer__wordmark.is-lit .wm--lit { opacity: 1; }
+
+.footer__meta {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 24px;
+  margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border);
+  font-size: 12.5px; color: var(--fg-dim);
+}
+.footer__platforms { font-family: var(--font-mono); font-size: 12px; }
 
 /* ---------- Motion: the one load moment ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
@@ -501,6 +692,9 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 }
 @media (max-width: 960px) {
   :root { --sec: 72px; --sec-lg: 88px; }
+  .footer__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 32px; }
+  .footer { padding-top: 56px; }
+  .footer__wordmark { margin-top: 56px; }
 }
 @media (max-width: 720px) {
   :root { --gutter: 16px; --sec: 56px; --sec-lg: 72px; --header-h: 56px; }
@@ -518,7 +712,13 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   .term__body { height: 300px; }
   .term__panel { font-size: 11.5px; padding: 14px; }
   .flow td { padding-left: 8px; }
-  .footer__row { flex-direction: column; align-items: flex-start; }
+  .footer__meta { flex-direction: column; align-items: flex-start; }
+  .lb__fig { padding: 12px; }
+  .stage__zoom { top: 8px; right: 8px; }
+}
+@media (max-width: 560px) {
+  .footer__grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .footer__wordmark { margin-top: 40px; }
 }
 @media (max-width: 420px) {
   .chip { display: none; }
@@ -532,7 +732,10 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   .pr__btn { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; }
 }
 @media (pointer: coarse) {
-  .nav__links a, .footer__nav a { min-height: 44px; }
+  .nav__links a, .footer__col a { min-height: 44px; }
+  .cmd-pill, .lb__btn { min-height: 44px; }
+  .lb__btn { width: 44px; height: 44px; }
+  .stage__zoom { width: 40px; height: 40px; }
   .icon-btn, .menu-btn { min-width: 44px; height: 44px; }
   .install__tabs [role="tab"], .seg [role="tab"], .stage__tabs [role="tab"] { min-height: 44px; }
   .copy { height: 44px; }
@@ -543,10 +746,20 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   html { scroll-behavior: auto; }
   [data-rise] { animation: none; }
   .sheet { animation: none; }
-  .stage__panel, .stage__panel.is-active { transition: none; }
+  .stage__panel, .stage__panel.is-active { transition: none; transform: none; }
+  .tab-pill { will-change: auto; }
+  .wm--lit { display: none; }
   *, *::before, *::after { transition-duration: 0.01ms !important; }
+}
+/* Touch: no pointer-following light; the wordmark stays a static etched outline. */
+@media (hover: none), (pointer: coarse) {
+  .wm--lit { display: none; }
+  .fx-sheen::before, .fx-sheen::after { display: none; }
 }
 @media (forced-colors: active) {
   .install__tabs [aria-selected="true"], .seg [aria-selected="true"], .stage__tabs [aria-selected="true"] { outline: 2px solid CanvasText; }
   .btn--primary { border: 1px solid CanvasText; }
+  .tab-pill, .wm--lit, .fx-sheen::before, .fx-sheen::after { display: none; }
+  .wm--base { stroke: CanvasText; }
+  .lb__scrim { background: Canvas; }
 }

@@ -1,7 +1,13 @@
-// Stack landing: theme, install tabs + copy, screenshot stage, terminal format switch, mobile menu.
+// Stack landing: theme, install tabs + copy, screenshot stage + lightbox, terminal format switch,
+// sliding tab pill, pointer sheen, footer wordmark light, mobile menu.
 (function () {
   'use strict';
   var doc = document.documentElement;
+  var mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var mqFine = window.matchMedia('(hover: hover) and (pointer: fine)');
+  function motionOK() { return !mqReduce.matches && !doc.hasAttribute('data-reduce-motion'); }
+  function pointerFxOK() { return mqFine.matches && motionOK(); }
+  var EASE = 'cubic-bezier(.23, 1, .32, 1)';
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
@@ -31,9 +37,52 @@
     });
   }
 
+  /* ---------- Sliding pill: one absolutely positioned indicator per tablist ----------
+     Reads offset* (unaffected by ancestor transforms such as the load rise), writes
+     transform + width. Resize-driven moves snap; selection-driven moves glide. */
+  function slidingPill(list) {
+    var pill = document.createElement('span');
+    pill.className = 'tab-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    list.insertBefore(pill, list.firstChild);
+    list.classList.add('has-pill');
+    var last = '';
+    function place(animate) {
+      var t = list.querySelector('[aria-selected="true"]');
+      if (!t || !t.offsetWidth) return;
+      var key = t.offsetLeft + ',' + t.offsetTop + ',' + t.offsetWidth + ',' + t.offsetHeight;
+      if (key === last) return;
+      last = key;
+      if (!animate) list.classList.remove('pill-ready');
+      pill.style.width = t.offsetWidth + 'px';
+      pill.style.height = t.offsetHeight + 'px';
+      pill.style.transform = 'translate3d(' + t.offsetLeft + 'px,' + t.offsetTop + 'px,0)';
+      if (!animate) {
+        void pill.offsetWidth; // commit the snapped position before transitions return
+        requestAnimationFrame(function () { list.classList.add('pill-ready'); });
+      }
+    }
+    var queued = 0;
+    function snap() {
+      if (queued) return;
+      queued = requestAnimationFrame(function () { queued = 0; place(false); });
+    }
+    if ('ResizeObserver' in window) {
+      var ro = new ResizeObserver(snap);
+      ro.observe(list);
+      list.querySelectorAll('[role="tab"]').forEach(function (t) { ro.observe(t); });
+    } else {
+      window.addEventListener('resize', snap, { passive: true });
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(snap);
+    return { place: place };
+  }
+
   /* ---------- Generic tablist: roving tabindex + arrow keys ---------- */
   function tablist(list, onSelect) {
     var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    var pill = slidingPill(list);
+    pill.place(false);
     function select(tab, focus) {
       tabs.forEach(function (t) {
         var on = t === tab;
@@ -41,6 +90,7 @@
         t.tabIndex = on ? 0 : -1;
       });
       if (focus) tab.focus();
+      pill.place(list.classList.contains('pill-ready'));
       onSelect(tab);
     }
     tabs.forEach(function (tab, i) {
@@ -91,6 +141,24 @@
       finally { document.body.removeChild(ta); }
     });
   }
+  // Footer command pill: same clipboard path, its own check-mark state.
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    var timer;
+    btn.addEventListener('click', function () {
+      copyText(btn.getAttribute('data-copy')).then(function () {
+        btn.classList.add('is-done');
+        if (copyStatus) copyStatus.textContent = 'Command copied to clipboard';
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          btn.classList.remove('is-done');
+          if (copyStatus) copyStatus.textContent = '';
+        }, 1500);
+      }, function () {
+        if (copyStatus) copyStatus.textContent = 'Copy failed. Select the command and copy it manually.';
+      });
+    });
+  });
+
   var copyTimer;
   if (copyBtn) {
     copyBtn.addEventListener('click', function () {
@@ -125,17 +193,173 @@
     else setTimeout(warm, 2000);
   }
 
-  /* ---------- Terminal: Human vs --json ---------- */
+  /* ---------- Lightbox: click-to-zoom inspection of the 4 screens ---------- */
+  var lb = document.getElementById('lightbox');
+  var frame = document.querySelector('.stage__frame');
+  var zoomBtn = document.getElementById('stage-zoom');
+  if (lb && frame && stageTabs && typeof lb.showModal === 'function') {
+    var lbImg = document.getElementById('lb-img');
+    var lbTitle = document.getElementById('lb-title');
+    var lbCount = document.getElementById('lb-count');
+    var lbScrim = lb.querySelector('.lb__scrim');
+    var lbChrome = [lb.querySelector('.lb__bar'), lb.querySelector('.lb__close')];
+    var panels = st.tabs.map(function (t) { return document.getElementById(t.getAttribute('aria-controls')); });
+    var lbIdx = 0, closing = false;
+
+    var hiSrc = function (panel) {
+      var src = panel.querySelector('source');
+      var m = src && /(\S+)\s+2560w/.exec(src.getAttribute('srcset') || '');
+      return m ? new URL(m[1], document.baseURI).href : '';
+    };
+    var show = function (i, animate) {
+      lbIdx = (i + panels.length) % panels.length;
+      var pimg = panels[lbIdx].querySelector('img');
+      // Paint the already-decoded stage image first, then upgrade to the 2560px source.
+      lbImg.src = (pimg.complete && pimg.currentSrc) || pimg.currentSrc || pimg.src;
+      lbImg.alt = pimg.alt;
+      lbTitle.textContent = st.tabs[lbIdx].textContent;
+      lbCount.textContent = (lbIdx + 1) + ' / ' + panels.length;
+      var hi = hiSrc(panels[lbIdx]), want = lbIdx;
+      if (hi && lbImg.src !== hi) {
+        var pre = new Image();
+        pre.decoding = 'async';
+        pre.onload = function () { if (lbIdx === want && lb.open) lbImg.src = hi; };
+        pre.src = hi;
+      }
+      if (animate && motionOK()) {
+        lbImg.animate([
+          { opacity: 0, transform: 'translate3d(0,4px,0) scale(.988)', transformOrigin: '50% 50%' },
+          { opacity: 1, transform: 'none', transformOrigin: '50% 50%' }
+        ], { duration: 180, easing: 'ease-out' });
+      }
+    };
+    // FLIP: transform that maps the lightbox image box onto the stage frame box.
+    var flip = function () {
+      var a = frame.getBoundingClientRect(), b = lbImg.getBoundingClientRect();
+      return 'translate3d(' + (a.left - b.left) + 'px,' + (a.top - b.top) + 'px,0) scale(' +
+        (a.width / b.width) + ',' + (a.height / b.height) + ')';
+    };
+    var fade = function (els, from, to, dur, delay) {
+      els.forEach(function (el) {
+        el.animate([{ opacity: from }, { opacity: to }], { duration: dur, delay: delay || 0, easing: 'ease-out', fill: 'both' });
+      });
+    };
+    var cancelAll = function () {
+      [lbImg, lbScrim].concat(lbChrome).forEach(function (el) {
+        el.getAnimations().forEach(function (an) { an.cancel(); });
+      });
+    };
+    var finish = function () {
+      cancelAll();
+      closing = false;
+      doc.classList.remove('lb-open');
+      if (lb.open) lb.close();
+    };
+    var openLB = function () {
+      if (lb.open) return;
+      var cur = st.tabs.findIndex(function (t) { return t.getAttribute('aria-selected') === 'true'; });
+      closing = false;
+      show(Math.max(cur, 0), false);
+      doc.classList.add('lb-open');
+      lb.showModal();
+      if (!motionOK()) return;
+      lbImg.animate([{ transform: flip() }, { transform: 'none' }], { duration: 340, easing: EASE });
+      fade([lbScrim], 0, 1, 240);
+      fade(lbChrome, 0, 1, 200, 120);
+    };
+    var closeLB = function () {
+      if (!lb.open || closing) return;
+      closing = true;
+      // Leave the stage on the screen the user was inspecting.
+      if (st.tabs[lbIdx].getAttribute('aria-selected') !== 'true') st.select(st.tabs[lbIdx], false);
+      if (!motionOK()) { finish(); return; }
+      cancelAll();
+      var target = flip();
+      var an = lbImg.animate([{ transform: 'none' }, { transform: target }], { duration: 280, easing: EASE, fill: 'forwards' });
+      fade([lbScrim], 1, 0, 240);
+      fade(lbChrome, 1, 0, 120);
+      an.onfinish = finish;
+    };
+
+    zoomBtn.hidden = false;
+    frame.classList.add('is-zoomable');
+    zoomBtn.addEventListener('click', openLB);
+    frame.addEventListener('click', function (e) { if (!e.target.closest('.stage__zoom')) openLB(); });
+    lb.addEventListener('click', function (e) { if (e.target.closest('[data-lb-close]')) closeLB(); });
+    lbImg.addEventListener('click', closeLB);
+    document.getElementById('lb-prev').addEventListener('click', function () { show(lbIdx - 1, true); });
+    document.getElementById('lb-next').addEventListener('click', function () { show(lbIdx + 1, true); });
+    lb.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); show(lbIdx + 1, true); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); show(lbIdx - 1, true); }
+    });
+    lb.addEventListener('cancel', function (e) { e.preventDefault(); closeLB(); }); // Escape
+    lb.addEventListener('close', function () { closing = false; doc.classList.remove('lb-open'); cancelAll(); });
+  }
+
+  /* ---------- Terminal: Human vs --json (stacked panels, crossfade) ---------- */
   var seg = document.querySelector('.seg');
   var termTitle = document.getElementById('term-title');
   if (seg) {
+    var swapPanels = function (from, to) {
+      if (!to || from === to) return;
+      [from, to].forEach(function (el) { el && el.getAnimations().forEach(function (an) { an.cancel(); }); });
+      to.hidden = false;
+      if (!from) return;
+      if (!motionOK()) { from.hidden = true; return; }
+      to.animate([
+        { opacity: 0, transform: 'translate3d(0,4px,0) scale(.988)' },
+        { opacity: 1, transform: 'none' }
+      ], { duration: 180, easing: 'ease-out' });
+      var out = from.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
+      out.onfinish = function () { from.hidden = true; out.cancel(); };
+    };
+    var termShown = null;
     var tt = tablist(seg, function (tab) {
-      tt && tt.tabs.forEach(function (t) {
-        document.getElementById(t.getAttribute('aria-controls')).hidden = t !== tab;
-      });
+      var next = document.getElementById(tab.getAttribute('aria-controls'));
+      if (!termShown) termShown = seg.closest('.term').querySelector('.term__panel:not([hidden])');
+      swapPanels(termShown, next);
+      termShown = next;
       termTitle.textContent = tab.id === 'tt-json' ? '$ stack list --json' : '$ stack list';
     });
   }
+
+  /* ---------- Pointer-tracked light: card sheen + footer wordmark ----------
+     pointermove only stores numbers; one rAF per frame reads rects, then writes vars. */
+  function spotlight(group, targets, xVar, yVar) {
+    var px = 0, py = 0, raf = 0, inside = false;
+    function frameFn() {
+      raf = 0;
+      if (!inside) return;
+      var rects = targets.map(function (t) { return t.getBoundingClientRect(); });
+      targets.forEach(function (t, i) {
+        t.style.setProperty(xVar, (px - rects[i].left).toFixed(1) + 'px');
+        t.style.setProperty(yVar, (py - rects[i].top).toFixed(1) + 'px');
+      });
+      group.classList.add('is-lit');
+    }
+    group.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'mouse' || !pointerFxOK()) return;
+      px = e.clientX; py = e.clientY; inside = true;
+      if (!raf) raf = requestAnimationFrame(frameFn);
+    }, { passive: true });
+    group.addEventListener('pointerleave', function () {
+      inside = false;
+      group.classList.remove('is-lit');
+    }, { passive: true });
+  }
+  var strip = document.querySelector('.strip');
+  if (strip) {
+    var cells = Array.prototype.slice.call(strip.children);
+    cells.forEach(function (c) { c.classList.add('fx-sheen'); });
+    spotlight(strip, cells, '--mx', '--my');
+  }
+  document.querySelectorAll('.cmds, .diff, .term').forEach(function (card) {
+    card.classList.add('fx-sheen');
+    spotlight(card, [card], '--mx', '--my');
+  });
+  var wordmark = document.querySelector('.footer__wordmark');
+  if (wordmark) spotlight(wordmark, [wordmark], '--fx', '--fy');
 
   /* ---------- Closer "Install the CLI" focuses the install bar ---------- */
   var focusInstall = document.querySelector('[data-focus-install]');
