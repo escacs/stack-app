@@ -1,7 +1,7 @@
 // Thin-stroke outline icons (lucide paths, 24px grid) for the alabaster
 // chrome. One component, a name → path-set table; icons are decorative
 // (aria-hidden), the control that holds them carries the label.
-import { For, type JSX } from 'solid-js';
+import type { JSX } from 'solid-js';
 
 const PATHS = {
   search: ['M11 3a8 8 0 1 0 0 16a8 8 0 0 0 0-16z', 'm21 21-4.3-4.3'],
@@ -50,9 +50,33 @@ const PATHS = {
   arrowRight: ['M5 12h14', 'm12 5 7 7-7 7'],
   trash: ['M3 6h18', 'M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6'],
   edit: ['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'],
+  chevronRight: ['M9 6l6 6-6 6'],
+  moreHorizontal: ['M12 12h.01', 'M19 12h.01', 'M5 12h.01'],
+  copy: ['M8 8h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+/**
+ * Convert a standalone path starting with relative `m x y ...` into absolute
+ * `M x y l...` so concatenating multiple subpaths into one `<path d>` never
+ * offsets subsequent subpaths relative to the previous subpath's end point.
+ */
+function toAbsoluteSubpath(d: string): string {
+  const m = /^m\s*(-?(?:\d+\.?\d*|\.\d+))(?:\s*,?\s*|\s*)(-?(?:\d+\.?\d*|\.\d+))(.*)$/.exec(d);
+  if (!m) return d;
+  const [, x, y, rawRest] = m;
+  const rest = rawRest.trimStart();
+  if (!rest) return `M${x} ${y}`;
+  return /^[0-9.+-]/.test(rest) ? `M${x} ${y}l${rest}` : `M${x} ${y}${rest}`;
+}
+
+const COMBINED: Record<IconName, string> = Object.fromEntries(
+  (Object.entries(PATHS) as [IconName, readonly string[]][]).map(([k, list]) => [
+    k,
+    list.map(toAbsoluteSubpath).join(' '),
+  ]),
+) as Record<IconName, string>;
 
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (
@@ -68,7 +92,7 @@ export function Icon(props: { name: IconName; size?: number; class?: string }): 
       stroke-linejoin="round"
       aria-hidden="true"
     >
-      <For each={PATHS[props.name]}>{(d) => <path d={d} />}</For>
+      <path d={COMBINED[props.name]} />
     </svg>
   );
 }

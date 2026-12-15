@@ -1,11 +1,11 @@
-// The Browse preview pane: the entry card (breadcrumb, title, description,
-// Overview / Files tabs, facts, the entry doc excerpt) with the T3 tray pinned
-// to the bottom and Preview plan / Import (plus Push to remote, once a
-// remote project is saved) top right. It follows the list
-// cursor without navigating. An import plan, when one is open, replaces the
-// facts under the header (single entry) or the whole card (batch).
+// Browse right-hand inspector: entry header with one consolidated `Import ▾`
+// split menu (holding Import, Send to T3 thread, and Push to remote), underline
+// Overview / Files tabs, compact two-column KeyValue facts, and the memoized
+// entry doc or file viewer. Import plans always open in a dialog; the pinned
+// bottom T3 tray is replaced by the `Send to T3 thread…` modal.
 import type { JSX } from 'solid-js';
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { errText, stackRun, type AppConfig } from '../bridge';
 import { fmtBytes, pluralOf, rowState } from '../parse';
 import {
@@ -23,7 +23,12 @@ import { createAnswerCache, previewCache, previewKey, type CatalogIndex } from '
 import { config, lock } from '../store';
 import { fileCountLabel } from '../plan';
 import { visibleTags } from '../tags';
-import { Alert, Button, CliErr, Empty, LinkButton } from '../ui';
+import { remotesOf } from '../remotes';
+import { t3Info } from '../t3';
+import { useAction } from '../actions';
+import { Modal } from '../dialog';
+import { pushToast } from '../toast';
+import { Alert, Button, CliErr, Empty, IconButton, LinkButton } from '../ui';
 import { LABEL } from '../vocab';
 import { Icon } from '../icons';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
@@ -78,15 +83,13 @@ export function EntryPreview(props: {
   /** Another operation is running. */
   busy: boolean;
   narrow: boolean;
-  /** Returns to the full-width list. */
+  /** Returns to the full-width list (narrow viewports). */
   onBack: () => void;
-  /** Close the detail (returns to the list). */
+  /** Close the inspector pane. */
   onClose: () => void;
   onPlan: (e: JsonEntry) => void;
   onImported: () => void;
   onTagClick?: (tag: string) => void;
-  /** The open plan for this entry, shown under the header. */
-  entryPlan: JSX.Element | null;
 }) {
   const [doc, setDoc] = createSignal<Doc | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -94,6 +97,11 @@ export function EntryPreview(props: {
   const [fileNote, setFileNote] = createSignal<string | null>(null);
   const [previews, setPreviews] = createSignal<{ path: string; url: string }[]>([]);
   const [tab, setTab] = createSignal<'overview' | 'files'>('overview');
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [t3ModalOpen, setT3ModalOpen] = createSignal(false);
+  const [remoteModalOpen, setRemoteModalOpen] = createSignal(false);
+  let menuWrap: HTMLDivElement | undefined;
+  let menuBtn: HTMLButtonElement | undefined;
   let docGen = 0;
   let bodyGen = 0;
   let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -102,6 +110,33 @@ export function EntryPreview(props: {
     clearTimeout(docTimer);
     clearTimeout(bodyTimer);
   });
+
+  // Close the Import ▾ split menu on outside clicks or Escape.
+  const closeMenu = (refocus = false): void => {
+    setMenuOpen(false);
+    if (refocus) menuBtn?.focus();
+  };
+  createEffect(() => {
+    if (!menuOpen()) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      const t = ev.target as Node;
+      if (!menuWrap?.contains(t)) closeMenu(false);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMenu(true);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKey, true);
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKey, true);
+    });
+  });
+
   // When each kind of fetch was last asked for: a second ask this soon means the cursor is moving.
   const lastAsk = { doc: 0, body: 0 };
   const rapid = (k: 'doc' | 'body'): boolean => {
@@ -114,8 +149,11 @@ export function EntryPreview(props: {
   const id = () => props.entry?.id ?? '';
   const e = () => props.entry;
   const locked = createMemo(() => lock().rows.find((r) => r.id === id()) ?? null);
-  const citedBy = (): string[] => props.index.citedBy.get(id()) ?? [];
-  const linked = (ids: string[] | undefined): string[] => (ids ?? []).filter((x) => props.index.byId.has(x));
+  const citedBy = createMemo((): string[] => props.index.citedBy.get(id()) ?? []);
+  const requires = createMemo((): string[] => (e()?.requires ?? []).filter((x) => props.index.byId.has(x)));
+  const related = createMemo((): string[] => (e()?.related ?? []).filter((x) => props.index.byId.has(x)));
+  const totalSize = createMemo(() => doc()?.files.reduce((a, f) => a + f.size, 0) ?? 0);
+  const remotes = createMemo(() => remotesOf(config()));
   const bodyPath = createMemo(() => props.file ?? e()?.doc.slice(id().length + 1) ?? null);
   const upstream = createMemo(() => {
     const s = doc()?.manifest['source'];
@@ -134,7 +172,30 @@ export function EntryPreview(props: {
     return f && d && !d.files.some((x) => x.path === f) ? f : null;
   };
 
-  createEffect(on([id, () => props.file], ([, f]) => setTab(f ? 'files' : 'overview')));
+  // Keep the command palette "Send to T3 thread" action live while an entry is open.
+  useAction('send-thread', {
+    title: () => (e() ? `Send ${e().name ?? e().id} to T3 thread` : null),
+    run: () => setT3ModalOpen(true),
+    reason: () => {
+      if (!doc()?.committed) return 'Entry is not in the stack';
+      return t3Info()?.t3Available ? null : 'T3 Code is not available';
+    },
+  });
+
+  createEffect(
+    on([id, () => props.file], ([, f]) => {
+      setTab(f ? 'files' : 'overview');
+      setMenuOpen(false);
+    }),
+  );
+
+  // Close entry-scoped dialogs when switching to another entry.
+  createEffect(
+    on(id, () => {
+      setT3ModalOpen(false);
+      setRemoteModalOpen(false);
+    }, { defer: true }),
+  );
 
   // The doc and its image previews: only for this id and source, never for config edits.
   // A doc already read shows at once; a cursor walking the list with the detail
@@ -205,245 +266,438 @@ export function EntryPreview(props: {
     }),
   );
 
-  const factsRow = (label: string, body: JSX.Element, wide = false) => (
-    <div class={`fact${wide ? ' fact--wide' : ''}`}>
-      <div class="fact__label">{label}</div>
-      <div class="fact__value">{body}</div>
+  const kvRow = (label: string, body: JSX.Element) => (
+    <div class="epv__kv-row">
+      <dt class="epv__kv-k">{label}</dt>
+      <dd class="epv__kv-v">{body}</dd>
     </div>
   );
+
+  const copyId = async (): Promise<void> => {
+    const text = id();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast({ tone: 'success', title: 'Copied entry ID', description: text, ttl: 2500 });
+    } catch {
+      pushToast({ tone: 'info', title: 'Entry ID', description: text, ttl: 4000 });
+    }
+  };
 
   const fileView = (b: FileBody) => (
     <FileView body={b} entries={props.entries} entryId={id()} entryHref={props.entryHref} fileHref={props.fileHref} />
   );
 
+  const available = () => !locked() && (doc()?.committed ?? e()?.committed ?? false);
+  const committed = () => doc()?.committed ?? e()?.committed ?? false;
+  const projectHref = () => href(props.scenario, 'project', ...id().split('/'));
+
   return (
     <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details">
+      <header class="epv__top">
+        <div class="epv__top-bar">
+          <Show
+            when={props.narrow}
+            fallback={
+              <a class="epv__crumb" href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>
+                {pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}
+              </a>
+            }
+          >
+            <button type="button" class="epv__back" title="Back to list (Esc)" onClick={() => props.onBack()}>
+              <Icon name="chevronDown" size={14} class="epv__back-icon" /> Back
+            </button>
+          </Show>
+          <div class="epv__top-acts">
+            <div class="epv__split" ref={menuWrap}>
+              <Show
+                when={available()}
+                fallback={
+                  <Show
+                    when={locked()}
+                    fallback={
+                      <Button size="sm" variant="raised" disabled title="Not committed in the stack checkout">
+                        Not in stack
+                      </Button>
+                    }
+                  >
+                    {(l) => (
+                      <LinkButton
+                        size="sm"
+                        variant="obsidian"
+                        class="epv__split-main"
+                        href={projectHref()}
+                        title={`Imported at ${destLabel(l().path)}`}
+                      >
+                        <Icon name="check" size={13} />
+                        {rowState(l()) === 'update' ? 'Update in project' : 'Open in project'}
+                      </LinkButton>
+                    )}
+                  </Show>
+                }
+              >
+                <Button
+                  size="sm"
+                  variant="obsidian"
+                  class="epv__split-main"
+                  disabled={props.busy}
+                  title="Preview the import plan and choose where files land (i)"
+                  onClick={() => props.onPlan(e())}
+                >
+                  {props.busy ? 'Working…' : LABEL.importAction}
+                </Button>
+              </Show>
+              <button
+                type="button"
+                ref={menuBtn}
+                class="sa-button sa-button--obsidian sa-button--sm epv__split-caret"
+                aria-label="More import actions"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen()}
+                disabled={props.busy}
+                title="Import, send to T3 thread, or push to remote"
+                onClick={() => setMenuOpen((o) => !o)}
+              >
+                <Icon name="chevronDown" size={12} />
+              </button>
+              <Show when={menuOpen()}>
+                <div class="epv__menu" role="menu" aria-label="Entry actions">
+                  <Show
+                    when={available()}
+                    fallback={
+                      <Show when={locked()}>
+                        <a
+                          class="epv__menuitem"
+                          role="menuitem"
+                          href={projectHref()}
+                          onClick={() => closeMenu(false)}
+                        >
+                          <Icon name="check" size={13} />
+                          <span>{rowState(locked()!) === 'update' ? 'Update in project' : 'Open in project'}</span>
+                        </a>
+                      </Show>
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="epv__menuitem"
+                      role="menuitem"
+                      disabled={props.busy}
+                      onClick={() => {
+                        closeMenu(false);
+                        props.onPlan(e());
+                      }}
+                    >
+                      <Icon name="download" size={13} />
+                      <span>Import into project…</span>
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class="epv__menuitem"
+                    role="menuitem"
+                    disabled={!committed() || props.busy}
+                    title={!committed() ? 'Commit this entry in the stack first' : 'Inject or import this entry into a T3 Code thread'}
+                    onClick={() => {
+                      closeMenu(false);
+                      setT3ModalOpen(true);
+                    }}
+                  >
+                    <Icon name="arrowUpRight" size={13} />
+                    <span>Send to T3 thread…</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="epv__menuitem"
+                    role="menuitem"
+                    disabled={!committed() || props.busy || remotes().length === 0}
+                    title={
+                      !committed()
+                        ? 'Commit this entry in the stack first'
+                        : remotes().length === 0
+                          ? 'Add a remote project in Settings to push entries'
+                          : 'Copy this entry’s files to a saved remote project over SSH'
+                    }
+                    onClick={() => {
+                      closeMenu(false);
+                      setRemoteModalOpen(true);
+                    }}
+                  >
+                    <Icon name="send" size={13} />
+                    <span>Push to remote…</span>
+                  </button>
+                  <div class="epv__menusep" role="separator" />
+                  <button
+                    type="button"
+                    class="epv__menuitem"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      void copyId();
+                    }}
+                  >
+                    <Icon name="copy" size={13} />
+                    <span>Copy entry ID</span>
+                  </button>
+                </div>
+              </Show>
+            </div>
+            <Show when={!props.narrow}>
+              <IconButton label="Close details (Esc)" variant="ghost" class="epv__closebtn" onClick={() => props.onClose()}>
+                <Icon name="x" size={14} />
+              </IconButton>
+            </Show>
+          </div>
+        </div>
+        <div class="epv__titleblock">
+          <h1 class="epv__title" id="stack-entry">
+            <Sprite kind={e()?.kind ?? ''} origin={e()?.origin ?? ''} />
+            <span class="epv__title-text">{e()?.name ?? id()}</span>
+            <Show when={e()?.status && e().status !== 'stable'}>
+              <Face status={e()?.status ?? ''} />
+            </Show>
+          </h1>
+          <Show when={e()?.summary}>
+            <p class="epv__summary">{e()?.summary}</p>
+          </Show>
+        </div>
+        <div class="epv__tabs" role="tablist" aria-label="Entry sections">
+          <button
+            type="button"
+            role="tab"
+            class="epv__tab"
+            aria-selected={!showFiles()}
+            data-active={!showFiles() ? '' : undefined}
+            onClick={() => setTab('overview')}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="epv__tab"
+            aria-selected={showFiles()}
+            data-active={showFiles() ? '' : undefined}
+            onClick={() => setTab('files')}
+          >
+            Files
+            <Show when={doc()}>
+              {(d) => <span class="epv__tab-n">{d().files.length}</span>}
+            </Show>
+          </button>
+        </div>
+      </header>
+
       <div class="epv__scroll">
         <div class="epv__inner">
-          <button type="button" class="epv__back" title="Back to list (Esc)" onClick={() => props.onBack()}>
-            <Icon name="chevronDown" size={14} class="epv__back-icon" /> Back to list
-          </button>
-        <Show when={e()}>
-          <Show when={true}>
-            <Show when={error()}>{(msg) => <CliErr text={msg()} />}</Show>
-            <Show when={!doc() && !error()}>
-              <div class="epv__loading" role="status" aria-label={`Loading ${e()?.name ?? 'entry'}`}>
-                <span class="skel skel--title" />
-                <span class="skel skel--line" />
-                <span class="skel skel--line skel--short" />
-              </div>
-            </Show>
-            <Show when={doc()}>
-              {(d) => {
-                const size = d().files.reduce((a, f) => a + f.size, 0);
-                const available = () => !locked() && d().committed;
-                return (
-                  <>
-                    <header class="doc-head epv__head">
-                      <div class="doc-head__main">
-                        <div class="doc-crumb">
-                          <a href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>{pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}</a>
-                        </div>
-                        <h1 class="doc-title" id="stack-entry">
-                          <Sprite kind={e()?.kind ?? ''} origin={e()?.origin ?? ''} />
-                          <span>{e()?.name ?? id()}</span>
-                          <Face status={e()?.status ?? ''} />
-                        </h1>
-                        <Show when={e()?.summary}>
-                          <p class="doc-lead">{e()?.summary}</p>
-                        </Show>
-                      </div>
-                      <div class="doc-actions">
-                        <Show when={true}>
-                            <Show
-                              when={available()}
-                              fallback={
-                                <Show when={locked()}>
-                                  {(l) => (
-                                    <LinkButton
-                                      class="epv__inproject"
-                                      href={href(props.scenario, 'project', ...id().split('/'))}
-                                      title={`Imported at ${destLabel(l().path)}`}
-                                    >
-                                      <Icon name="check" size={14} />
-                                      {rowState(l()) === 'update' ? 'Update available · Open in project' : 'Open in project'}
-                                    </LinkButton>
-                                  )}
-                                </Show>
-                              }
-                            >
-                              <Button
-                                variant="obsidian"
-                                disabled={props.busy}
-                                title="Preview the import plan and choose where files land"
-                                onClick={() => props.onPlan(e() as JsonEntry)}
-                              >
-                                {props.busy ? 'Working…' : LABEL.importAction}
-                              </Button>
-                            </Show>
-                        </Show>
-                        <RemotePush entryId={id()} disabled={props.busy} />
-                      </div>
-                      <Show when={!props.entryPlan}>
-                        <div class="sub-bar epv__subbar">
-                          <div class="sa-segmented-control sa-segmented-control--sub" role="group" aria-label="entry sections">
-                            <button type="button" class="sa-segmented-control__item" aria-pressed={!showFiles()} data-checked={!showFiles() ? '' : undefined} onClick={() => setTab('overview')}>
-                              Overview
-                            </button>
-                            <button type="button" class="sa-segmented-control__item" aria-pressed={showFiles()} data-checked={showFiles() ? '' : undefined} onClick={() => setTab('files')}>
-                              Files ({d().files.length})
-                            </button>
-                          </div>
-                        </div>
-                      </Show>
-                    </header>
-
-                    <Show when={!d().committed}>
-                      <Alert tone="error">Not in the stack, so it can't be imported</Alert>
-                    </Show>
-
-                    <Show
-                      when={!props.entryPlan}
-                      fallback={props.entryPlan}
-                    >
-                      <Show when={!showFiles()}>
-                        <div class="facts">
-                          <Show
-                            when={available()}
-                            fallback={<Show when={locked()}>{(l) => factsRow('Destination', <span class="fact__dest" title={l().path}>{destLabel(l().path)}</span>, true)}</Show>}
-                          >
-                            {factsRow('Destination', <span class="fact__dest" title="the import plan lets you pick another folder">{e() ? resolveDestination(e() as JsonEntry).label : ''}</span>, true)}
-                          </Show>
-                          <Show when={tags().length}>
-                            {factsRow(
-                              'Tags',
-                              <div class="chips">
-                                <For each={tags()}>
-                                  {(t) => (
-                                    <button
-                                      type="button"
-                                      class="chip-btn"
-                                      title={`Filter Browse by “${t}”`}
-                                      onClick={() => props.onTagClick?.(t)}
-                                    >
-                                      {t}
-                                    </button>
-                                  )}
-                                </For>
-                              </div>,
-                            )}
-                          </Show>
-                          <Show when={linked(e()?.requires).length}>
-                            {factsRow('Requires', <div class="rlinks"><For each={linked(e()?.requires)}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For></div>)}
-                          </Show>
-                          <Show when={linked(e()?.related).length}>
-                            {factsRow('Related', <div class="rlinks"><For each={linked(e()?.related)}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For></div>)}
-                          </Show>
-                          <Show when={citedBy().length}>
-                            {factsRow('Cited by', <div class="rlinks"><For each={citedBy()}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For></div>)}
-                          </Show>
-                          <Show when={upstream()}>
-                            {factsRow(
-                              'Upstream',
-                              <>
-                                <Show when={upstreamUrl() && /^https?:/.test(upstreamUrl() as string)} fallback={upstreamUrl() ?? ''}>
-                                  <a href={upstreamUrl() as string} target="_blank" rel="noopener noreferrer">
-                                    {(upstreamUrl() as string).replace(/^https?:\/\/(www\.)?/, '')}
-                                  </a>
-                                </Show>
-                                <Show when={typeof upstream()?.['ref'] === 'string'}>
-                                  <span class="dim">{` @ ${String(upstream()?.['ref']).slice(0, 7)}`}</span>
-                                </Show>
-                                <Show when={typeof upstream()?.['license'] === 'string'}>
-                                  <span class="dim">{` ${upstream()?.['license']}`}</span>
-                                </Show>
-                                <Show when={upstream()?.['modified']}>
-                                  <span class="dim"> modified</span>
-                                </Show>
-                              </>,
-                            )}
-                          </Show>
-                        </div>
-                        <Show when={bodyPath()}>
-                          {(p) => (
-                            <div class="doc-preview">
-                              <p class="doc-preview__file">{p()}</p>
-                              <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
-                              <Show when={fileBody()}>{(b) => fileView(b())}</Show>
-                            </div>
-                          )}
-                        </Show>
-                      </Show>
-
-                      <Show when={showFiles()}>
-                        <Show when={previews().length}>
-                          <div>
-                            <h2>Preview</h2>
-                            <div class="previews">
-                              <For each={previews()}>
-                                {(p) => (
-                                  <a href={props.fileHref(id(), p.path)}>
-                                    <img src={p.url} alt={p.path} />
-                                  </a>
-                                )}
-                              </For>
-                            </div>
-                          </div>
-                        </Show>
-                        <p class="epv__filemeta">{fileCountLabel(d().files.length)} · {fmtBytes(size)}<Show when={d().usage}> · {d().usage}</Show></p>
-                        <div class="epv__files-split">
-                          <aside class="epv__files-tree" aria-label="Entry files">
-                            <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
-                              <FileTree
-                                files={d().files}
-                                name={e()?.name ?? id()}
-                                cur={bodyPath()}
-                                sel={-1}
-                                selBase={0}
-                                fileHref={(p) => props.fileHref(id(), p)}
-                                fmtSize={fmtBytes}
-                              />
-                            </Show>
-                          </aside>
-                          <div class="epv__files-body">
-                            <Show
-                              when={fileMissing()}
-                              fallback={
-                                <Show when={bodyPath()}>
-                                  {(p) => (
-                                    <>
-                                      <p class="doc-preview__file">{p()}</p>
-                                      <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
-                                      <Show when={fileBody()}>{(b) => fileView(b())}</Show>
-                                    </>
-                                  )}
-                                </Show>
-                              }
-                            >
-                              {(f) => (
-                                <Alert tone="info">
-                                  <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list, or{' '}
-                                  <a href={props.entryHref(id())}>open the overview</a>.
-                                </Alert>
-                              )}
-                            </Show>
-                          </div>
-                        </div>
-                      </Show>
-                    </Show>
-                  </>
-                );
-              }}
-            </Show>
+          <Show when={error()}>{(msg) => <CliErr text={msg()} />}</Show>
+          <Show when={!doc() && !error()}>
+            <div class="epv__loading" role="status" aria-label={`Loading ${e()?.name ?? 'entry'}`}>
+              <span class="skel skel--title" />
+              <span class="skel skel--line" />
+              <span class="skel skel--line skel--short" />
+            </div>
           </Show>
-        </Show>
+          <Show when={doc()}>
+            {(d) => (
+              <>
+                <Show when={!d().committed}>
+                  <Alert tone="error">Not in the stack, so it can't be imported</Alert>
+                </Show>
+
+                <Show when={!showFiles()}>
+                  <dl class="epv__kv">
+                    <Show
+                      when={available()}
+                      fallback={
+                        <Show when={locked()}>
+                          {(l) => kvRow('Destination', <span class="fact__dest" title={l().path}>{destLabel(l().path)}</span>)}
+                        </Show>
+                      }
+                    >
+                      {kvRow('Destination', <span class="fact__dest" title="The import plan lets you pick another folder">{resolveDestination(e()).label}</span>)}
+                    </Show>
+                    <Show when={tags().length}>
+                      {kvRow(
+                        'Tags',
+                        <div class="chips">
+                          <For each={tags()}>
+                            {(t) => (
+                              <button
+                                type="button"
+                                class="chip-btn"
+                                title={`Filter Browse by “${t}”`}
+                                onClick={() => props.onTagClick?.(t)}
+                              >
+                                {t}
+                              </button>
+                            )}
+                          </For>
+                        </div>,
+                      )}
+                    </Show>
+                    <Show when={requires().length}>
+                      {kvRow(
+                        'Requires',
+                        <div class="rlinks">
+                          <For each={requires()}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For>
+                        </div>,
+                      )}
+                    </Show>
+                    <Show when={related().length}>
+                      {kvRow(
+                        'Related',
+                        <div class="rlinks">
+                          <For each={related()}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For>
+                        </div>,
+                      )}
+                    </Show>
+                    <Show when={citedBy().length}>
+                      {kvRow(
+                        'Cited by',
+                        <div class="rlinks">
+                          <For each={citedBy()}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For>
+                        </div>,
+                      )}
+                    </Show>
+                    <Show when={upstream()}>
+                      {kvRow(
+                        'Upstream',
+                        <>
+                          <Show when={upstreamUrl() && /^https?:/.test(upstreamUrl() as string)} fallback={upstreamUrl() ?? ''}>
+                            <a href={upstreamUrl() as string} target="_blank" rel="noopener noreferrer">
+                              {(upstreamUrl() as string).replace(/^https?:\/\/(www\.)?/, '')}
+                            </a>
+                          </Show>
+                          <Show when={typeof upstream()?.['ref'] === 'string'}>
+                            <span class="dim">{` @ ${String(upstream()?.['ref']).slice(0, 7)}`}</span>
+                          </Show>
+                          <Show when={typeof upstream()?.['license'] === 'string'}>
+                            <span class="dim">{` · ${upstream()?.['license']}`}</span>
+                          </Show>
+                          <Show when={upstream()?.['modified']}>
+                            <span class="dim"> · modified</span>
+                          </Show>
+                        </>,
+                      )}
+                    </Show>
+                  </dl>
+                  <Show when={bodyPath()}>
+                    {(p) => (
+                      <div class="doc-preview">
+                        <p class="doc-preview__file">{p()}</p>
+                        <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
+                        <Show when={fileBody()}>{(b) => fileView(b())}</Show>
+                      </div>
+                    )}
+                  </Show>
+                </Show>
+
+                <Show when={showFiles()}>
+                  <Show when={previews().length}>
+                    <div class="epv__previews">
+                      <div class="previews">
+                        <For each={previews()}>
+                          {(p) => (
+                            <a href={props.fileHref(id(), p.path)}>
+                              <img src={p.url} alt={p.path} decoding="async" loading="lazy" />
+                            </a>
+                          )}
+                        </For>
+                      </div>
+                    </div>
+                  </Show>
+                  <p class="epv__filemeta">
+                    {fileCountLabel(d().files.length)} · {fmtBytes(totalSize())}
+                    <Show when={d().usage}> · {d().usage}</Show>
+                  </p>
+                  <div class="epv__files-split">
+                    <aside class="epv__files-tree" aria-label="Entry files">
+                      <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
+                        <FileTree
+                          files={d().files}
+                          name={e()?.name ?? id()}
+                          cur={bodyPath()}
+                          sel={-1}
+                          selBase={0}
+                          fileHref={(p) => props.fileHref(id(), p)}
+                          fmtSize={fmtBytes}
+                        />
+                      </Show>
+                    </aside>
+                    <div class="epv__files-body">
+                      <Show
+                        when={fileMissing()}
+                        fallback={
+                          <Show when={bodyPath()}>
+                            {(p) => (
+                              <>
+                                <p class="doc-preview__file">{p()}</p>
+                                <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
+                                <Show when={fileBody()}>{(b) => fileView(b())}</Show>
+                              </>
+                            )}
+                          </Show>
+                        }
+                      >
+                        {(f) => (
+                          <Alert tone="info">
+                            <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list, or{' '}
+                            <a href={props.entryHref(id())}>open the overview</a>.
+                          </Alert>
+                        )}
+                      </Show>
+                    </div>
+                  </div>
+                </Show>
+              </>
+            )}
+          </Show>
         </div>
       </div>
-      {/* The T3 tray needs an importable entry: one that is in the stack. */}
-      <Show when={e() && doc()?.committed}>
-        <div class="epv__foot">
-          <T3Inject entry={e()} id={id()} committed={doc()?.committed ?? false} docText={doc()?.docBody || null} onImported={() => props.onImported()} />
-        </div>
+
+      {/* Send to T3 thread dialog (opened from the Import ▾ menu or command palette) */}
+      <Show when={t3ModalOpen() && e() && committed()}>
+        <Portal>
+          <Modal onClose={() => setT3ModalOpen(false)}>
+            <div class="sa-dialog__content epv__actdlg" role="dialog" aria-modal="true" aria-label="Send to T3 thread" tabindex="-1" data-modal-content>
+              <div class="epv__actdlg-head">
+                <h2 class="sa-dialog__title">Send {e().name ?? id()} to T3 thread</h2>
+                <IconButton label="Close" variant="ghost" onClick={() => setT3ModalOpen(false)}>
+                  <Icon name="x" size={14} />
+                </IconButton>
+              </div>
+              <div class="epv__actdlg-body">
+                <T3Inject
+                  entry={e()}
+                  id={id()}
+                  committed={committed()}
+                  docText={doc()?.docBody || null}
+                  onImported={() => props.onImported()}
+                />
+              </div>
+            </div>
+          </Modal>
+        </Portal>
+      </Show>
+
+      {/* Push to remote dialog (opened from the Import ▾ menu) */}
+      <Show when={remoteModalOpen() && e() && committed()}>
+        <Portal>
+          <Modal onClose={() => setRemoteModalOpen(false)}>
+            <div class="sa-dialog__content epv__actdlg" role="dialog" aria-modal="true" aria-label="Push to remote" tabindex="-1" data-modal-content>
+              <div class="epv__actdlg-head">
+                <h2 class="sa-dialog__title">Push {e().name ?? id()} to remote</h2>
+                <IconButton label="Close" variant="ghost" onClick={() => setRemoteModalOpen(false)}>
+                  <Icon name="x" size={14} />
+                </IconButton>
+              </div>
+              <div class="epv__actdlg-body">
+                <RemotePush entryId={id()} disabled={props.busy} />
+              </div>
+            </div>
+          </Modal>
+        </Portal>
       </Show>
     </section>
   );
@@ -462,7 +716,7 @@ function FileView(props: {
       when={!b().base64}
       fallback={
         <div class="preview">
-          <img src={`data:${mimeFor(b().file)};base64,${b().base64}`} alt={b().file} />
+          <img src={`data:${mimeFor(b().file)};base64,${b().base64}`} alt={b().file} decoding="async" loading="lazy" />
         </div>
       }
     >

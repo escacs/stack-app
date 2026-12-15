@@ -153,67 +153,14 @@ export function ReviewChanges(props: {
         {(files) => (
           <div class="review__files">
             <For each={files()}>
-              {(f, i) => {
-                const stats = f.kind === 'diff' ? diffStats(f.ops) : null;
-                const rows = f.kind === 'diff' ? sideRows(f.ops) : [];
-                const sides = f.mode === 'both' ? sideStats(rows) : null;
-                return (
-                  <details class="review__file" open={i() === 0 || files().length <= 2 || f.mode === 'both'}>
-                    <summary class="review__summary">
-                      <span class="review__name">{f.file}</span>
-                      <span class="review__mode" data-mode={f.mode}>{MODE_WORD[f.mode]}</span>
-                      <Show
-                        when={sides}
-                        fallback={
-                          <Show when={stats}>
-                            {(s) => (
-                              <span class="review__stats">
-                                <span class="review__add" aria-label={`${s().added} lines added`}>+{s().added}</span>{' '}
-                                <span class="review__del" aria-label={`${s().removed} lines removed`}>−{s().removed}</span>
-                              </span>
-                            )}
-                          </Show>
-                        }
-                      >
-                        {(s) => (
-                          <span class="review__stats review__stats--side" title={`${s().yours} lines only in Yours, ${s().upstream} lines only in Upstream`}>
-                            <span>{s().yours} yours</span> · <span>{s().upstream} upstream</span>
-                          </span>
-                        )}
-                      </Show>
-                    </summary>
-                    <Show when={f.mode === 'both'}>
-                      <div class="review__choice">
-                        <span class="review__choice-label">For this file</span>
-                        <Segmented
-                          label={`What to do with ${f.file}`}
-                          value={choiceOf(props.row.id, f.file)}
-                          options={CHOICE_OPTIONS}
-                          disabled={props.busy}
-                          onChange={(v) => setChoice(props.row.id, f.file, v)}
-                        />
-                      </div>
-                    </Show>
-                    <p class="review__caption">{f.kind === 'diff' && f.note ? f.note : modeCaption(f.mode)}</p>
-                    {f.kind === 'diff' ? (
-                      <Show
-                        when={f.ops.length}
-                        fallback={
-                          <Alert tone="neutral" role="status">No line differences.</Alert>
-                        }
-                      >
-                        <DiffView
-                          ops={f.ops}
-                          label={`${MODE_WORD[f.mode]} ${f.file}`}
-                          columns={f.mode === 'both' ? { left: 'Yours', right: 'Upstream' } : undefined}
-                        />
-                      </Show>
-                    ) : (
-                      <Alert tone="neutral" role="status">{f.note}</Alert>
-                    )}
-                  </details>
-                );
-              }}
+              {(f, i) => (
+                <FileReviewDetails
+                  file={f}
+                  rowId={props.row.id}
+                  busy={props.busy}
+                  initialOpen={i() === 0 || files().length <= 2 || f.mode === 'both'}
+                />
+              )}
             </For>
           </div>
         )}
@@ -245,5 +192,80 @@ export function ReviewChanges(props: {
         </div>
       </Show>
     </section>
+  );
+}
+
+/** Lazy-mounts DiffView only while its <details> disclosure is open. */
+function FileReviewDetails(props: {
+  file: FileReview;
+  rowId: string;
+  busy: boolean;
+  initialOpen: boolean;
+}) {
+  const [open, setOpen] = createSignal(props.initialOpen);
+  const f = props.file;
+  const stats = f.kind === 'diff' && f.mode !== 'both' ? diffStats(f.ops) : null;
+  const sides = f.kind === 'diff' && f.mode === 'both' ? sideStats(sideRows(f.ops)) : null;
+  return (
+    <details
+      class="review__file"
+      open={open()}
+      onToggle={(ev) => setOpen(ev.currentTarget.open)}
+    >
+      <summary class="review__summary">
+        <span class="review__name">{f.file}</span>
+        <span class="review__mode" data-mode={f.mode}>{MODE_WORD[f.mode]}</span>
+        <Show
+          when={sides}
+          fallback={
+            <Show when={stats}>
+              {(s) => (
+                <span class="review__stats">
+                  <span class="review__add" aria-label={`${s().added} lines added`}>+{s().added}</span>{' '}
+                  <span class="review__del" aria-label={`${s().removed} lines removed`}>−{s().removed}</span>
+                </span>
+              )}
+            </Show>
+          }
+        >
+          {(s) => (
+            <span class="review__stats review__stats--side" title={`${s().yours} lines only in Yours, ${s().upstream} lines only in Upstream`}>
+              <span>{s().yours} yours</span> · <span>{s().upstream} upstream</span>
+            </span>
+          )}
+        </Show>
+      </summary>
+      <Show when={open()}>
+        <Show when={f.mode === 'both'}>
+          <div class="review__choice">
+            <span class="review__choice-label">For this file</span>
+            <Segmented
+              label={`What to do with ${f.file}`}
+              value={choiceOf(props.rowId, f.file)}
+              options={CHOICE_OPTIONS}
+              disabled={props.busy}
+              onChange={(v) => setChoice(props.rowId, f.file, v)}
+            />
+          </div>
+        </Show>
+        <p class="review__caption">{f.kind === 'diff' && f.note ? f.note : modeCaption(f.mode)}</p>
+        {f.kind === 'diff' ? (
+          <Show
+            when={f.ops.length}
+            fallback={
+              <Alert tone="neutral" role="status">No line differences.</Alert>
+            }
+          >
+            <DiffView
+              ops={f.ops}
+              label={`${MODE_WORD[f.mode]} ${f.file}`}
+              columns={f.mode === 'both' ? { left: 'Yours', right: 'Upstream' } : undefined}
+            />
+          </Show>
+        ) : (
+          <Alert tone="neutral" role="status">{f.note}</Alert>
+        )}
+      </Show>
+    </details>
   );
 }

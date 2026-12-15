@@ -1,7 +1,7 @@
 // Shared app state: bridge config, node probe, workers, lock status, stack
 // validation. Views keep their own local state (search text, form fields,
 // op results).
-import { createSignal } from 'solid-js';
+import { createMemo, createRoot, createSignal } from 'solid-js';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -131,7 +131,9 @@ export async function addStackCommand(): Promise<void> {
 export const [showSetup, setShowSetup] = createSignal(false);
 
 /** Imports that need a look: update available, edited or missing files. */
-export const attentionCount = (): number => lock().rows.filter((r) => rowState(r) !== 'imported').length;
+export const attentionCount = createRoot(() =>
+  createMemo((): number => lock().rows.filter((r) => rowState(r) !== 'imported').length),
+);
 
 export const project = (): string | null => config()?.project ?? null;
 export const workerName = (): string | null => config()?.worker ?? null;

@@ -24,26 +24,54 @@ export const repoStackDir = (): string | undefined => stack()?.path ?? config()?
 
 let inflight: Promise<RepoSyncStatus | null> | null = null;
 let queued: Promise<RepoSyncStatus | null> | null = null;
+let inflightStartedAt = 0;
+let lastFinishedAt = 0;
+let lastRaw: string | null = null;
+let localEditPending = false;
+
+/** Simultaneous focus + visibilitychange events arrive within a few ms; coalesce them into one probe. */
+const COALESCE_MS = 500;
 
 /**
- * Re-probe git + GitHub. A call made while a probe runs queues exactly one
- * more probe after it, so a refresh asked for right after an edit never
- * returns the pre-edit status.
+ * Re-probe git + GitHub. Simultaneous calls within COALESCE_MS (e.g. window
+ * focus + document visibilitychange on alt-tab) share the single in-flight
+ * probe instead of running back-to-back subprocesses. A later call while an
+ * older probe is still running queues one follow-up probe, and `repoSyncRev`
+ * only bumps when the status payload changed or a local edit/force requested it.
  */
-export function refreshRepoSync(): Promise<RepoSyncStatus | null> {
+export function refreshRepoSync(opts?: { maxAge?: number; force?: boolean }): Promise<RepoSyncStatus | null> {
   if (!stack()?.valid) return Promise.resolve(null);
+  const now = Date.now();
+  const force = Boolean(opts?.force) || localEditPending;
   if (inflight) {
+    if (!force && now - inflightStartedAt < COALESCE_MS) return inflight;
     queued ??= inflight.then(() => {
       queued = null;
-      return refreshRepoSync();
+      return refreshRepoSync({ force });
     });
     return queued;
   }
+  if (!force && lastFinishedAt > 0) {
+    const age = now - lastFinishedAt;
+    if (age < COALESCE_MS) return Promise.resolve(sync());
+    if (opts?.maxAge !== undefined && age < opts.maxAge) return Promise.resolve(sync());
+  }
+  const hadEdit = localEditPending;
+  localEditPending = false;
+  inflightStartedAt = now;
   inflight = repoSyncStatus(repoStackDir())
     .then(
       (st) => {
-        if (st) setSync(st);
-        setRev((n) => n + 1);
+        lastFinishedAt = Date.now();
+        if (st) {
+          const raw = JSON.stringify(st);
+          const changed = raw !== lastRaw;
+          lastRaw = raw;
+          if (changed) setSync(st);
+          if (changed || force || hadEdit) setRev((n) => n + 1);
+        } else if (force || hadEdit) {
+          setRev((n) => n + 1);
+        }
         return st ?? null;
       },
       // git/gh probe failures stay quiet: the chrome just keeps its last state.
@@ -62,7 +90,7 @@ export async function pullRepo(): Promise<boolean> {
   try {
     const msg = await pullStack(config()?.stackPath ?? undefined);
     await revalidateStack();
-    await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
+    await Promise.all([reloadCatalog(config()), refreshRepoSync({ force: true })]);
     pushToast({ tone: 'success', title: 'Pulled latest stack', description: msg || 'Catalog refreshed.', ttl: 2500 });
     return true;
   } catch (err) {
@@ -97,6 +125,7 @@ const [actions, setActions] = createSignal<Record<string, RepoAction>>({});
 export const repoActions = actions;
 /** Record an edit; an add stays an add when the new entry is edited again. */
 export function noteRepoAction(dir: string, action: RepoAction): void {
+  localEditPending = true;
   setActions((cur) => {
     const prev = cur[dir];
     const next: RepoAction = prev === 'add' && action === 'update' ? 'add' : prev === 'add' && action === 'remove' ? 'update' : action;
@@ -114,6 +143,7 @@ export const patchComposer = (patch: Partial<ComposerDraft>): void => {
 };
 /** After a publish: forget the draft and the session's edits. */
 export function resetComposer(): void {
+  localEditPending = true;
   setDraft({ ...EMPTY_DRAFT });
   setActions({});
 }
