@@ -2002,6 +2002,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 /* List views flow in the sheet; the entry detail and Changes fill it like a native canvas. */
 .repo-manage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-4);
   min-width: 0;
@@ -2010,6 +2011,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  scrollbar-gutter: auto;
   padding: var(--space-3) var(--space-5) 0;
 }
 .repo-manage[data-canvas] {
@@ -2020,6 +2022,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 }
 .repo-catalog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 .repo-catalog__toolbar {
@@ -2233,11 +2236,10 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-filetabs {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: 2px;
-  overflow-x: auto;
   padding: var(--space-2) var(--space-4) var(--space-2) 0;
   border-bottom: 1px solid var(--hairline);
-  scrollbar-width: none;
 }
 .repo-filetabs__tab {
   flex: none;
@@ -2278,6 +2280,14 @@ html[data-square], html[data-square] body { background: var(--background); }
   overflow-x: auto;
   white-space: pre;
 }
+.repo-detail__doc :is(.doc pre, .doc table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.repo-detail__doc :is(img, video, svg) {
+  max-width: 100%;
+  height: auto;
+}
 .repo-props {
   display: flex;
   flex-direction: column;
@@ -2299,7 +2309,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   font-weight: var(--font-weight-medium);
   color: var(--on-surface-variant);
 }
-.repo-prop :is(input[type="text"], textarea, select),
+.repo-prop :is(input[type="text"]:not(.repo-tags__input), textarea, select),
 .repo-composer :is(.repo-composer__title, .repo-composer__body) {
   box-sizing: border-box;
   width: 100%;
@@ -2333,18 +2343,18 @@ html[data-square], html[data-square] body { background: var(--background); }
   max-height: 14em;
   field-sizing: content;
 }
-.repo-prop :is(input[type="text"], textarea, select):hover:not(:disabled):not(:focus),
+.repo-prop :is(input[type="text"]:not(.repo-tags__input), textarea, select):hover:not(:disabled):not(:focus),
 .repo-composer :is(.repo-composer__title, .repo-composer__body):hover:not(:disabled):not(:focus) {
   border-color: var(--outline);
 }
-.repo-prop :is(input[type="text"], textarea, select):focus,
+.repo-prop :is(input[type="text"]:not(.repo-tags__input), textarea, select):focus,
 .repo-composer :is(.repo-composer__title, .repo-composer__body):focus {
   outline: none;
   border-color: transparent;
   background: var(--surface);
   box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
 }
-.repo-prop :is(input, textarea, select):disabled {
+.repo-prop :is(input:not(.repo-tags__input), textarea, select):disabled {
   opacity: var(--state-disabled-opacity);
   cursor: default;
 }
@@ -2407,6 +2417,11 @@ html[data-square], html[data-square] body { background: var(--background); }
   color: var(--on-surface);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+.repo-tags__chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .repo-tags[data-disabled] .repo-tags__chip {
   padding-right: 8px;
@@ -2500,11 +2515,19 @@ html[data-square], html[data-square] body { background: var(--background); }
   grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
   min-height: 0;
 }
+.repo-changes[data-clean] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.repo-changes[data-clean] .repo-changes__right {
+  padding-left: 0;
+}
 .repo-changes__left {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding-right: var(--space-3);
   border-right: 1px solid var(--hairline);
 }
@@ -2526,7 +2549,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   font-variant-numeric: tabular-nums;
 }
 .repo-changes__files {
-  flex: 1 1 auto;
+  flex: 1 1 64px;
   min-height: 64px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2578,6 +2601,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 }
 .repo-composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: none;
   gap: var(--space-2);
   padding: var(--space-3) 0 var(--space-4);
@@ -2647,7 +2671,10 @@ html[data-square], html[data-square] body { background: var(--background); }
 }
 .repo-composer__actions > .repo-composer__submit {
   flex: 1 1 auto;
+  min-width: 0;
   justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .repo-composer__kbd {
@@ -2722,7 +2749,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   outline-offset: -2px;
 }
 .repo-diff__table {
-  min-width: 100%;
+  width: 100%;
   border-collapse: collapse;
   font-family: var(--font-mono);
   font-size: 12px;
@@ -2755,7 +2782,8 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-diff__row[data-kind="del"] .repo-diff__sign { color: var(--error); }
 .repo-diff__code {
   padding: 0 var(--space-4) 0 var(--space-1);
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .repo-diff__code code {
   padding: 0;
@@ -2833,6 +2861,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 /* Repo chrome in the window toolbar: branch, Pull N, the branch's open PR. */
 .repochrome {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 2px;
   min-width: 0;
@@ -2840,6 +2869,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 }
 .repochrome__branch {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -2850,6 +2880,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   white-space: nowrap;
 }
 .repochrome__branch > .mono {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2904,6 +2935,12 @@ html[data-square], html[data-square] body { background: var(--background); }
   justify-content: space-between;
   gap: var(--space-3);
 }
+.repo-curate-sheet__head > div {
+  min-width: 0;
+}
+.repo-curate-sheet__head .mono {
+  overflow-wrap: anywhere;
+}
 .repo-curate-sheet__title {
   margin: 0;
   font-size: var(--text-md);
@@ -2924,6 +2961,7 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-marketplaces,
 .repo-access {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 

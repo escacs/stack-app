@@ -770,33 +770,34 @@ function RepoChanges(props: { scenario: string; canContribute: boolean; workflow
   const fileDir = (f: string) => f.split('/').slice(0, -1).join('/');
 
   return (
-    <div class="repo-changes">
-      <div class="repo-changes__left">
-        <div class="repo-changes__head">
-          <span class="repo-changes__count">
-            {files().length ? `${files().length} changed ${files().length === 1 ? 'file' : 'files'}` : 'No local changes'}
-          </span>
-        </div>
-        <div class="repo-changes__files" role="listbox" aria-label="Changed files">
-          <For each={files()}>
-            {(f) => (
-              <button
-                type="button"
-                role="option"
-                class="repo-file"
-                aria-selected={selected() === f}
-                data-selected={selected() === f ? '' : undefined}
-                title={f}
-                onClick={() => setSelected(f)}
-              >
-                <span class="repo-file__name">{fileName(f)}</span>
-                <Show when={fileDir(f)}>
-                  <span class="repo-file__dir mono">{fileDir(f)}</span>
-                </Show>
-              </button>
-            )}
-          </For>
-        </div>
+    <div class="repo-changes" data-clean={files().length === 0 ? '' : undefined}>
+      <Show when={files().length > 0}>
+        <div class="repo-changes__left">
+          <div class="repo-changes__head">
+            <span class="repo-changes__count">
+              {`${files().length} changed ${files().length === 1 ? 'file' : 'files'}`}
+            </span>
+          </div>
+          <div class="repo-changes__files" role="listbox" aria-label="Changed files">
+            <For each={files()}>
+              {(f) => (
+                <button
+                  type="button"
+                  role="option"
+                  class="repo-file"
+                  aria-selected={selected() === f}
+                  data-selected={selected() === f ? '' : undefined}
+                  title={f}
+                  onClick={() => setSelected(f)}
+                >
+                  <span class="repo-file__name">{fileName(f)}</span>
+                  <Show when={fileDir(f)}>
+                    <span class="repo-file__dir mono"><bdi>{fileDir(f)}</bdi></span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
 
         <Show when={props.canContribute && files().length > 0}>
           <form
@@ -875,7 +876,8 @@ function RepoChanges(props: { scenario: string; canContribute: boolean; workflow
             <Show when={pr()}>{(p) => <PrStatusLine pr={p()} />}</Show>
           </form>
         </Show>
-      </div>
+        </div>
+      </Show>
 
       <section class="repo-changes__right" aria-label="Diff">
         <Show
