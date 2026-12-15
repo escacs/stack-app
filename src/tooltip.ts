@@ -14,11 +14,14 @@ const EDGE = 8;
 /** Targets bigger than this (a whole row, a wide bar) get the bubble beside the pointer, not centred on them. */
 const BIG_W = 220;
 const BIG_H = 44;
+const SCROLL_COOLDOWN_MS = 120;
 
 let tip: HTMLDivElement | null = null;
 let target: HTMLElement | null = null;
 let timer = 0;
+let shown = false;
 let lastHidden = 0;
+let scrollingUntil = 0;
 let pointer = { x: 0, y: 0 };
 
 const proto = Element.prototype;
@@ -54,7 +57,14 @@ function setTip(el: Element, text: string) {
   nativeRemove.call(el, 'title');
   if (!text.trim()) return clearTip(el);
   h.dataset.tip = text;
-  if (h.dataset.tipAria === '1' || (!el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby') && !(el.textContent ?? '').trim())) {
+  if (
+    h.dataset.tipAria === '1' ||
+    (!el.hasAttribute('aria-label') &&
+      !el.hasAttribute('aria-labelledby') &&
+      (el.tagName === 'BUTTON' || el.tagName === 'A') &&
+      el.childElementCount <= 1 &&
+      !(el.textContent ?? '').trim())
+  ) {
     nativeSet.call(el, 'aria-label', text);
     h.dataset.tipAria = '1';
   }
@@ -107,20 +117,27 @@ function describe(el: HTMLElement, on: boolean) {
 }
 
 export function hideTip() {
-  clearTimeout(timer);
+  if (!target && !timer && !shown && (!tip || tip.hidden)) return;
+  if (timer) {
+    clearTimeout(timer);
+    timer = 0;
+  }
   if (tip && !tip.hidden) {
     tip.hidden = true;
     lastHidden = Date.now();
   }
-  if (target) describe(target, false);
+  if (target && shown) describe(target, false);
+  shown = false;
   target = null;
 }
 
 function show(el: HTMLElement) {
+  timer = 0;
   const text = el.dataset.tip;
   if (!text || target !== el || !el.isConnected) return;
   const box = ensure();
   describe(el, true);
+  shown = true;
   box.textContent = text;
   box.hidden = false;
   place(el, box);
@@ -149,6 +166,7 @@ export function initTooltips(): () => void {
   // MutationObserver re-scanning every inserted subtree.
 
   const over = (ev: PointerEvent) => {
+    if (performance.now() < scrollingUntil) return;
     pointer = { x: ev.clientX, y: ev.clientY };
     if (target && !target.isConnected) hideTip();
     if (ev.pointerType === 'touch') return;
@@ -170,13 +188,17 @@ export function initTooltips(): () => void {
     if (el && (ev.target as HTMLElement).matches?.(':focus-visible')) arm(el);
   };
   const hide = () => hideTip();
+  const onScroll = () => {
+    scrollingUntil = performance.now() + SCROLL_COOLDOWN_MS;
+    if (target || timer || shown) hideTip();
+  };
   document.addEventListener('pointerover', over, true);
   document.addEventListener('pointerout', out, true);
   document.addEventListener('focusin', focus, true);
   document.addEventListener('focusout', hide, true);
   document.addEventListener('pointerdown', hide, true);
   document.addEventListener('keydown', hide, true);
-  window.addEventListener('scroll', hide, true);
+  window.addEventListener('scroll', onScroll, { capture: true, passive: true });
   window.addEventListener('blur', hide);
   return () => {
     proto.setAttribute = nativeSet;
@@ -187,8 +209,9 @@ export function initTooltips(): () => void {
     document.removeEventListener('focusout', hide, true);
     document.removeEventListener('pointerdown', hide, true);
     document.removeEventListener('keydown', hide, true);
-    window.removeEventListener('scroll', hide, true);
+    window.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('blur', hide);
+    scrollingUntil = 0;
     hideTip();
     tip?.remove();
     tip = null;

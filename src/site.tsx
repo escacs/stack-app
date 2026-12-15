@@ -3,7 +3,7 @@
 // can be diffed by eye. Deviations forced by Solid are marked PORT:
 // JSX replaces h(), text is auto-escaped, entry links point at app hash
 // routes, and file bodies/images arrive via show --file instead of URLs.
-import type { JSX } from 'solid-js';
+import { createMemo, untrack, type JSX } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { KINDS } from './parse';
 import { Icon, type IconName } from './icons';
@@ -272,7 +272,7 @@ export function FileTree(props: {
     for (const part of f.path.split('/')) n = (n[part] ??= {}) as TreeNode;
     n.__file = f;
   }
-  const order = new Map(fileRowOrder(props.files).map((p, i) => [p, props.selBase + i] as const));
+  let nextRow = props.selBase;
   const render = (n: TreeNode, prefix: string): JSX.Element[] => {
     const out: JSX.Element[] = [];
     const names = Object.keys(n)
@@ -288,7 +288,7 @@ export function FileTree(props: {
       const branch = `${prefix}${last ? '└─ ' : '├─ '}`;
       if (c.__file) {
         const f = c.__file;
-        const i = order.get(f.path) ?? props.selBase;
+        const i = nextRow++;
         out.push(
           <a
             class={`tl${f.path === props.cur ? ' cur' : ''}`}
@@ -331,16 +331,15 @@ type MdLink =
 
 const SAFE_URL = /^(https?:|mailto:|#)/i;
 
-// Longest ids first, so `a/b` wins over `a`. Cached per catalog array: a
-// markdown doc resolves every link against the same list.
-const sortedIds = new WeakMap<JsonEntry[], string[]>();
-function idsLongestFirst(entries: JsonEntry[]): string[] {
-  let ids = sortedIds.get(entries);
-  if (!ids) {
-    ids = entries.map((e) => e.id).sort((a, b) => b.length - a.length);
-    sortedIds.set(entries, ids);
+// Entry id Set cached per catalog array for O(path-depth) longest-prefix matching in mdLink.
+const idSets = new WeakMap<JsonEntry[], Set<string>>();
+function idSetOf(entries: JsonEntry[]): Set<string> {
+  let set = idSets.get(entries);
+  if (!set) {
+    set = new Set(entries.map((e) => e.id));
+    idSets.set(entries, set);
   }
-  return ids;
+  return set;
 }
 
 /**
@@ -355,10 +354,14 @@ export function mdLink(entries: JsonEntry[], entryId: string, file: string, u: s
   if (SAFE_URL.test(u)) return { kind: 'external', url: u };
   if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.startsWith('//')) return { kind: 'none' };
   const target = u.split('#')[0] ?? '';
+  const ids = idSetOf(entries);
   const matchEntry = (path: string): MdLink | null => {
-    for (const id of idsLongestFirst(entries)) {
-      if (path === id) return { kind: 'entry', id, file: null };
-      if (path.startsWith(`${id}/`)) return { kind: 'entry', id, file: path.slice(id.length + 1) || null };
+    if (!path) return null;
+    if (ids.has(path)) return { kind: 'entry', id: path, file: null };
+    // Walk slash prefixes right-to-left so the longest matching entry id wins in O(depth).
+    for (let idx = path.lastIndexOf('/'); idx > 0; idx = path.lastIndexOf('/', idx - 1)) {
+      const prefix = path.slice(0, idx);
+      if (ids.has(prefix)) return { kind: 'entry', id: prefix, file: path.slice(idx + 1) || null };
     }
     return null;
   };
@@ -393,40 +396,51 @@ export function Markdown(props: {
   entryHref: (id: string) => string;
   fileHref: (id: string, file: string) => string;
 }) {
-  const inline = (s: string): JSX.Element => {
-    const out: JSX.Element[] = [];
-    let last = 0;
-    // PORT: fresh regex per call (the shared global one keeps lastIndex).
-    const re = new RegExp(INLINE.source, INLINE.flags);
-    for (const m of s.matchAll(re)) {
-      const idx = m.index ?? 0;
-      if (idx > last) out.push(<span>{s.slice(last, idx)}</span>);
-      if (m[2] != null) out.push(<code>{m[2]}</code>);
-      else if (m[3] != null || m[4] != null) out.push(<strong>{inline(m[3] ?? m[4] ?? '')}</strong>);
-      else if (m[5] != null) {
-        const l = mdLink(props.entries, props.entryId, props.file, m[6] ?? '');
-        if (l.kind === 'external') {
-          out.push(
-            <a href={l.url} target={l.url.startsWith('#') ? undefined : '_blank'} rel="noopener noreferrer">
-              {inline(m[5])}
-            </a>,
-          );
-        } else if (l.kind === 'entry') {
-          out.push(
-            <a href={l.file ? props.fileHref(l.id, l.file) : props.entryHref(l.id)}>{inline(m[5])}</a>,
-          );
-        } else {
-          out.push(<span>{m[5]}</span>);
-        }
-      } else out.push(<em>{inline(m[7] ?? m[8] ?? '')}</em>);
-      last = idx + m[0].length;
-    }
-    if (last < s.length) out.push(<span>{s.slice(last)}</span>);
-    return <>{out}</>;
-  };
+  const blocks = createMemo((): JSX.Element[] => {
+    const text = props.text;
+    const entryId = props.entryId;
+    const file = props.file;
+    // Track only whether entries have loaded; ignore catalog array reference churn on background refreshes.
+    const hasEntries = props.entries.length > 0;
+    void hasEntries;
+    const entries = untrack(() => props.entries);
+    const entryHref = untrack(() => props.entryHref);
+    const fileHref = untrack(() => props.fileHref);
 
-  const blocks = (): JSX.Element[] => {
-    const src = props.text.replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n?/, '');
+    const inline = (s: string): JSX.Element => {
+      const out: JSX.Element[] = [];
+      let last = 0;
+      // PORT: fresh regex per call (the shared global one keeps lastIndex).
+      const re = new RegExp(INLINE.source, INLINE.flags);
+      for (const m of s.matchAll(re)) {
+        const idx = m.index ?? 0;
+        if (idx > last) out.push(s.slice(last, idx));
+        if (m[2] != null) out.push(<code>{m[2]}</code>);
+        else if (m[3] != null || m[4] != null) out.push(<strong>{inline(m[3] ?? m[4] ?? '')}</strong>);
+        else if (m[5] != null) {
+          const l = mdLink(entries, entryId, file, m[6] ?? '');
+          if (l.kind === 'external') {
+            out.push(
+              <a href={l.url} target={l.url.startsWith('#') ? undefined : '_blank'} rel="noopener noreferrer">
+                {inline(m[5])}
+              </a>,
+            );
+          } else if (l.kind === 'entry') {
+            out.push(
+              <a href={l.file ? fileHref(l.id, l.file) : entryHref(l.id)}>{inline(m[5])}</a>,
+            );
+          } else {
+            out.push(m[5]);
+          }
+        } else out.push(<em>{inline(m[7] ?? m[8] ?? '')}</em>);
+        last = idx + m[0].length;
+      }
+      if (last === 0) return s;
+      if (last < s.length) out.push(s.slice(last));
+      return <>{out}</>;
+    };
+
+    const src = text.replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n?/, '');
     const lines = src.split('\n');
     const out: JSX.Element[] = [];
     const isBlank = (l: string) => !l.trim();
@@ -469,7 +483,7 @@ export function Markdown(props: {
           !listRe.test(lines[i] ?? '') &&
           /^\s{2,}\S/.test(lines[i] ?? '')
         ) {
-          chunks.push(<span> {inline((lines[i] ?? '').trim())}</span>);
+          chunks.push(' ', inline((lines[i] ?? '').trim()));
           i++;
         }
         items.push(<li>{chunks}</li>);
@@ -562,7 +576,7 @@ export function Markdown(props: {
       }
     }
     return out;
-  };
+  });
 
   return <div class="doc">{blocks()}</div>;
 }
