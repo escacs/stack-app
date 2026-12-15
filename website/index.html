@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Stack: a shared catalog for agent skills and UI components</title>
+  <meta name="description" content="Stack keeps your team's agent skills, UI components, styles and templates in one Git repo. Native desktop app for Linux and a zero-dependency Node CLI. MIT.">
+  <link rel="canonical" href="https://escacs.github.io/stack-app/">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Stack">
+  <meta property="og:url" content="https://escacs.github.io/stack-app/">
+  <meta property="og:title" content="Stack: a shared catalog for agent skills and UI components">
+  <meta property="og:description" content="One Git repo for your team's skills, components, styles and templates. A native desktop app for people, a --json CLI for agents.">
+  <meta property="og:image" content="https://escacs.github.io/stack-app/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Stack wordmark, the headline 'A shared catalog for agent skills and UI components', and the Stack catalog browser screenshot.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Stack: a shared catalog for agent skills and UI components">
+  <meta name="twitter:description" content="One Git repo for your team's skills, components, styles and templates. A native desktop app for people, a --json CLI for agents.">
+  <meta name="twitter:image" content="https://escacs.github.io/stack-app/og.png">
+  <meta name="twitter:image:alt" content="Stack wordmark, the headline 'A shared catalog for agent skills and UI components', and the Stack catalog browser screenshot.">
+
+  <script>
+    (function () {
+      var t = 'dark';
+      try { var s = localStorage.getItem('stack-theme'); if (s === 'light' || s === 'dark') t = s; } catch (e) {}
+      var d = document.documentElement, m = document.querySelectorAll('meta[name="theme-color"]');
+      d.setAttribute('data-theme', t);
+      d.style.colorScheme = t;
+      for (var i = 0; i < m.length; i++) { m[i].removeAttribute('media'); m[i].setAttribute('content', t === 'light' ? '#fafafa' : '#000000'); }
+    })();
+  </script>
+  <link rel="preload" href="fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="main.js" defer></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://escacs.github.io/stack-app/#organization",
+        "name": "escacs",
+        "url": "https://github.com/escacs",
+        "sameAs": ["https://github.com/escacs"]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://escacs.github.io/stack-app/#website",
+        "url": "https://escacs.github.io/stack-app/",
+        "name": "Stack",
+        "publisher": { "@id": "https://escacs.github.io/stack-app/#organization" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://escacs.github.io/stack-app/#desktop",
+        "name": "Stack desktop app",
+        "description": "Native desktop app for browsing and importing a team's agent skills, UI components, styles and templates from one Git repository.",
+        "url": "https://escacs.github.io/stack-app/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux",
+        "softwareVersion": "0.3.0",
+        "downloadUrl": "https://github.com/escacs/stack-app/releases/tag/v0.3.0",
+        "screenshot": "https://escacs.github.io/stack-app/assets/browse.png",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": { "@id": "https://escacs.github.io/stack-app/#organization" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://escacs.github.io/stack-app/#cli",
+        "name": "@escacs/stack-cli",
+        "description": "Zero-dependency Node.js CLI for the Stack catalog. Every command prints a human table or structured JSON with --json.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Any platform with Node.js 22 or newer",
+        "softwareVersion": "0.1.0",
+        "downloadUrl": "https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": { "@id": "https://escacs.github.io/stack-app/#organization" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://escacs.github.io/stack-app/#source",
+        "codeRepository": "https://github.com/escacs/stack-app",
+        "programmingLanguage": ["TypeScript", "Rust", "JavaScript"],
+        "license": "https://opensource.org/licenses/MIT",
+        "targetProduct": [{ "@id": "https://escacs.github.io/stack-app/#desktop" }, { "@id": "https://escacs.github.io/stack-app/#cli" }]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="mark" viewBox="0 0 32 32">
+      <path d="M9.5 4H29l-5.5 6.5H4z"/><path d="M9.5 13H29l-5.5 6.5H4z" opacity=".66"/><path d="M9.5 22H29l-5.5 6.5H4z" opacity=".38"/>
+    </symbol>
+    <symbol id="i-github" viewBox="0 0 16 16">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/>
+    </symbol>
+  </svg>
+
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <nav class="nav" aria-label="Primary">
+      <a class="brand" href="#top" aria-label="Stack, back to top">
+        <svg class="brand__mark" aria-hidden="true"><use href="#mark"/></svg>
+        <span class="brand__word">stack</span>
+      </a>
+      <div class="nav__links" id="nav-links">
+        <a href="#harnesses">Harnesses</a>
+        <a href="#cli">CLI</a>
+        <a href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Docs</a>
+      </div>
+      <div class="nav__end">
+        <a class="chip" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0" aria-label="Desktop app version 0.3.0, release notes">v0.3.0</a>
+        <button class="icon-btn" type="button" id="theme-toggle" aria-label="Switch to light theme">
+          <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/></svg>
+          <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/escacs/stack-app" aria-label="Stack on GitHub">
+          <svg class="i-gh" aria-hidden="true"><use href="#i-github"/></svg>
+        </a>
+        <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
+      </div>
+    </nav>
+    <div class="sheet" id="menu-sheet" hidden>
+      <a href="#harnesses">Harnesses</a>
+      <a href="#cli">CLI</a>
+      <a href="#workflow">Pull requests</a>
+      <a href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Docs</a>
+      <a href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Release notes v0.3.0</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-h">
+      <div class="hero__grid" aria-hidden="true"></div>
+      <div class="wrap hero__inner">
+        <h1 id="hero-h">
+          <span class="line" data-rise style="--d:0ms">A shared catalog for agent</span>
+          <span class="line" data-rise style="--d:90ms">skills and UI components</span>
+        </h1>
+        <p class="hero__sub" data-rise style="--d:300ms">Keep your team's skills, components, styles and templates in one Git repo. Browse and import them from a native desktop app, or from a zero-dependency Node CLI your agents can drive with <code>--json</code>.</p>
+
+        <div class="hero__actions" data-rise style="--d:400ms">
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Download for Linux</a>
+            <a class="link-arrow" href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Read the CLI docs <span class="arrow" aria-hidden="true">↗</span></a>
+          </div>
+
+          <div class="install" id="install" role="group" aria-label="Install the Stack CLI">
+            <div class="install__tabs" role="tablist" aria-label="Install method">
+              <button role="tab" type="button" id="tab-curl" aria-selected="true" aria-controls="install-cmd" data-cmd="curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh">curl</button>
+              <button role="tab" type="button" id="tab-npm" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npm install -g @escacs/stack-cli">npm</button>
+              <button role="tab" type="button" id="tab-npx" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npx @escacs/stack-cli list">npx</button>
+              <button role="tab" type="button" id="tab-brew" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="brew install --formula https://raw.githubusercontent.com/escacs/stack-app/main/Formula/stack-cli.rb">brew</button>
+            </div>
+            <div class="install__body" id="install-cmd" role="tabpanel" aria-labelledby="tab-curl" tabindex="0">
+              <pre><code><span class="prompt" aria-hidden="true">$ </span><span id="install-text">curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh</span></code></pre>
+              <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button>
+            </div>
+            <span class="sr-only" id="copy-status" aria-live="polite"></span>
+          </div>
+          <p class="hero__micro">Desktop app for Linux (AppImage, deb, rpm). CLI <a href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0"><code>0.1.0</code></a> runs anywhere with Node.js 22+. Free and MIT licensed.</p>
+        </div>
+      </div>
+
+      <div class="wrap stage-wrap" data-rise style="--d:520ms">
+        <div class="stage">
+          <div class="stage__bar">
+            <div class="stage__tabs" role="tablist" aria-label="Desktop app screens">
+              <button role="tab" type="button" id="st-home" aria-selected="true" aria-controls="sp-home" data-desc="Home: your projects, the connected stack repository and your GitHub identity and role.">Home</button>
+              <button role="tab" type="button" id="st-browse" aria-selected="false" tabindex="-1" aria-controls="sp-browse" data-desc="Catalog: skills, styles, components and templates with search, filters and a live preview.">Catalog</button>
+              <button role="tab" type="button" id="st-detail" aria-selected="false" tabindex="-1" aria-controls="sp-detail" data-desc="Entry detail: file tabs and a docked properties panel that saves as you edit.">Entry detail</button>
+              <button role="tab" type="button" id="st-changes" aria-selected="false" tabindex="-1" aria-controls="sp-changes" data-desc="Changes and PRs: a unified diff of your catalog edits and a branch and pull request composer.">Changes &amp; PRs</button>
+            </div>
+            <p class="stage__desc" id="stage-desc">Home: your projects, the connected stack repository and your GitHub identity and role.</p>
+          </div>
+          <div class="stage__frame">
+            <div class="stage__panel is-active" role="tabpanel" id="sp-home" aria-labelledby="st-home">
+              <picture>
+                <source type="image/webp" srcset="assets/home-1280.webp 1280w, assets/home-2560.webp 2560w" sizes="(max-width: 1240px) calc(100vw - 32px), 1180px">
+                <img src="assets/home.png" width="2560" height="1600" alt="Stack desktop app home screen: a projects list with folio marked active, and the escacs/stack repository card showing 15 entries." fetchpriority="high" loading="eager">
+              </picture>
+            </div>
+            <div class="stage__panel" role="tabpanel" id="sp-browse" aria-labelledby="st-browse">
+              <picture>
+                <source type="image/webp" srcset="assets/browse-1280.webp 1280w, assets/browse-2560.webp 2560w" sizes="(max-width: 1240px) calc(100vw - 32px), 1180px">
+                <img src="assets/browse.png" width="2560" height="1600" alt="Stack catalog browser listing skills, styles, components and templates with a preview pane." loading="lazy" decoding="async">
+              </picture>
+            </div>
+            <div class="stage__panel" role="tabpanel" id="sp-detail" aria-labelledby="st-detail">
+              <picture>
+                <source type="image/webp" srcset="assets/detail-1280.webp 1280w, assets/detail-2560.webp 2560w" sizes="(max-width: 1240px) calc(100vw - 32px), 1180px">
+                <img src="assets/detail.png" width="2560" height="1600" alt="Stack entry detail view with file tabs and a docked properties panel." loading="lazy" decoding="async">
+              </picture>
+            </div>
+            <div class="stage__panel" role="tabpanel" id="sp-changes" aria-labelledby="st-changes">
+              <picture>
+                <source type="image/webp" srcset="assets/changes-1280.webp 1280w, assets/changes-2560.webp 2560w" sizes="(max-width: 1240px) calc(100vw - 32px), 1180px">
+                <img src="assets/changes.png" width="2560" height="1600" alt="Stack changes view: a unified diff of catalog.json and a pull request composer targeting main." loading="lazy" decoding="async">
+              </picture>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="harnesses" aria-labelledby="harness-h">
+      <div class="wrap">
+        <h2 class="two-tone" id="harness-h">One install reaches seven agent harnesses. <span>Stack detects each harness on your machine and copies its <code>SKILL.md</code> into the right folder.</span></h2>
+        <ul class="strip" role="list">
+          <li><span class="strip__name">Claude Code</span><code>~/.claude/skills</code></li>
+          <li><span class="strip__name">Codex</span><code>~/.codex/skills</code></li>
+          <li><span class="strip__name">Cursor</span><code>~/.cursor/skills</code></li>
+          <li><span class="strip__name">OpenCode</span><code>~/.config/opencode/skills</code></li>
+          <li><span class="strip__name">Antigravity</span><code>~/.gemini/antigravity/skills</code></li>
+          <li><span class="strip__name">Windsurf</span><code>~/.codeium/windsurf/skills</code></li>
+          <li><span class="strip__name">Universal Agents</span><code>~/.agents/skills</code></li>
+          <li class="strip__cmd"><span class="strip__name">Install into all</span><code>stack skill install</code></li>
+        </ul>
+        <ul class="facts" role="list">
+          <li>Copies you edited are kept. Stack records the hash it wrote in <code>.stack-skill-hash</code>.</li>
+          <li><code>--force</code> replaces edited copies when you mean it.</li>
+          <li>Skipped in CI, under <code>sudo</code>, and with <code>STACK_NO_AUTO_SKILL=1</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section section--rows" id="cli" aria-labelledby="rows-h">
+      <div class="wrap">
+        <h2 class="two-tone" id="rows-h">People get a desktop app. Agents get the same catalog as JSON. <span>Every view in the app maps to a CLI command, and every command takes <code>--json</code>.</span></h2>
+
+        <div class="row">
+          <div class="row__text">
+            <h3>Readable tables, parseable output</h3>
+            <p>Run a command and read an aligned table. Add <code>--json</code> and an agent gets the same data as structured output on stdout, with no colour codes or prompts to strip.</p>
+            <ul class="cmd-list" role="list">
+              <li><code>stack list</code></li>
+              <li><code>stack import</code></li>
+              <li><code>stack repo curate</code></li>
+              <li><code>stack repo publish</code></li>
+              <li><code>stack t3 inject</code></li>
+            </ul>
+          </div>
+          <div class="term" role="group" aria-label="stack list output in human and JSON form">
+            <div class="term__head">
+              <div class="seg" role="tablist" aria-label="Output format">
+                <button role="tab" type="button" id="tt-human" aria-selected="true" aria-controls="tp-human">Human</button>
+                <button role="tab" type="button" id="tt-json" aria-selected="false" tabindex="-1" aria-controls="tp-json"><code>--json</code></button>
+              </div>
+              <span class="term__title" id="term-title">$ stack list</span>
+            </div>
+            <div class="term__body">
+<pre class="term__panel" role="tabpanel" id="tp-human" aria-labelledby="tt-human" tabindex="0"><code><span class="t-p">$</span> stack list
+<b>Catalog</b>  <span class="t-d">4 entries</span>
+  <span class="t-d">KIND         ENTRY                      TAGS              SUMMARY</span>
+  <span class="t-g">───────────  ─────────────────────────  ────────────────  ───────────────────────────────────────</span>
+  [component]  component/command-palette  ui, solid         Keyboard-first command palette.
+  [skill]      skill/release-notes        git, writing      Draft release notes from merged PRs.
+  [skill]      skill/starter              workflow, agents  Starter skill included in your new stac…
+  [style]      style/alabaster            tokens, css       Cool alabaster tokens, light and dark.
+<span class="t-d">→ Run stack show &lt;id&gt; to inspect, or stack import &lt;id&gt; to add to your project.</span></code></pre>
+<pre class="term__panel" role="tabpanel" id="tp-json" aria-labelledby="tt-json" tabindex="0" hidden><code><span class="t-p">$</span> stack list --json
+{
+  <span class="t-k">"command"</span>: "list",
+  <span class="t-k">"kind"</span>: null,
+  <span class="t-k">"count"</span>: 4,
+  <span class="t-k">"entries"</span>: [
+    {
+      <span class="t-k">"id"</span>: "component/command-palette",
+      <span class="t-k">"kind"</span>: "component",
+      <span class="t-k">"name"</span>: "command-palette",
+      <span class="t-k">"summary"</span>: "Keyboard-first command palette.",
+      <span class="t-k">"status"</span>: "active",
+      <span class="t-k">"origin"</span>: "local",
+      <span class="t-k">"usage"</span>: "copy-component",
+      <span class="t-k">"doc"</span>: "",
+      <span class="t-k">"tags"</span>: ["ui", "solid"],
+      <span class="t-k">"targets"</span>: [],
+      <span class="t-k">"committed"</span>: true,
+      <span class="t-k">"files"</span>: 1,
+      <span class="t-k">"bytes"</span>: 36,
+      <span class="t-k">"preview"</span>: null
+    },
+    {
+      <span class="t-k">"id"</span>: "skill/release-notes",
+      <span class="t-k">"kind"</span>: "skill",
+      <span class="t-k">"name"</span>: "release-notes",
+      <span class="t-k">"summary"</span>: "Draft release notes from merged PRs.",
+      <span class="t-k">"status"</span>: "active",
+      <span class="t-k">"origin"</span>: "local",
+      <span class="t-k">"usage"</span>: "agent-skill",
+      <span class="t-k">"doc"</span>: "SKILL.md",
+      <span class="t-k">"tags"</span>: ["git", "writing"],
+      <span class="t-k">"targets"</span>: [],
+      <span class="t-k">"committed"</span>: true,
+      <span class="t-k">"files"</span>: 1,
+      <span class="t-k">"bytes"</span>: 116,
+      <span class="t-k">"preview"</span>: null
+    },
+    {
+      <span class="t-k">"id"</span>: "skill/starter",
+      <span class="t-k">"kind"</span>: "skill",
+      <span class="t-k">"name"</span>: "starter",
+      <span class="t-k">"summary"</span>: "Starter skill included in your new stack repository.",
+      <span class="t-k">"status"</span>: "active",
+      <span class="t-k">"origin"</span>: "local",
+      <span class="t-k">"usage"</span>: "agent-skill",
+      <span class="t-k">"doc"</span>: "SKILL.md",
+      <span class="t-k">"tags"</span>: ["workflow", "agents"],
+      <span class="t-k">"targets"</span>: [],
+      <span class="t-k">"committed"</span>: true,
+      <span class="t-k">"files"</span>: 1,
+      <span class="t-k">"bytes"</span>: 216,
+      <span class="t-k">"preview"</span>: null
+    },
+    {
+      <span class="t-k">"id"</span>: "style/alabaster",
+      <span class="t-k">"kind"</span>: "style",
+      <span class="t-k">"name"</span>: "alabaster",
+      <span class="t-k">"summary"</span>: "Cool alabaster tokens, light and dark.",
+      <span class="t-k">"status"</span>: "active",
+      <span class="t-k">"origin"</span>: "local",
+      <span class="t-k">"usage"</span>: "stylesheet",
+      <span class="t-k">"doc"</span>: "",
+      <span class="t-k">"tags"</span>: ["tokens", "css"],
+      <span class="t-k">"targets"</span>: [],
+      <span class="t-k">"committed"</span>: true,
+      <span class="t-k">"files"</span>: 1,
+      <span class="t-k">"bytes"</span>: 26,
+      <span class="t-k">"preview"</span>: null
+    }
+  ],
+  <span class="t-k">"uncommitted"</span>: []
+}</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="row row--flip" id="workflow">
+          <div class="row__text">
+            <h3>Edit the catalog, review the diff, open the PR</h3>
+            <p>Catalog edits land on a branch. Stack shows the unified diff, then pushes or opens a pull request, depending on what GitHub lets you do. It reads your role, branch protection and repository rulesets, so it never tries a push that will be rejected.</p>
+            <div class="table-wrap">
+              <table class="flow">
+                <caption class="sr-only">How Stack publishes catalog edits, by GitHub access</caption>
+                <thead><tr><th scope="col">Your GitHub access</th><th scope="col">Stack publishes by</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">Write access, default branch open</th><td><code>direct-push</code></td></tr>
+                  <tr><th scope="row">Write access, protection or ruleset requires a PR</th><td><code>pull-request</code></td></tr>
+                  <tr><th scope="row">Read access, forking allowed</th><td><code>fork-pr</code></td></tr>
+                  <tr><th scope="row">Read access without forking, or archived repo</th><td><code>read-only</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="row__note">Roles come from GitHub: <code>admin</code>, <code>maintainer</code>, <code>contributor</code>, <code>reader</code>. Check yours with <code>stack auth status</code>.</p>
+          </div>
+          <div class="pr">
+            <figure class="diff" aria-label="Diff of catalog.json, one line changed">
+              <figcaption class="diff__head"><span>catalog.json</span><span class="stat"><span class="add">+1</span> <span class="del">−1</span></span></figcaption>
+              <div class="diff__body">
+                <div class="dl dl--hunk"><span class="ln"></span><span class="ln"></span><span class="g"></span><span class="tx">@@ -1,7 +1,7 @@</span></div>
+                <div class="dl"><span class="ln">2</span><span class="ln">2</span><span class="g"> </span><span class="tx">  "version": 1,</span></div>
+                <div class="dl"><span class="ln">3</span><span class="ln">3</span><span class="g"> </span><span class="tx">  "entries": [</span></div>
+                <div class="dl dl--del"><span class="ln">4</span><span class="ln"></span><span class="g">-</span><span class="tx">    { "id": "skills/file-pr", "status": "stable", "summary": "File a concise pull request from the current branch.", "tags": ["git","workflow"] },</span></div>
+                <div class="dl dl--add"><span class="ln"></span><span class="ln">4</span><span class="g">+</span><span class="tx">    { "id": "skills/file-pr", "status": "stable", "summary": "File a concise, review-ready pull request from the current branch.", "tags": ["git","workflow"] },</span></div>
+                <div class="dl"><span class="ln">5</span><span class="ln">5</span><span class="g"> </span><span class="tx">    { "id": "skills/ponytail", "status": "experimental", … },</span></div>
+              </div>
+            </figure>
+            <div class="pr__card" aria-label="Pull request composer">
+              <p class="pr__title">chore(stack): update file-pr</p>
+              <p class="pr__branch"><code>stack/vikas/update-file-pr</code> <span>into</span> <code>main</code></p>
+              <span class="pr__btn" aria-hidden="true">Create pull request</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row__text">
+            <h3>Your repo, plus the marketplaces you already use</h3>
+            <p>Start a stack repo locally or point Stack at one on GitHub. Pull skills from Claude Skill Marketplaces (<code>.claude-plugin/marketplace.json</code>) and components from shadcn/ui registries (<code>registry.json</code>). Each import records where it came from in <code>stack.toml</code>.</p>
+          </div>
+          <div class="cmds" role="group" aria-label="Repository and marketplace commands">
+            <dl>
+              <div><dt><code>stack repo init ~/my-stack</code></dt><dd>Create a new stack repo on disk</dd></div>
+              <div><dt><code>stack repo connect owner/my-stack</code></dt><dd>Use an existing GitHub repo</dd></div>
+              <div><dt><code>stack marketplace add anthropic anthropics/skills --type claude-skills</code></dt><dd>Add a Claude Skills marketplace</dd></div>
+              <div><dt><code>stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn</code></dt><dd>Add a shadcn/ui registry</dd></div>
+              <div><dt><code>stack marketplace install shadcn:button</code></dt><dd>Import one item, with provenance</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="row row--flip">
+          <div class="row__text">
+            <h3>Hand an entry to a T3 Code thread</h3>
+            <p>Stack talks to the <code>t3</code> CLI directly. It sends a skill into a new or existing thread over stdin and keeps <code>stack.toml</code> in step across every git worktree of the project.</p>
+          </div>
+          <div class="cmds" role="group" aria-label="T3 Code commands">
+            <dl>
+              <div><dt><code>stack t3 status</code></dt><dd>T3 CLI version, worktrees and threads</dd></div>
+              <div><dt><code>stack t3 inject skill/starter --new --prompt "Follow this workflow"</code></dt><dd>Start a thread with the skill attached</dd></div>
+              <div><dt><code>stack t3 sync-worktrees</code></dt><dd>Sync imports across all worktrees</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="closer" aria-labelledby="closer-h">
+      <div class="wrap">
+        <h2 id="closer-h">Stop copying skills between agent folders.</h2>
+        <p>Put them in one repo and let Stack install them everywhere. Download the desktop app, or install the CLI in one command.</p>
+        <div class="btn-row btn-row--center">
+          <a class="btn btn--primary" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Download for Linux</a>
+          <a class="btn btn--ghost" href="#install" data-focus-install>Install the CLI</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer__row">
+      <p class="footer__legal"><svg class="footer__mark" aria-hidden="true"><use href="#mark"/></svg> © <span id="year">2026</span> escacs. Stack is MIT licensed.</p>
+      <nav class="footer__nav" aria-label="Footer">
+        <a href="https://github.com/escacs/stack-app">GitHub</a>
+        <a href="https://github.com/escacs/stack-app/releases">Releases</a>
+        <a href="https://www.npmjs.com/package/@escacs/stack-cli">npm</a>
+        <a href="https://github.com/escacs/stack-app/issues">Issues</a>
+        <a href="https://github.com/escacs/stack-app/blob/main/LICENSE">License</a>
+        <a href="llms.txt">llms.txt</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
