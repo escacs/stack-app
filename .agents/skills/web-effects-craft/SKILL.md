@@ -11,7 +11,7 @@ This skill adds one or two effects that earn their bytes, then proves they cost 
 
 | Situation | Mode |
 |---|---|
-| A page built by `saas-landing-taste`, a brand skill, or a stylized/design-system skill has locked layout, copy and tokens | **Pass 2.** Read what exists, add effects inside the slots it leaves |
+| A page built by `saas-landing-taste`, a brand skill, or a stylized/design-system skill has locked layout, copy and tokens (including when the user opts in to the optional effects pass offered at the end of `saas-landing-taste` Step 5) | **Optional in-session pass / Pass 2.** Read what exists, add effects inside the slots it leaves |
 | The user asks to "add a shader / globe / scroll story / text reveal" to an existing site | **Standalone pass.** Same rules; you still own nothing but the effect layer |
 | The user asks to audit or tone down existing effects | **Review pass.** Run §7 and `references/guardrails.md`, report, then fix only what fails |
 | Docs, dashboards, forms, checkout, settings, logged-in app surfaces | **Do not run** beyond T0 micro-interactions (§4). Effects there cost task speed |

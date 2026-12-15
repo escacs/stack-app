@@ -128,6 +128,7 @@ T1 leads whenever it exists. T2 never renders UI, text, logos or real people. If
 5. Score with the 8-dimension rubric in `references/anti-slop-and-critique.md`. **Ship gate: total ≥ 26/32, no dimension ≤ 1, zero P0 findings.**
 6. Fix P0 and P1 findings, do one "remove one accessory" pass, re-shoot, re-score.
 7. Append the direction, hero and surface IDs to `.taste/history.json` in the shape from Step 2. Record user corrections as rules with reasons in `.taste/DESIGN.md`, which §2 reads on the next run.
+8. **Optional effects pass (ask the user):** unless the user already requested shaders/effects up front (or explicitly asked for zero effects), offer one concise follow-up question once the base page passes the ship gate — e.g. *"Would you like to run an optional `web-effects-craft` pass (shaders, interactive lighting, GSAP/Motion choreography, or React Bits primitives)?"* If they say yes, load `web-effects-craft` in the same session without touching locked layout, copy, or tokens.
 
 ## 4. What every page ships
 
