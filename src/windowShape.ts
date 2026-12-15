@@ -1,17 +1,22 @@
-// Window corners. The window is opaque: on Linux a transparent window makes
-// WebKitGTK alpha-composite the whole surface on every frame, a known source
-// of scroll and animation jank (NVIDIA, Wayland, fractional scaling). An opaque
-// window has square corners, so the shell does not clip itself and nothing
-// needs to watch the window.
+// Window corners. Rust decides per platform whether the main window is
+// transparent (src-tauri/src/lib.rs, `rounded_window`) and, when it is, sets
+// `window.__STACK_ROUNDED__` before this module loads:
 //
-// To bring the rounded corners back, set `"transparent": true` on the window in
-// src-tauri/tauri.conf.json and ROUNDED below to true: the shell then clips
-// itself to a rounded rectangle (app.css, #shell) and goes square while the
-// window is maximized or fullscreen.
+// - macOS: transparent. The shell clips itself to a rounded rectangle
+//   (app.css, #shell) and goes square while maximized or fullscreen, so no
+//   transparent corner ever shows against a screen edge.
+// - Windows: opaque. Windows 11 rounds the frameless window itself.
+// - Linux: opaque by default. A transparent window makes WebKitGTK
+//   alpha-composite the whole surface on every frame, a known source of scroll
+//   and animation jank (NVIDIA, Wayland, fractional scaling). Launch with
+//   STACK_ROUNDED_WINDOW=1 to get rounded corners anyway.
+//
+// An opaque window keeps `html[data-square]` set for good: the page paints its
+// own background and nothing needs to watch the window.
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
-/** Must match `"transparent"` on the window in src-tauri/tauri.conf.json. */
-export const ROUNDED = false;
+/** True when the window is transparent and the page draws rounded corners. */
+export const ROUNDED = (globalThis as { __STACK_ROUNDED__?: unknown }).__STACK_ROUNDED__ === true;
 
 /** Keep `html[data-square]` in step with the window state; returns a cleanup. */
 export function trackWindowShape(): () => void {

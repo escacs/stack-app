@@ -47,6 +47,47 @@ pub fn update_available_payload(version: &str) -> serde_json::Value {
 /// Window title of a nightly build, so the taskbar and window switcher say so too.
 pub const NIGHTLY_TITLE: &str = "Stack Nightly";
 
+/// Env var that opts a Linux build into the transparent, rounded window.
+pub const ROUNDED_WINDOW_ENV: &str = "STACK_ROUNDED_WINDOW";
+
+/// Whether the main window is transparent so the page can round its corners
+/// (`src/windowShape.ts`, `#shell` in `src/app.css`).
+///
+/// - macOS: yes. The compositor handles a transparent window at no cost, and a
+///   frameless opaque window would have square corners.
+/// - Windows: no. With `"shadow": true` Windows 11 rounds the frameless window
+///   itself, so the page stays square inside it.
+/// - Linux: only when `STACK_ROUNDED_WINDOW=1`. A transparent window makes
+///   WebKitGTK alpha-composite the whole surface on every frame, a known
+///   source of scroll and animation jank (NVIDIA, Wayland, fractional scaling).
+pub fn rounded_window(os: &str, linux_opt_in: Option<&str>) -> bool {
+    match os {
+        "macos" => true,
+        "linux" => linux_opt_in.is_some_and(|v| v.trim() == "1"),
+        _ => false,
+    }
+}
+
+/// Builds the main window from its `tauri.conf.json` entry (`"create": false`),
+/// choosing transparency at runtime. The page reads `__STACK_ROUNDED__`.
+fn build_main_window(app: &tauri::App) -> tauri::Result<tauri::WebviewWindow> {
+    let opt_in = std::env::var(ROUNDED_WINDOW_ENV).ok();
+    let rounded = rounded_window(std::env::consts::OS, opt_in.as_deref());
+    let conf = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .unwrap_or_default();
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &conf)?.transparent(rounded);
+    if rounded {
+        builder = builder.initialization_script("window.__STACK_ROUNDED__ = true;");
+    }
+    builder.build()
+}
+
 /// True for a nightly build: a `+nightly.N` version on top of the last stable
 /// one, such as `0.2.0+nightly.1` (see docs/UPDATES.md); the `-nightly`
 /// pre-release spelling counts too. Mirrors `isNightly` in src/updater.ts,
@@ -114,11 +155,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            let window = build_main_window(app)?;
             if is_nightly(env!("CARGO_PKG_VERSION")) {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Err(e) = window.set_title(NIGHTLY_TITLE) {
-                        eprintln!("stack: could not title the nightly window: {e}");
-                    }
+                if let Err(e) = window.set_title(NIGHTLY_TITLE) {
+                    eprintln!("stack: could not title the nightly window: {e}");
                 }
             }
             // Non-blocking update check at startup. Failures go to stderr
@@ -221,6 +261,25 @@ mod tests {
             update_available_payload("0.1.2"),
             serde_json::json!({ "version": "0.1.2" })
         );
+    }
+
+    #[test]
+    fn rounded_window_per_platform() {
+        assert!(rounded_window("macos", None));
+        assert!(!rounded_window("windows", Some("1")));
+        assert!(!rounded_window("linux", None));
+        assert!(!rounded_window("linux", Some("0")));
+        assert!(rounded_window("linux", Some("1")));
+    }
+
+    #[test]
+    fn main_window_is_built_in_setup() {
+        // `build_main_window` creates "main"; a second, config-created copy would fail.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let win = &conf["app"]["windows"][0];
+        assert_eq!(win["create"], serde_json::json!(false));
+        assert_eq!(win["transparent"], serde_json::json!(false));
     }
 
     #[test]

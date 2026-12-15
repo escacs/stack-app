@@ -11,6 +11,7 @@
   },
   "app": {
     "withGlobalTauri": false,
+    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "Stack",
@@ -20,7 +21,9 @@
         "minHeight": 520,
         "center": true,
         "decorations": false,
-        "transparent": false
+        "transparent": false,
+        "shadow": true,
+        "create": false
       }
     ],
     "security": {

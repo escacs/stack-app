@@ -340,7 +340,7 @@ h2::before { content: none; }
 /* presets --------------------------------------------------------------------- */
 /* Bundles are cards in a grid (two across on a wide sheet); a card with its plan open spans the row. */
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: var(--space-3); align-items: start; }
-.presets .preset { min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--surface-low); box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / .08); }
+.presets .preset { min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--surface-low); }
 .presets .preset:has(.plan) { grid-column: 1 / -1; }
 .presets .preset .plan { margin: var(--space-3) 0 0; background: var(--surface); }
 .presets .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "nm cnt acts" "desc desc desc" "tgt tgt tgt"; align-items: center; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; }
@@ -1002,7 +1002,7 @@ a.browse__crumb:hover { color: var(--on-surface); text-decoration: underline; }
   }
 }
 /* import plan, review changes and the diff -------------------------------------------- */
-.plan { margin: var(--space-4) 0; padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--surface-low); box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / .08), inset 0 1px 2px rgb(var(--shadow-rgb) / .03); }
+.plan { margin: var(--space-4) 0; padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--surface-low); }
 .plan:focus { outline: none; }
 .plan__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
 .plan .plan__title { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--on-surface); }
@@ -1060,7 +1060,7 @@ a.browse__crumb:hover { color: var(--on-surface); text-decoration: underline; }
 .epv__scroll .plan__foot { position: sticky; bottom: calc(var(--space-4) * -1); z-index: 1; margin-inline: calc(var(--space-5) * -1); padding: var(--space-3) var(--space-5); background: var(--surface-low); border-radius: 0 0 var(--radius-card) var(--radius-card); }
 .plan__reason { margin: 0; flex: 1 1 24ch; font-size: var(--font-size-sm); color: var(--on-surface-variant); }
 .plan__actions { display: inline-flex; gap: var(--space-2); margin-left: auto; }
-.review { margin: var(--space-2) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--surface-low); box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / .08); }
+.review { margin: var(--space-2) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--surface-low); }
 .review > .sa-alert { margin-top: var(--space-3); max-width: none; }
 .review__facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); font-weight: var(--font-weight-medium); font-size: var(--font-size-sm); }
 .review__fact:before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: var(--space-2); border-radius: var(--radius-full); background: var(--info); }
@@ -1451,12 +1451,15 @@ a.browse__crumb:hover { color: var(--on-surface); text-decoration: underline; }
 
 /* Side-by-side list + inspector on wide screens; narrow (<1000px) switches to full-width inspector via [data-narrow][data-open]. */
 
-/* Window corners (see windowShape.ts): the window is opaque, so html[data-square] is always set and the shell
-   is square. With a transparent window the shell clips itself to this radius, square when maximized or fullscreen. */
+/* Window corners (see windowShape.ts). A transparent window (macOS, or Linux with STACK_ROUNDED_WINDOW=1) shows
+   the shell clipped to this radius with a faint edge against the desktop; maximized or fullscreen it goes square.
+   An opaque window (Windows, Linux by default) keeps html[data-square] and paints the page itself. */
 :root { --window-radius: var(--radius-xl); }
 html, body { background: transparent; }
 #shell { border-radius: var(--window-radius); overflow: hidden; background: var(--background); box-shadow: inset 0 0 0 1px rgb(var(--shadow-rgb) / 0.14); }
 html[data-square] { --window-radius: 0px; }
+/* A square window has no edge to draw, and the full-window inset ring costs a composited pass. */
+html[data-square] #shell { box-shadow: none; }
 /* Nothing shows through a square window: paint the page itself, so no default webview colour ever peeks out. */
 html[data-square], html[data-square] body { background: var(--background); }
 
