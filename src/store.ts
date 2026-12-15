@@ -64,17 +64,18 @@ export const [authInfo, setAuthInfo] = createSignal<AuthReport | null>(null);
 export const [authLoading, setAuthLoading] = createSignal(false);
 
 /** Probe GitHub / local auth status and role for the active stack checkout. */
-export async function refreshAuth(stackDir?: string | null): Promise<AuthReport | null> {
+export async function refreshAuth(stackDir?: string | null, opts: { silent?: boolean } = {}): Promise<AuthReport | null> {
   const dir = stackDir !== undefined ? stackDir : (stack()?.path ?? config()?.stackPath ?? null);
-  setAuthLoading(true);
+  if (!opts.silent) setAuthLoading(true);
   try {
     const info = await authStatus(dir);
+    lastAuthAt = Date.now();
     setAuthInfo(info);
     return info;
   } catch {
     return null;
   } finally {
-    setAuthLoading(false);
+    if (!opts.silent) setAuthLoading(false);
   }
 }
 // Release version from tauri.conf (matches the GitHub release tag minus
@@ -311,6 +312,7 @@ let lastLock: { proj: string; at: number; raw: string; diskChecked: boolean } | 
 /** Background reads (focus, visibility, the timer) wait at least this long after the last read. */
 const BACKGROUND_MIN_MS = 30_000;
 
+let lastAuthAt = 0;
 let backgroundRunning = false;
 /**
  * Quiet refresh for the Project tab badge: on focus / visibility and every few
@@ -319,12 +321,18 @@ let backgroundRunning = false;
  * visibility together), and never shows the busy text.
  */
 export async function backgroundRefresh(): Promise<void> {
+  if (backgroundRunning || busy() !== null || inflight.length || stack()?.valid === false) return;
   const proj = config()?.project ?? null;
-  if (backgroundRunning || busy() !== null || inflight.length || !proj || stack()?.valid === false) return;
-  if (lastLock && lastLock.proj === proj && Date.now() - lastLock.at < BACKGROUND_MIN_MS) return;
+  const now = Date.now();
+  const wantAuth = now - lastAuthAt >= BACKGROUND_MIN_MS;
+  const wantProj = Boolean(proj && (!lastLock || lastLock.proj !== proj || now - lastLock.at >= BACKGROUND_MIN_MS));
+  if (!wantAuth && !wantProj) return;
   backgroundRunning = true;
   try {
-    await Promise.all([refreshLock({ silent: true }), refreshT3Workspace(proj)]);
+    const tasks: Promise<unknown>[] = [];
+    if (wantAuth) tasks.push(refreshAuth(undefined, { silent: true }));
+    if (wantProj && proj) tasks.push(refreshLock({ silent: true }), refreshT3Workspace(proj));
+    await Promise.all(tasks);
   } finally {
     backgroundRunning = false;
   }

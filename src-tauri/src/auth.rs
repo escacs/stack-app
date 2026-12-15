@@ -477,14 +477,14 @@ fn probe_local_default_branch(stack_dir: &Path) -> Option<String> {
     None
 }
 
-fn probe_git_user_name(stack_dir: Option<&Path>) -> Option<String> {
+fn probe_git_config(stack_dir: Option<&Path>, key: &str) -> Option<String> {
     let git = resolve_bin("git")?;
     let mut cmd = Command::new(git);
     unpoison_env(&mut cmd);
     if let Some(dir) = stack_dir {
         cmd.arg("-C").arg(dir);
     }
-    cmd.args(["config", "user.name"]);
+    cmd.args(["config", key]);
     let (code, out, _) = run_with_timeout_hint(
         &mut cmd,
         PROBE_TIMEOUT,
@@ -495,11 +495,31 @@ fn probe_git_user_name(stack_dir: Option<&Path>) -> Option<String> {
     if code != 0 {
         return None;
     }
-    let name = String::from_utf8_lossy(&out.bytes).trim().to_string();
-    if name.is_empty() {
+    let val = String::from_utf8_lossy(&out.bytes).trim().to_string();
+    if val.is_empty() {
         None
     } else {
-        Some(name)
+        Some(val)
+    }
+}
+
+/// Extract a GitHub login from a GitHub noreply email such as
+/// `12345+alice@users.noreply.github.com` or `alice@users.noreply.github.com`.
+pub fn parse_github_noreply_login(email: &str) -> Option<String> {
+    let local = email.trim().strip_suffix("@users.noreply.github.com")?;
+    let candidate = local.rsplit('+').next().unwrap_or(local).trim();
+    if is_safe_slug_segment(candidate) {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+fn github_avatar_url(login: &str) -> Option<String> {
+    if is_safe_slug_segment(login) {
+        Some(format!("https://github.com/{login}.png?size=96"))
+    } else {
+        None
     }
 }
 
@@ -602,8 +622,25 @@ pub fn auth_status(stack_dir: Option<String>) -> Result<AuthReport, String> {
     let gh_user = probe_gh_user();
     let signed_in = gh_user.is_some();
     let (login, name, avatar_url) = match gh_user {
-        Some(u) => (u.login, u.name, u.avatar_url),
-        None => (None, probe_git_user_name(resolved_stack.as_deref()), None),
+        Some(u) => {
+            let av = u
+                .avatar_url
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| u.login.as_deref().and_then(github_avatar_url));
+            (u.login, u.name, av)
+        }
+        None => {
+            let git_name = probe_git_config(resolved_stack.as_deref(), "user.name");
+            let git_login = probe_git_config(resolved_stack.as_deref(), "github.user")
+                .filter(|s| is_safe_slug_segment(s))
+                .or_else(|| {
+                    probe_git_config(resolved_stack.as_deref(), "user.email")
+                        .as_deref()
+                        .and_then(parse_github_noreply_login)
+                });
+            let av = git_login.as_deref().and_then(github_avatar_url);
+            (git_login, git_name, av)
+        }
     };
 
     let repo_meta = match (&repo_slug, signed_in) {

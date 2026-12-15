@@ -153,7 +153,7 @@ export default function Home(props: { scenario: string }) {
         <div class="home__greeting">
           <h1 class="home__title">
             <Show
-              when={auth()?.signedIn && auth()?.login}
+              when={auth()?.name || auth()?.login}
               fallback="Welcome to Stack"
             >
               Welcome back, {auth()?.name || `@${auth()?.login}`}
@@ -306,13 +306,6 @@ export default function Home(props: { scenario: string }) {
           </div>
         </div>
       </section>
-
-      <div class="home__footer">
-        <a class="home__footer-link" href={href(props.scenario, 'settings')}>
-          <Icon name="settings" size={14} />
-          <span>Settings</span>
-        </a>
-      </div>
     </div>
   );
 }

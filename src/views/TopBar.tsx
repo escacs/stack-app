@@ -4,7 +4,7 @@
 // Right: busy indicator, node-missing badge, compact worktree pill + project
 // picker (only inside a project), and the clean avatar/account menu button.
 import { placeFixed } from '../menuPlace';
-import { For, Show, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import {
   attentionCount,
   authInfo,
@@ -66,6 +66,12 @@ type MenuKind = 'project' | 'user' | 'worktree';
 export function TitleTools(props: { scenario: string; segs: string[] }) {
   const [open, setOpen] = createSignal<MenuKind | null>(null);
   const [pos, setPos] = createSignal({ top: 0, right: 0 });
+  const [avatarFailed, setAvatarFailed] = createSignal(false);
+  createEffect(() => {
+    // Reset image error state whenever the synced avatar URL updates.
+    authInfo()?.avatarUrl;
+    setAvatarFailed(false);
+  });
   let trigger: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
 
@@ -170,24 +176,41 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
           <Icon name="chevronDown" size={11} class="projpill__caret" />
         </button>
       </Show>
+      <a
+        href={href(props.scenario, 'settings')}
+        class="topbar-icon-btn"
+        aria-label="Settings"
+        aria-current={view() === 'settings' ? 'page' : undefined}
+        data-active={view() === 'settings' ? '' : undefined}
+        title="Settings"
+      >
+        <Icon name="settings" size={14} />
+      </a>
       <button
         type="button"
         class="avatar-btn"
         aria-label="Account and menu"
         aria-haspopup="menu"
         aria-expanded={open() === 'user'}
-        title={authInfo()?.login ? `@${authInfo()?.login}` : workerName() ?? 'Account and settings'}
+        title={authInfo()?.login ? `@${authInfo()?.login}` : authInfo()?.name ?? workerName() ?? 'Account'}
         onClick={(e) => show('user', e.currentTarget)}
       >
         <Show
-          when={authInfo()?.avatarUrl}
+          when={authInfo()?.avatarUrl && !avatarFailed()}
           fallback={
             <Show when={userInitial()} fallback={<Icon name="user" size={13} />}>
               {(ch) => <span class="avatar-btn__initial">{ch()}</span>}
             </Show>
           }
         >
-          {(url) => <img class="avatar-btn__img" src={url()} alt="" />}
+          <img
+            class="avatar-btn__img"
+            src={authInfo()?.avatarUrl ?? ''}
+            alt=""
+            draggable={false}
+            referrerpolicy="no-referrer"
+            onError={() => setAvatarFailed(true)}
+          />
         </Show>
       </button>
 

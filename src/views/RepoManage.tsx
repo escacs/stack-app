@@ -350,6 +350,7 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
                     title="Close editor (Esc)"
                     aria-label="Close editor"
                     disabled={saving() || removing()}
+                    ref={(el) => queueMicrotask(() => el.focus())}
                     onClick={() => void closeDrawer()}
                   >
                     <Icon name="x" size={15} />
