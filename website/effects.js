@@ -15,6 +15,7 @@
   var mqFine = window.matchMedia('(hover: hover) and (pointer: fine)');
   var mqDark = window.matchMedia('(prefers-color-scheme: dark)');
   var mqForced = window.matchMedia('(forced-colors: active)');
+  var isTouchMobile = !mqFine.matches && window.innerWidth <= 900;
 
   function motionOK() {
     return !mqReduce.matches && !doc.hasAttribute('data-reduce-motion') && !mqForced.matches;
@@ -732,14 +733,14 @@
   }
 
   var heroHost = document.querySelector('[data-fx-hero-shader], [data-fx="hero-field"], .intro, .hero, .page-hero');
-  if (heroHost) mountHeroSurface(heroHost);
+  if (heroHost && !isTouchMobile) mountHeroSurface(heroHost);
 
   /* =========================================================================
      2A. Kinetic Hero Typography ([data-fx-blur-text], [data-fx="split"])
          Progressive WAAPI word-by-word blur-to-sharp entrance.
      ========================================================================= */
   function initBlurText() {
-    if (!motionOK() || (window.scrollY || 0) >= 80) return;
+    if (!motionOK() || isTouchMobile || (window.scrollY || 0) >= 80) return;
     var el = document.querySelector('[data-fx-blur-text], [data-fx="split"]');
     if (!el || typeof el.animate !== 'function') return;
 
@@ -1352,6 +1353,11 @@
     function tick(now) {
       raf = 0;
       if (!visible || document.hidden || !motionOK()) return;
+      var anyBurst = false;
+      for (var k = 0; k < beams.length; k++) {
+        if (beams[k].burstStart >= 0) { anyBurst = true; break; }
+      }
+      if (isTouchMobile && !anyBurst) return;
       raf = requestAnimationFrame(tick);
 
       var tier = effectsTier();
