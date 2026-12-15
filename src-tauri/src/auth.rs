@@ -1004,6 +1004,296 @@ pub fn repo_remove_entry(stack_dir: Option<String>, id: String) -> Result<StackR
     run_cli_command(&cli_args, &canon_stack, "repo remove-entry")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPrInfo {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub branch: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub review_decision: Option<String>,
+    pub mergeable: Option<String>,
+    /// `"passing" | "failing" | "pending" | "none"`
+    pub checks_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSyncStatus {
+    pub branch: String,
+    pub default_branch: String,
+    pub dirty_count: usize,
+    pub changed_files: Vec<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub current_pr: Option<RepoPrInfo>,
+    pub open_prs: Vec<RepoPrInfo>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhCheckItem {
+    #[serde(default)]
+    conclusion: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPrListItem {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    head_ref_name: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    review_decision: Option<String>,
+    #[serde(default)]
+    mergeable: Option<String>,
+    #[serde(default)]
+    status_check_rollup: Vec<GhCheckItem>,
+}
+
+fn summarize_checks(items: &[GhCheckItem]) -> String {
+    if items.is_empty() {
+        return "none".to_string();
+    }
+    let mut has_pending = false;
+    for item in items {
+        let conc = item.conclusion.as_deref().unwrap_or("").to_ascii_uppercase();
+        let st = item
+            .state
+            .as_deref()
+            .or(item.status.as_deref())
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        if matches!(
+            conc.as_str(),
+            "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+        ) || matches!(st.as_str(), "FAILURE" | "ERROR")
+        {
+            return "failing".to_string();
+        }
+        if matches!(
+            st.as_str(),
+            "PENDING" | "QUEUED" | "IN_PROGRESS" | "EXPECTED" | "WAITING"
+        ) || (conc.is_empty() && st != "SUCCESS")
+        {
+            has_pending = true;
+        }
+    }
+    if has_pending {
+        "pending".to_string()
+    } else {
+        "passing".to_string()
+    }
+}
+
+fn probe_git_branch(stack_dir: &Path) -> Option<String> {
+    let git = resolve_bin("git")?;
+    let mut cmd = Command::new(git);
+    unpoison_env(&mut cmd);
+    cmd.arg("-C")
+        .arg(stack_dir)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"]);
+    let (code, out, _) = run_with_timeout_hint(
+        &mut cmd,
+        PROBE_TIMEOUT,
+        "git branch",
+        "git branch probe timed out",
+    )
+    .ok()?;
+    if code != 0 {
+        return None;
+    }
+    let b = String::from_utf8_lossy(&out.bytes).trim().to_string();
+    if b.is_empty() { None } else { Some(b) }
+}
+
+fn probe_git_changed_files(stack_dir: &Path) -> Vec<String> {
+    let Some(git) = resolve_bin("git") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(git);
+    unpoison_env(&mut cmd);
+    cmd.arg("-C")
+        .arg(stack_dir)
+        .args(["status", "--porcelain"]);
+    let Ok((0, out, _)) = run_with_timeout_hint(
+        &mut cmd,
+        PROBE_TIMEOUT,
+        "git status",
+        "git status probe timed out",
+    ) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.bytes)
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.len() > 2 {
+                Some(line[3..].trim().to_string())
+            } else if !trimmed.is_empty() {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn probe_git_ahead_behind(stack_dir: &Path) -> (u32, u32) {
+    let Some(git) = resolve_bin("git") else {
+        return (0, 0);
+    };
+    let mut cmd = Command::new(git);
+    unpoison_env(&mut cmd);
+    cmd.arg("-C")
+        .arg(stack_dir)
+        .args(["rev-list", "--left-right", "--count", "HEAD...@{u}"]);
+    let Ok((0, out, _)) = run_with_timeout_hint(
+        &mut cmd,
+        PROBE_TIMEOUT,
+        "git rev-list",
+        "git rev-list probe timed out",
+    ) else {
+        return (0, 0);
+    };
+    let text = String::from_utf8_lossy(&out.bytes);
+    let mut parts = text.split_whitespace();
+    let ahead = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let behind = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    (ahead, behind)
+}
+
+fn probe_gh_open_prs(stack_dir: &Path) -> Vec<RepoPrInfo> {
+    let Some(gh) = resolve_bin("gh") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(gh);
+    unpoison_env(&mut cmd);
+    cmd.current_dir(stack_dir).args([
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "10",
+        "--json",
+        "number,title,url,headRefName,state,isDraft,reviewDecision,mergeable,statusCheckRollup",
+    ]);
+    let Ok((0, out, _)) = run_with_timeout_hint(
+        &mut cmd,
+        PROBE_TIMEOUT,
+        "gh pr list",
+        "GitHub PR list probe timed out",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(items) = serde_json::from_slice::<Vec<GhPrListItem>>(&out.bytes) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .map(|it| {
+            let checks_state = summarize_checks(&it.status_check_rollup);
+            RepoPrInfo {
+                number: it.number,
+                title: it.title,
+                url: it.url,
+                branch: it.head_ref_name,
+                state: it.state,
+                is_draft: it.is_draft,
+                review_decision: it.review_decision.filter(|s| !s.trim().is_empty()),
+                mergeable: it.mergeable.filter(|s| !s.trim().is_empty()),
+                checks_state,
+            }
+        })
+        .collect()
+}
+
+/// Live git + GitHub PR synchronization status for the active stack checkout.
+pub fn repo_sync_status(stack_dir: Option<String>) -> Result<RepoSyncStatus, String> {
+    let (canon_stack, _) = resolve_stack_dir(stack_dir.as_deref())?;
+    let default_branch =
+        probe_local_default_branch(&canon_stack).unwrap_or_else(|| "main".to_string());
+    let branch = probe_git_branch(&canon_stack).unwrap_or_else(|| default_branch.clone());
+    let changed_files = probe_git_changed_files(&canon_stack);
+    let dirty_count = changed_files.len();
+    let (ahead, behind) = probe_git_ahead_behind(&canon_stack);
+    let open_prs = probe_gh_open_prs(&canon_stack);
+    let current_pr = open_prs.iter().find(|pr| pr.branch == branch).cloned();
+
+    Ok(RepoSyncStatus {
+        branch,
+        default_branch,
+        dirty_count,
+        changed_files,
+        ahead,
+        behind,
+        current_pr,
+        open_prs,
+    })
+}
+
+pub fn build_repo_publish_args(
+    canon_stack: &Path,
+    message: Option<&str>,
+    pr: bool,
+    draft: bool,
+) -> Result<Vec<String>, String> {
+    let mut args = vec![
+        "repo".to_string(),
+        "publish".to_string(),
+        "--stack".to_string(),
+        canon_stack.display().to_string(),
+    ];
+    if let Some(m) = message.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--message".to_string());
+        args.push(validate_cli_value(m, "message", true)?);
+    }
+    if pr {
+        args.push("--pr".to_string());
+    }
+    if draft {
+        args.push("--draft".to_string());
+    }
+    args.push("--json".to_string());
+    Ok(args)
+}
+
+/// Commit and publish curated stack repo changes (direct push or streamlined PR).
+/// Requires contribution access (`canPushDirect || canOpenPr`).
+pub fn repo_publish(
+    stack_dir: Option<String>,
+    message: Option<String>,
+    pr: Option<bool>,
+    draft: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    let report = auth_status(stack_dir.clone())?;
+    require_can_contribute(&report)?;
+
+    let (canon_stack, _) = resolve_stack_dir(stack_dir.as_deref())?;
+    let cli_args = build_repo_publish_args(
+        &canon_stack,
+        message.as_deref(),
+        pr.unwrap_or(false),
+        draft.unwrap_or(false),
+    )?;
+    run_cli_command(&cli_args, &canon_stack, "repo publish")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

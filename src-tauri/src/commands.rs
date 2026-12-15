@@ -10,7 +10,7 @@
 
 use tauri::AppHandle;
 
-use crate::auth::AuthReport;
+use crate::auth::{AuthReport, RepoSyncStatus};
 use crate::provision::ProvisionReport;
 use crate::stack::{NodeStatus, StackReport, StackRunOutput};
 use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
@@ -186,4 +186,19 @@ pub async fn repo_remove_entry(
     id: String,
 ) -> Result<StackRunOutput, String> {
     blocking(move || crate::auth::repo_remove_entry(stack_dir, id)).await?
+}
+
+#[tauri::command]
+pub async fn repo_sync_status(stack_dir: Option<String>) -> Result<RepoSyncStatus, String> {
+    blocking(move || crate::auth::repo_sync_status(stack_dir)).await?
+}
+
+#[tauri::command]
+pub async fn repo_publish(
+    stack_dir: Option<String>,
+    message: Option<String>,
+    pr: Option<bool>,
+    draft: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::auth::repo_publish(stack_dir, message, pr, draft)).await?
 }

@@ -6,9 +6,14 @@ import {
   errText,
   pullStack,
   repoCurateEntry,
+  repoPublish,
   repoRemoveEntry,
+  repoSyncStatus,
   repoUpdateEntry,
   type AuthReport,
+  type RepoPrInfo,
+  type RepoPublishResult,
+  type RepoSyncStatus,
 } from '../bridge';
 import type { JsonEntry } from '../json';
 import { authInfo, authLoading, config, refreshAuth, revalidateStack, stack } from '../store';
@@ -49,15 +54,125 @@ export function resolveRepoTab(segs: string[]): RepoTab {
 
 const ENTRY_STATUSES = ['active', 'experimental', 'deprecated'] as const;
 
+function prStatusText(pr: RepoPrInfo): string {
+  const parts: string[] = [];
+  if (pr.isDraft) parts.push('Draft');
+  if (pr.checksState === 'passing') parts.push('Checks passing');
+  else if (pr.checksState === 'failing') parts.push('Checks failing');
+  else if (pr.checksState === 'pending') parts.push('Checks running');
+  if (pr.reviewDecision === 'APPROVED') parts.push('Approved');
+  else if (pr.reviewDecision === 'CHANGES_REQUESTED') parts.push('Changes requested');
+  else if (pr.reviewDecision === 'REVIEW_REQUIRED') parts.push('Review required');
+  return parts.join(' · ');
+}
+
+function parsePublishResult(stdout: string): RepoPublishResult | null {
+  try {
+    const parsed = JSON.parse(stdout);
+    return parsed && typeof parsed === 'object' ? (parsed as RepoPublishResult) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function RepoManage(props: { scenario: string; segs: string[] }) {
   const tab = () => resolveRepoTab(props.segs);
   const auth = () => authInfo();
   const canContribute = () => canManageRepo(auth());
   const workflow = () => resolveWorkflow(auth());
+  const usesPr = () => workflow() === 'pull-request' || workflow() === 'fork-pr';
+
+  const [sync, setSync] = createSignal<RepoSyncStatus | null>(null);
+  const [syncing, setSyncing] = createSignal(false);
+  const [publishing, setPublishing] = createSignal(false);
+  const [publishErr, setPublishErr] = createSignal<string | null>(null);
+  const [publishTitle, setPublishTitle] = createSignal('');
+
+  async function refreshSync(): Promise<void> {
+    if (!stack()?.valid) return;
+    setSyncing(true);
+    try {
+      const st = await repoSyncStatus(stack()?.path ?? config()?.stackPath ?? undefined);
+      if (st) setSync(st);
+    } catch {
+      // Quietly ignore if git/gh probe fails
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   createEffect(() => {
-    if (stack()?.valid) void ensureCatalog(config());
+    if (stack()?.valid) {
+      void ensureCatalog(config());
+      void refreshSync();
+    }
   });
+
+  onMount(() => {
+    const onFocus = () => {
+      if (document.visibilityState !== 'hidden') void refreshSync();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    onCleanup(() => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    });
+  });
+
+  async function publishChanges(message?: string): Promise<RepoPublishResult | null> {
+    if (!canContribute() || publishing()) return null;
+    setPublishing(true);
+    setPublishErr(null);
+    const title = (message ?? publishTitle()).trim() || 'chore(stack): publish curated updates';
+    try {
+      const out = await repoPublish({
+        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
+        message: title,
+        pr: usesPr(),
+      });
+      if (out.code !== 0) {
+        throw new Error(out.stderr.trim() || out.stdout.trim() || `Publish failed (exit ${out.code})`);
+      }
+      const res = parsePublishResult(out.stdout);
+      setPublishTitle('');
+      clearCatalogs();
+      await Promise.all([ensureCatalog(config()), refreshSync()]);
+      if (res?.nothingToPublish) {
+        pushToast({ tone: 'info', title: 'Already in sync', description: 'No local changes to publish.' });
+      } else if (res?.mode === 'pr') {
+        const label = res.updatedExistingPr && res.prNumber
+          ? `Pushed to PR #${res.prNumber}`
+          : res.prNumber
+            ? `Opened PR #${res.prNumber}`
+            : `Committed on ${res.branch}`;
+        pushToast({
+          tone: 'success',
+          title: label,
+          description: res.prUrl || res.prCommand || res.branch,
+        });
+      } else {
+        pushToast({
+          tone: 'success',
+          title: res?.pushed ? `Pushed to ${res.branch}` : `Committed on ${res?.branch ?? 'main'}`,
+        });
+      }
+      return res;
+    } catch (err) {
+      setPublishErr(errText(err));
+      toastFailure('Could not publish changes', err);
+      return null;
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  const primaryPublishLabel = () => {
+    const curPr = sync()?.currentPr;
+    if (curPr) return `Push to PR #${curPr.number}`;
+    if (usesPr()) return 'Open PR';
+    return `Push to ${sync()?.defaultBranch ?? 'main'}`;
+  };
 
   return (
     <div class="repo-manage">
@@ -76,6 +191,91 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
         </div>
       </header>
 
+      <Show when={sync()}>
+        {(st) => (
+          <div class="repo-sync">
+            <div class="repo-sync__bar">
+              <div class="repo-sync__branch">
+                <Icon name="branch" size={13} />
+                <span class="mono">{st().branch}</span>
+                <span class="dimtxt" aria-hidden="true">·</span>
+                <span class="dimtxt">
+                  {st().dirtyCount > 0
+                    ? `${st().dirtyCount} uncommitted ${st().dirtyCount === 1 ? 'change' : 'changes'}`
+                    : st().behind > 0
+                      ? `${st().behind} behind origin`
+                      : st().ahead > 0
+                        ? `${st().ahead} ahead of origin`
+                        : 'In sync'}
+                </span>
+              </div>
+
+              <div class="repo-sync__right">
+                <Show when={st().currentPr}>
+                  {(pr) => (
+                    <a
+                      class="repo-sync__pr-link"
+                      href={pr().url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={pr().title}
+                    >
+                      <span>PR #{pr().number}</span>
+                      <Show when={prStatusText(pr())}>
+                        <span class="dimtxt">· {prStatusText(pr())}</span>
+                      </Show>
+                      <Icon name="arrowUpRight" size={12} />
+                    </a>
+                  )}
+                </Show>
+                <Show when={!st().currentPr && st().openPrs.length > 0}>
+                  <a
+                    class="repo-sync__pr-link"
+                    href={st().openPrs[0].url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={st().openPrs[0].title}
+                  >
+                    <span>
+                      {st().openPrs.length === 1
+                        ? `PR #${st().openPrs[0].number}`
+                        : `${st().openPrs.length} open PRs`}
+                    </span>
+                    <Icon name="arrowUpRight" size={12} />
+                  </a>
+                </Show>
+                <Button size="sm" variant="ghost" disabled={syncing()} onClick={() => void refreshSync()}>
+                  <Icon name="refresh" size={12} /> {syncing() ? 'Syncing…' : 'Sync'}
+                </Button>
+              </div>
+            </div>
+
+            <Show when={st().dirtyCount > 0 && canContribute()}>
+              <form
+                class="repo-sync__publish"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void publishChanges();
+                }}
+              >
+                <input
+                  type="text"
+                  value={publishTitle()}
+                  disabled={publishing()}
+                  onInput={(ev) => setPublishTitle(ev.currentTarget.value)}
+                  placeholder={st().currentPr ? `Commit message for PR #${st().currentPr?.number}…` : 'PR title or commit message…'}
+                  aria-label="Pull request title or commit message"
+                />
+                <Button type="submit" variant="obsidian" size="sm" disabled={publishing()}>
+                  {publishing() ? 'Publishing…' : primaryPublishLabel()}
+                </Button>
+              </form>
+            </Show>
+            <Show when={publishErr()}>{(m) => <CliErr text={m()} />}</Show>
+          </div>
+        )}
+      </Show>
+
       <Show when={auth() && (workflow() === 'read-only' || !canContribute())}>
         <Alert tone="info" icon="shield" role="status">
           <span class="sa-alert__title">Read-only access</span>
@@ -87,10 +287,31 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
 
       <Switch>
         <Match when={tab() === 'catalog'}>
-          <RepoCatalogTab canContribute={canContribute()} workflow={workflow()} />
+          <RepoCatalogTab
+            canContribute={canContribute()}
+            workflow={workflow()}
+            sync={sync()}
+            publishing={publishing()}
+            onSyncRefresh={refreshSync}
+            onPublish={publishChanges}
+            onSuggestTitle={(t) => {
+              if (!publishTitle().trim()) setPublishTitle(t);
+            }}
+          />
         </Match>
         <Match when={tab() === 'marketplaces'}>
-          <RepoMarketplacesTab scenario={props.scenario} canContribute={canContribute()} workflow={workflow()} />
+          <RepoMarketplacesTab
+            scenario={props.scenario}
+            canContribute={canContribute()}
+            workflow={workflow()}
+            sync={sync()}
+            publishing={publishing()}
+            onSyncRefresh={refreshSync}
+            onPublish={publishChanges}
+            onSuggestTitle={(t) => {
+              if (!publishTitle().trim()) setPublishTitle(t);
+            }}
+          />
         </Match>
         <Match when={tab() === 'access'}>
           <RepoAccessTab />
@@ -104,7 +325,15 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
 /* 1. Catalog tab                                                             */
 /* -------------------------------------------------------------------------- */
 
-function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow }) {
+function RepoCatalogTab(props: {
+  canContribute: boolean;
+  workflow: RepoWorkflow;
+  sync: RepoSyncStatus | null;
+  publishing: boolean;
+  onSyncRefresh: () => Promise<void>;
+  onPublish: (message?: string) => Promise<RepoPublishResult | null>;
+  onSuggestTitle: (title: string) => void;
+}) {
   const [query, setQuery] = createSignal('');
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [summaryDraft, setSummaryDraft] = createSignal('');
@@ -192,7 +421,7 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
       const msg = await pullStack(config()?.stackPath ?? undefined);
       clearCatalogs();
       await revalidateStack();
-      await ensureCatalog(config());
+      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
       pushToast({ tone: 'success', title: 'Pulled latest stack', description: msg || 'Catalog refreshed.' });
     } catch (err) {
       setOpErr(errText(err));
@@ -202,16 +431,16 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
     }
   }
 
-  async function saveEntry(ev: SubmitEvent): Promise<void> {
-    ev.preventDefault();
+  async function saveEntry(publishNow: boolean): Promise<void> {
     const e = selectedEntry();
-    if (!e || !props.canContribute || saving()) return;
+    if (!e || !props.canContribute || saving() || props.publishing) return;
     setSaving(true);
     setOpErr(null);
     const parsedTags = tagsDraft()
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
+    const commitMsg = `chore(stack): update ${e.name ?? e.id}`;
     try {
       const out = await repoUpdateEntry({
         stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
@@ -224,8 +453,14 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
         throw new Error(out.stderr.trim() || out.stdout.trim() || `Update failed (exit ${out.code})`);
       }
       clearCatalogs();
-      await ensureCatalog(config());
-      pushToast({ tone: 'success', title: `Updated ${e.name ?? e.id}`, ttl: 2500 });
+      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
+      if (publishNow) {
+        const res = await props.onPublish(commitMsg);
+        if (res) setSelectedId(null);
+      } else {
+        props.onSuggestTitle(commitMsg);
+        pushToast({ tone: 'success', title: `Saved ${e.name ?? e.id} locally`, description: 'Ready to publish from the sync bar.', ttl: 2500 });
+      }
     } catch (err) {
       setOpErr(errText(err));
       toastFailure(`Could not update ${e.name ?? e.id}`, err);
@@ -255,8 +490,9 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
       }
       setSelectedId(null);
       clearCatalogs();
-      await ensureCatalog(config());
-      pushToast({ tone: 'info', title: `Removed ${e.name ?? e.id}` });
+      props.onSuggestTitle(`chore(stack): remove ${e.name ?? e.id}`);
+      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
+      pushToast({ tone: 'info', title: `Removed ${e.name ?? e.id}`, description: 'Publish from the sync bar to push or open a PR.' });
     } catch (err) {
       setOpErr(errText(err));
       toastFailure(`Could not remove ${e.name ?? e.id}`, err);
@@ -338,7 +574,13 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
               aria-label={`Edit ${entry().name ?? entry().id}`}
               onClick={(ev) => ev.stopPropagation()}
             >
-              <form class="repo-editor-form" onSubmit={(ev) => void saveEntry(ev)}>
+              <form
+                class="repo-editor-form"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void saveEntry(true);
+                }}
+              >
                 <div class="repo-editor-form__head">
                   <div>
                     <h2 class="repo-editor-form__title">{entry().name ?? entry().id}</h2>
@@ -394,17 +636,32 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
 
                 <Show when={props.canContribute}>
                   <div class="repo-editor-form__actions">
-                    <Button type="submit" variant="obsidian" size="sm" disabled={saving()}>
-                      {saving() ? 'Saving…' : usesPr() ? 'Open PR' : 'Push changes'}
+                    <Button type="submit" variant="obsidian" size="sm" disabled={saving() || props.publishing}>
+                      {saving() || props.publishing
+                        ? 'Publishing…'
+                        : props.sync?.currentPr
+                          ? `Save & Push to PR #${props.sync.currentPr.number}`
+                          : usesPr()
+                            ? 'Save & Open PR'
+                            : 'Save & Push'}
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={removing()}
+                      disabled={saving() || props.publishing}
+                      onClick={() => void saveEntry(false)}
+                    >
+                      Save locally
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={removing() || saving() || props.publishing}
                       onClick={() => void handleRemove(entry())}
                     >
-                      <Icon name="trash" size={13} /> {removing() ? 'Removing…' : 'Remove entry'}
+                      <Icon name="trash" size={13} /> {removing() ? 'Removing…' : 'Remove'}
                     </Button>
                   </div>
                 </Show>
@@ -421,7 +678,16 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
 /* 2. Add from Marketplaces tab                                               */
 /* -------------------------------------------------------------------------- */
 
-function RepoMarketplacesTab(props: { scenario: string; canContribute: boolean; workflow: RepoWorkflow }) {
+function RepoMarketplacesTab(props: {
+  scenario: string;
+  canContribute: boolean;
+  workflow: RepoWorkflow;
+  sync: RepoSyncStatus | null;
+  publishing: boolean;
+  onSyncRefresh: () => Promise<void>;
+  onPublish: (message?: string) => Promise<RepoPublishResult | null>;
+  onSuggestTitle: (title: string) => void;
+}) {
   const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
   const [items, setItems] = createSignal<MarketplaceItem[]>([]);
   const [loading, setLoading] = createSignal(false);
@@ -506,9 +772,12 @@ function RepoMarketplacesTab(props: { scenario: string; canContribute: boolean; 
         throw new Error(out.stderr.trim() || out.stdout.trim() || `Curate exited with code ${out.code}`);
       }
       clearCatalogs();
-      await ensureCatalog(config());
+      const label = curateName() || item.title;
+      const commitMsg = `feat(stack): add ${label}`;
+      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
       setCuratingItem(null);
-      pushToast({ tone: 'success', title: `Added ${curateName() || item.title} to stack` });
+      props.onSuggestTitle(commitMsg);
+      await props.onPublish(commitMsg);
     } catch (err) {
       setCurateErr(errText(err));
       toastFailure(`Could not add ${item.title} to stack`, err);

@@ -393,6 +393,67 @@ export function repoRemoveEntry(opts: {
   });
 }
 
+export type RepoPrInfo = {
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  state: string;
+  isDraft: boolean;
+  reviewDecision: string | null;
+  mergeable: string | null;
+  checksState: 'passing' | 'failing' | 'pending' | 'none';
+};
+
+export type RepoSyncStatus = {
+  branch: string;
+  defaultBranch: string;
+  dirtyCount: number;
+  changedFiles: string[];
+  ahead: number;
+  behind: number;
+  currentPr: RepoPrInfo | null;
+  openPrs: RepoPrInfo[];
+};
+
+export type RepoPublishResult = {
+  command: 'repo';
+  action: 'publish';
+  nothingToPublish: boolean;
+  mode: 'pr' | 'push';
+  workflow: 'direct-push' | 'pull-request' | 'fork-pr' | 'read-only';
+  path: string;
+  branch: string;
+  commit: string;
+  message?: string;
+  filesChanged?: number;
+  pushed: boolean;
+  updatedExistingPr?: boolean;
+  prUrl?: string | null;
+  prNumber?: number | null;
+  prCommand?: string;
+};
+
+/** Live git + GitHub PR synchronization status for the stack checkout. */
+export function repoSyncStatus(stackDir?: string | null): Promise<RepoSyncStatus> {
+  return invoke('repo_sync_status', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/** Commit and publish curated stack repo changes (direct push or streamlined PR). */
+export function repoPublish(opts: {
+  stackDir?: string | null;
+  message?: string | null;
+  pr?: boolean;
+  draft?: boolean;
+}): Promise<StackOut> {
+  return invoke('repo_publish', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    ...(opts.message ? { message: opts.message } : {}),
+    ...(opts.pr !== undefined ? { pr: opts.pr } : {}),
+    ...(opts.draft !== undefined ? { draft: opts.draft } : {}),
+  });
+}
+
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.
 export function errText(err: unknown): string {

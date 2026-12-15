@@ -1068,6 +1068,7 @@ export async function main(argv, io = {}) {
             env,
             message: typeof flags.message === 'string' ? flags.message : undefined,
             pr: Boolean(flags.pr),
+            draft: Boolean(flags.draft),
             slug: typeof flags.slug === 'string' ? flags.slug : undefined,
           });
         } else {

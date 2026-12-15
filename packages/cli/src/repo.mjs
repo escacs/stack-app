@@ -682,9 +682,12 @@ export function repoPublish(stackPath, opts = {}) {
   }
 
   const message = (opts.message && String(opts.message).trim()) || 'chore(stack): publish curated updates';
-  let branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], stackPath).stdout || auth.defaultBranch || 'main';
+  const defaultBranch = auth.defaultBranch || 'main';
+  const currentBranch = runGit(['rev-parse', '--abbrev-ref', 'HEAD'], stackPath).stdout || defaultBranch;
+  const onDefaultBranch = currentBranch === defaultBranch || currentBranch === 'HEAD';
+  let branch = currentBranch;
 
-  if (usePr) {
+  if (usePr && onDefaultBranch) {
     const loginSlug = safeSlug(auth.user.login);
     const topicSlug = safeSlug(opts.slug || message.replace(/^[^:]+:\s*/, ''));
     branch = `stack/${loginSlug}/${topicSlug}-${Date.now().toString(36).slice(-4)}`;
@@ -716,10 +719,16 @@ export function repoPublish(stackPath, opts = {}) {
   const commit = getGitHead(stackPath) || '';
   let pushed = false;
   let prUrl = null;
-  const prArgs = ['pr', 'create', '--title', message, '--body', 'Curated stack repository update via `stack repo publish`.'];
+  let prNumber = null;
+  let updatedExistingPr = false;
+  const prBody = opts.body && String(opts.body).trim()
+    ? String(opts.body).trim()
+    : `Curated stack repository update via Stack.\n\n- **Files changed:** ${changedFiles.length}\n- **Branch:** \`${branch}\``;
+  const prArgs = ['pr', 'create', '--base', defaultBranch, '--title', message, '--body', prBody];
+  if (opts.draft) prArgs.push('--draft');
   const prCommand = workflow === 'fork-pr'
-    ? `gh repo fork --remote && git push -u origin ${branch} && gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`
-    : `gh pr create --title ${JSON.stringify(message)} --body "Curated stack repository update via stack repo publish."`;
+    ? `gh repo fork --remote && git push -u origin ${branch} && gh pr create --base ${defaultBranch} --title ${JSON.stringify(message)} --body "Curated stack repository update via Stack."`
+    : `gh pr create --base ${defaultBranch} --title ${JSON.stringify(message)} --body "Curated stack repository update via Stack."`;
 
   if (usePr) {
     if (auth.remote && !auth.offline && workflow !== 'fork-pr') {
@@ -727,16 +736,39 @@ export function repoPublish(stackPath, opts = {}) {
       if (pushRes.ok) {
         pushed = true;
         if (hasBinary('gh') && auth.ghSignedIn) {
+          // Check if an open PR already exists for this branch (streamlined update instead of duplicate PR)
           try {
-            prUrl = execFileSync('gh', prArgs, {
+            const existingRaw = execFileSync('gh', ['pr', 'view', branch, '--json', 'url,number,state'], {
               cwd: stackPath,
               encoding: 'utf8',
               stdio: ['ignore', 'pipe', 'pipe'],
-              timeout: 30000,
+              timeout: 15000,
               env,
             }).trim();
+            const existing = JSON.parse(existingRaw);
+            if (existing && existing.state === 'OPEN' && existing.url) {
+              prUrl = existing.url;
+              prNumber = typeof existing.number === 'number' ? existing.number : null;
+              updatedExistingPr = true;
+            }
           } catch {
-            // Fall back to printing prCommand
+            // No existing PR for this branch; create one below
+          }
+
+          if (!prUrl) {
+            try {
+              prUrl = execFileSync('gh', prArgs, {
+                cwd: stackPath,
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'pipe'],
+                timeout: 30000,
+                env,
+              }).trim();
+              const numMatch = prUrl.match(/\/pull\/(\d+)/);
+              if (numMatch) prNumber = Number(numMatch[1]);
+            } catch {
+              // Fall back to printing prCommand
+            }
           }
         }
       }
@@ -753,7 +785,9 @@ export function repoPublish(stackPath, opts = {}) {
       message,
       filesChanged: changedFiles.length,
       pushed,
+      updatedExistingPr,
       prUrl,
+      prNumber,
       prCommand,
     };
   }
@@ -775,5 +809,8 @@ export function repoPublish(stackPath, opts = {}) {
     message,
     filesChanged: changedFiles.length,
     pushed,
+    updatedExistingPr: false,
+    prUrl: null,
+    prNumber: null,
   };
 }

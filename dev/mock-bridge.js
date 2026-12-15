@@ -325,6 +325,35 @@
         removed: true,
       });
     },
+    repo_sync_status: async () => ({
+      branch: "main",
+      defaultBranch: "main",
+      dirtyCount: 0,
+      changedFiles: [],
+      ahead: 0,
+      behind: 0,
+      currentPr: null,
+      openPrs: [],
+    }),
+    repo_publish: async ({ message } = {}) => {
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
+      return json({
+        command: "repo",
+        action: "publish",
+        nothingToPublish: false,
+        mode: "pr",
+        workflow: "pull-request",
+        path: "/home/dev/escacs/stack",
+        branch: "stack/vikas/curated-update",
+        commit: "b2c3d4e",
+        message: message || "chore(stack): publish curated updates",
+        filesChanged: 2,
+        pushed: true,
+        updatedExistingPr: false,
+        prUrl: "https://github.com/escacs/stack/pull/42",
+        prNumber: 42,
+      });
+    },
   };
 
   // Deterministic reloads per scenario.

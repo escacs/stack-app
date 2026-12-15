@@ -886,6 +886,10 @@
     !kind || e.id.split('/')[0] === `${kind}s` || (kind === 'component' && e.id.startsWith('components/'));
 
   const removedIds = new Set();
+  const dirtyRepoFiles = new Set();
+  let repoBranch = 'main';
+  let nextPrNumber = 42;
+  const mockOpenPrs = [];
 
   const authState = flags.includes('offline')
     ? {
@@ -1697,6 +1701,8 @@
       const idx = extra.findIndex((e) => e.id === id);
       if (idx >= 0) extra[idx] = entry;
       else extra.push(entry);
+      dirtyRepoFiles.add(`${id}/stack.json`);
+      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'curate',
@@ -1716,6 +1722,8 @@
       if (summary != null && String(summary).trim()) target.summary = String(summary).trim();
       if (Array.isArray(tags)) target.tags = tags.map((t) => String(t).trim()).filter(Boolean);
       if (status != null && String(status).trim()) target.status = String(status).trim();
+      dirtyRepoFiles.add(`${target.id}/stack.json`);
+      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'update-entry',
@@ -1730,11 +1738,119 @@
       const target = allEntries().find((e) => e.id === id);
       if (!target) return errOut(`no entry "${id}"`);
       removedIds.add(target.id);
+      dirtyRepoFiles.add(`${target.id}/stack.json`);
+      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'remove-entry',
         id: target.id,
         removed: true,
+      });
+    },
+    repo_sync_status: async () => {
+      const changedFiles = [...dirtyRepoFiles];
+      const currentPr = mockOpenPrs.find((p) => p.branch === repoBranch) ?? null;
+      return {
+        branch: repoBranch,
+        defaultBranch: authState.defaultBranch || 'main',
+        dirtyCount: changedFiles.length,
+        changedFiles,
+        ahead: 0,
+        behind: 0,
+        currentPr,
+        openPrs: [...mockOpenPrs],
+      };
+    },
+    repo_publish: async ({ message, pr, draft } = {}) => {
+      if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
+      const filesChanged = dirtyRepoFiles.size;
+      const workflow = authState.recommendedWorkflow;
+      const usePr = Boolean(pr) || workflow === 'pull-request' || workflow === 'fork-pr';
+      const title = (message && String(message).trim()) || 'chore(stack): publish curated updates';
+      if (filesChanged === 0) {
+        return jsonOut({
+          command: 'repo',
+          action: 'publish',
+          nothingToPublish: true,
+          mode: usePr ? 'pr' : 'push',
+          workflow,
+          path: fx.config.stackPath || '/home/dev/escacs/stack',
+          branch: repoBranch,
+          commit: 'a1b2c3d',
+          pushed: false,
+        });
+      }
+      dirtyRepoFiles.clear();
+      if (usePr) {
+        const defaultBranch = authState.defaultBranch || 'main';
+        const existing = mockOpenPrs.find((p) => p.branch === repoBranch);
+        if (existing) {
+          return jsonOut({
+            command: 'repo',
+            action: 'publish',
+            nothingToPublish: false,
+            mode: 'pr',
+            workflow,
+            path: fx.config.stackPath || '/home/dev/escacs/stack',
+            branch: repoBranch,
+            commit: 'b2c3d4e',
+            message: title,
+            filesChanged,
+            pushed: true,
+            updatedExistingPr: true,
+            prUrl: existing.url,
+            prNumber: existing.number,
+          });
+        }
+        if (repoBranch === defaultBranch) {
+          const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'update';
+          repoBranch = `stack/${authState.login || 'user'}/${slug}`;
+        }
+        const num = nextPrNumber++;
+        const prObj = {
+          number: num,
+          title,
+          url: `https://github.com/${authState.repoSlug || 'escacs/stack'}/pull/${num}`,
+          branch: repoBranch,
+          state: 'OPEN',
+          isDraft: Boolean(draft),
+          reviewDecision: 'REVIEW_REQUIRED',
+          mergeable: 'MERGEABLE',
+          checksState: 'passing',
+        };
+        mockOpenPrs.unshift(prObj);
+        return jsonOut({
+          command: 'repo',
+          action: 'publish',
+          nothingToPublish: false,
+          mode: 'pr',
+          workflow,
+          path: fx.config.stackPath || '/home/dev/escacs/stack',
+          branch: repoBranch,
+          commit: 'b2c3d4e',
+          message: title,
+          filesChanged,
+          pushed: true,
+          updatedExistingPr: false,
+          prUrl: prObj.url,
+          prNumber: prObj.number,
+        });
+      }
+      return jsonOut({
+        command: 'repo',
+        action: 'publish',
+        nothingToPublish: false,
+        mode: 'push',
+        workflow,
+        path: fx.config.stackPath || '/home/dev/escacs/stack',
+        branch: repoBranch,
+        commit: 'b2c3d4e',
+        message: title,
+        filesChanged,
+        pushed: true,
+        updatedExistingPr: false,
+        prUrl: null,
+        prNumber: null,
       });
     },
   };
