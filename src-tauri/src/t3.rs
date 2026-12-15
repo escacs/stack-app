@@ -843,8 +843,17 @@ pub fn t3_open_app(project_dir: String) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    cmd.spawn()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Could not launch the T3 Code app: {e}"))?;
+    // Reap the child when it exits so it does not linger as a zombie until
+    // the app quits. The thread only waits; it never blocks the caller. The
+    // app is already running, so a failed thread spawn is not an error.
+    let _ = std::thread::Builder::new()
+        .name("t3-app-reaper".to_string())
+        .spawn(move || {
+            let _ = child.wait();
+        });
     Ok(())
 }
 

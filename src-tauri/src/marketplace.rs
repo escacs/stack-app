@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::auth::stack_cli_command;
 use crate::paths::{canonical_dir, join_inside};
 use crate::stack::{
     find_binary_in, probe_node, run_with_timeout_hint, unpoison_env, StackRunOutput, WRITE_TIMEOUT,
@@ -129,31 +130,6 @@ pub fn marketplace_fetch(url: String) -> Result<String, String> {
     String::from_utf8(out.bytes).map_err(|e| format!("marketplace response is not valid UTF-8: {e}"))
 }
 
-/// Locate the bundled/workspace `packages/cli/bin/stack.mjs` if present.
-fn find_local_cli_script() -> Option<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            roots.push(dir.to_path_buf());
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd);
-    }
-    for root in roots {
-        let mut cur = Some(root.as_path());
-        for _ in 0..6 {
-            let Some(dir) = cur else { break };
-            let candidate = dir.join("packages/cli/bin/stack.mjs");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-            cur = dir.parent();
-        }
-    }
-    None
-}
-
 fn posix_rel(root: &Path, full: &Path) -> Result<String, String> {
     let rel = full
         .strip_prefix(root)
@@ -218,30 +194,7 @@ pub fn marketplace_install(
         dry_run.unwrap_or(false),
     )?;
 
-    let mut cmd = if let Some(script) = find_local_cli_script() {
-        let node_st = probe_node();
-        if !node_st.ok {
-            return Err(node_st
-                .error
-                .unwrap_or_else(|| "node 22+ is required".to_string()));
-        }
-        let Some(node) = resolve_bin("node") else {
-            return Err("node was not found on PATH".to_string());
-        };
-        let mut c = Command::new(node);
-        c.arg(script);
-        c
-    } else if let Some(stack_cli) = resolve_bin("stack-cli") {
-        Command::new(stack_cli)
-    } else if let Some(npx) = resolve_bin("npx") {
-        let mut c = Command::new(npx);
-        c.args(["--yes", "@escacs/stack-cli"]);
-        c
-    } else {
-        return Err(
-            "could not find stack-cli or npx on PATH to run marketplace install".to_string(),
-        );
-    };
+    let mut cmd = stack_cli_command("marketplace install")?;
 
     unpoison_env(&mut cmd);
     cmd.args(&cli_args);

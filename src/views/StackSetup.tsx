@@ -17,16 +17,30 @@ import {
   stack,
 } from '../store';
 
+// Accepts `owner/repo` or a git URL (https, ssh, scp-style). Anything else
+// keeps the Clone button disabled, so an empty field never falls back to a
+// default (private) repository.
+const OWNER_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GIT_URL = /^(?:https:\/\/|ssh:\/\/|git@)[^\s]+$/;
+export function isCloneTarget(raw: string): boolean {
+  const v = raw.trim();
+  if (!v || v.startsWith('-')) return false;
+  return OWNER_REPO.test(v) || GIT_URL.test(v);
+}
+
 export default function StackSetup() {
   const [notice, setNotice] = createSignal<string | null>(null);
   const [repoInput, setRepoInput] = createSignal(config()?.stackRepo ?? '');
   const [busy, setBusy] = createSignal<'get' | 'create' | 'pick' | 'auto' | null>(null);
 
+  const canClone = () => isCloneTarget(repoInput());
+
   async function get() {
+    const repo = repoInput().trim();
+    if (!isCloneTarget(repo)) return;
     setBusy('get');
     setNotice(null);
-    const repo = repoInput().trim();
-    setNotice(await provisionCheckout(repo ? { repo } : undefined));
+    setNotice(await provisionCheckout({ repo }));
     setBusy(null);
   }
 
@@ -76,7 +90,7 @@ export default function StackSetup() {
       <p class="onboard__lead">
         {nodeBroken()
           ? 'The app runs the stack CLI with Node.js 22 or newer.'
-          : 'Clone a stack repository, create a new local stack repository, or pick an existing local checkout.'}
+          : 'Create a new local stack repository, clone one you have access to, or pick an existing local checkout.'}
       </p>
       <Show
         when={!stack()?.valid}
@@ -109,12 +123,12 @@ export default function StackSetup() {
           }}
         >
           <label class="t3field">
-            <span class="t3field__label">Repository URL or owner/repo <span class="t3field__opt">(optional)</span></span>
+            <span class="t3field__label">Clone an existing stack repository</span>
             <input
               type="text"
               value={repoInput()}
               onInput={(ev) => setRepoInput(ev.currentTarget.value)}
-              placeholder="org/stack or https://github.com/org/stack.git"
+              placeholder="owner/repo or https://github.com/org/stack.git"
               autocomplete="off"
               spellcheck={false}
               disabled={busy() !== null}
@@ -127,11 +141,20 @@ export default function StackSetup() {
           when={nodeBroken()}
           fallback={
             <>
-              <Button variant="obsidian" disabled={busy() !== null} onClick={() => void get()}>
-                {busy() === 'get' ? 'Cloning…' : repoInput().trim() ? 'Clone repository' : 'Get stack'}
+              <Button
+                variant={canClone() ? 'raised' : 'obsidian'}
+                disabled={busy() !== null}
+                onClick={() => void createNew()}
+              >
+                {busy() === 'create' ? 'Creating…' : 'Create new local stack repository…'}
               </Button>
-              <Button disabled={busy() !== null} onClick={() => void createNew()}>
-                {busy() === 'create' ? 'Creating…' : 'Create local stack…'}
+              <Button
+                variant={canClone() ? 'obsidian' : 'raised'}
+                disabled={busy() !== null || !canClone()}
+                title={canClone() ? undefined : 'enter owner/repo or a git URL above to clone'}
+                onClick={() => void get()}
+              >
+                {busy() === 'get' ? 'Cloning…' : 'Clone repository'}
               </Button>
               <Button disabled={busy() !== null} onClick={() => void pick()}>
                 {busy() === 'pick' ? 'Picking…' : 'Pick existing folder…'}

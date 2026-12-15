@@ -2,10 +2,18 @@
 //!
 //! Security model: the app touches only the user-selected project dir, the
 //! stack dir, and its own config dir. All paths are canonicalized and
-//! confined (see `paths`). It never runs project code (subprocesses are
-//! `node <stack>/tools/stack/cli.mjs` plus, during first-run provisioning,
-//! fixed `gh`/`git` clone commands with a fixed repo and destination — see
-//! `provision`), never commits or pushes, and handles no credentials.
+//! confined (see `paths`). It never runs project code. Subprocesses are
+//! `node <stack>/tools/stack/cli.mjs`, read-only `git`/`gh` probes, the `t3`
+//! CLI (see `t3`), fixed `gh`/`git` clone commands and a local `git init` +
+//! initial commit during provisioning (see `provision`), and
+//! `@escacs/stack-cli` for stack curation and `repo_publish` (see `auth`).
+//! Release builds resolve that CLI only from `stack-cli` on PATH or
+//! `npx @escacs/stack-cli@0`, never from a script found near the CWD.
+//! `repo_publish` is the only command that pushes or opens a PR, and it runs
+//! only after `auth_status` confirms contribution access on GitHub (direct
+//! push or PR). GitHub clones whose access cannot be verified are read-only.
+//! The app stores no credentials and relies on the user's existing `gh`/git
+//! auth.
 
 pub mod auth;
 mod commands;

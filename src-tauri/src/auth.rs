@@ -230,13 +230,21 @@ fn encode_url_segment(segment: &str) -> String {
     out
 }
 
-/// Extract branch protection flags from classic branch protection and/or
-/// GitHub repository rulesets.
+/// Extract branch protection flags from classic branch protection, GitHub
+/// repository rulesets, and the branch's `.protected` flag.
+///
+/// The classic `/protection` endpoint needs admin rights, so non-admins only
+/// see `protected` (from `GET /repos/{slug}/branches/{branch}`) and rulesets.
+/// Any one source reporting protection marks the branch protected.
 pub fn parse_branch_protection(
     protection: Option<&GhBranchProtection>,
     rules: Option<&[GhBranchRule]>,
+    branch_protected: Option<bool>,
 ) -> BranchProtectionInfo {
-    let mut info = BranchProtectionInfo::default();
+    let mut info = BranchProtectionInfo {
+        default_branch_protected: branch_protected == Some(true),
+        ..Default::default()
+    };
 
     if let Some(prot) = protection {
         info.default_branch_protected = true;
@@ -285,6 +293,7 @@ pub fn resolve_github_access(
     repo_meta: Option<&GhRepoMeta>,
     branch_protection: Option<&GhBranchProtection>,
     branch_rules: Option<&[GhBranchRule]>,
+    branch_protected: Option<bool>,
     local_default_branch: Option<&str>,
     stack_writable: bool,
 ) -> ResolvedAccess {
@@ -304,7 +313,7 @@ pub fn resolve_github_access(
                 .map(str::to_string)
                 .or_else(|| local_default_branch.map(str::to_string));
 
-            let prot = parse_branch_protection(branch_protection, branch_rules);
+            let prot = parse_branch_protection(branch_protection, branch_rules, branch_protected);
 
             let role = if admin {
                 "admin"
@@ -361,16 +370,14 @@ pub fn resolve_github_access(
         }
     }
 
-    let source = if !has_github_remote && stack_writable {
-        "local-owner"
-    } else {
-        "offline"
-    };
-
-    if stack_writable {
+    // A GitHub remote whose permissions could not be read (no `gh` auth,
+    // network down, or a repo the caller cannot see) is read-only: a local
+    // write bit says nothing about push rights on GitHub, so pushing or
+    // opening a PR would only fail later.
+    if stack_writable && !has_github_remote {
         ResolvedAccess {
             role: "local-owner",
-            source,
+            source: "local-owner",
             default_branch: local_default_branch.map(str::to_string),
             default_branch_protected: false,
             requires_pull_request: false,
@@ -605,6 +612,42 @@ fn probe_gh_branch_rules(slug: &str, branch: &str) -> Option<Vec<GhBranchRule>> 
     serde_json::from_slice::<Vec<GhBranchRule>>(&out.bytes).ok()
 }
 
+/// Parse the `--jq .protected` output of `GET /repos/{slug}/branches/{branch}`.
+pub fn parse_protected_flag(raw: &str) -> Option<bool> {
+    match raw.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// Read the branch's `protected` flag. Unlike `/protection`, this endpoint
+/// is readable by anyone with read access, so it catches classic protection
+/// that non-admin callers cannot inspect in detail.
+fn probe_gh_branch_protected(slug: &str, branch: &str) -> Option<bool> {
+    let gh = resolve_bin("gh")?;
+    let encoded_branch = encode_url_segment(branch);
+    let mut cmd = Command::new(gh);
+    unpoison_env(&mut cmd);
+    cmd.args([
+        "api",
+        &format!("repos/{slug}/branches/{encoded_branch}"),
+        "--jq",
+        ".protected",
+    ]);
+    let (code, out, _) = run_with_timeout_hint(
+        &mut cmd,
+        PROBE_TIMEOUT,
+        "gh api branch",
+        "GitHub branch probe timed out",
+    )
+    .ok()?;
+    if code != 0 {
+        return None;
+    }
+    parse_protected_flag(&String::from_utf8_lossy(&out.bytes))
+}
+
 /// Probe current user identity, GitHub repository permissions, and default
 /// branch protection / rulesets to produce an [`AuthReport`].
 pub fn auth_status(stack_dir: Option<String>) -> Result<AuthReport, String> {
@@ -648,18 +691,25 @@ pub fn auth_status(stack_dir: Option<String>) -> Result<AuthReport, String> {
         _ => None,
     };
 
+    // Probe all three sources: classic protection details (admin-only),
+    // rulesets, and the `protected` flag (readable by everyone). A non-admin
+    // on a protected branch must never be told to push directly.
     let mut branch_protection = None;
     let mut branch_rules = None;
+    let mut branch_protected = None;
     if let (Some(slug), Some(meta)) = (&repo_slug, &repo_meta) {
         if let Some(branch) = meta
             .default_branch
             .as_deref()
             .or(local_default_branch.as_deref())
         {
-            branch_protection = probe_gh_branch_protection(slug, branch);
-            if branch_protection.is_none() {
-                branch_rules = probe_gh_branch_rules(slug, branch);
-            }
+            std::thread::scope(|scope| {
+                let prot = scope.spawn(|| probe_gh_branch_protection(slug, branch));
+                let rules = scope.spawn(|| probe_gh_branch_rules(slug, branch));
+                branch_protected = probe_gh_branch_protected(slug, branch);
+                branch_protection = prot.join().ok().flatten();
+                branch_rules = rules.join().ok().flatten();
+            });
         }
     }
 
@@ -674,6 +724,7 @@ pub fn auth_status(stack_dir: Option<String>) -> Result<AuthReport, String> {
         repo_meta.as_ref(),
         branch_protection.as_ref(),
         branch_rules.as_deref(),
+        branch_protected,
         local_default_branch.as_deref(),
         stack_writable,
     );
@@ -708,6 +759,13 @@ fn require_can_contribute(report: &AuthReport) -> Result<(), String> {
     {
         if report.archived {
             return Err("Forbidden: repository is archived on GitHub (read-only)".to_string());
+        }
+        if report.source == "offline" {
+            if let Some(slug) = &report.repo_slug {
+                return Err(format!(
+                    "Forbidden: could not verify GitHub access to {slug}. Run `gh auth login`, check your connection, and retry."
+                ));
+            }
         }
         return Err(
             "Forbidden: read-only access — request write access or enable forking in GitHub repository settings"
@@ -871,37 +929,30 @@ pub fn build_repo_remove_args(canon_stack: &Path, id: &str) -> Result<Vec<String
     ])
 }
 
-/// Locate the bundled/workspace `packages/cli/bin/stack.mjs` if present.
+/// npm spec for the `npx` fallback, pinned to the current major so a
+/// breaking or hijacked future major is never fetched implicitly.
+pub(crate) const STACK_CLI_NPX_SPEC: &str = "@escacs/stack-cli@0";
+
+/// Dev builds run this repo's own `packages/cli/bin/stack.mjs`, located from
+/// the compile-time manifest dir. Release builds never look for a local
+/// script: walking up from the CWD could execute an untrusted checkout's CLI.
+#[cfg(debug_assertions)]
 fn find_local_cli_script() -> Option<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            roots.push(dir.to_path_buf());
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd);
-    }
-    for root in roots {
-        let mut cur = Some(root.as_path());
-        for _ in 0..6 {
-            let Some(dir) = cur else { break };
-            let candidate = dir.join("packages/cli/bin/stack.mjs");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-            cur = dir.parent();
-        }
-    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|p| p.join("packages/cli/bin/stack.mjs"))
+        .filter(|p| p.is_file())
+}
+
+#[cfg(not(debug_assertions))]
+fn find_local_cli_script() -> Option<PathBuf> {
     None
 }
 
-fn run_cli_command(
-    cli_args: &[String],
-    cwd: &Path,
-    label: &str,
-) -> Result<StackRunOutput, String> {
-    let mut cmd = if let Some(script) = find_local_cli_script() {
+/// Build the base command for `@escacs/stack-cli`: the repo's dev script
+/// (debug builds only), then `stack-cli` on PATH, then pinned `npx`.
+pub(crate) fn stack_cli_command(label: &str) -> Result<Command, String> {
+    if let Some(script) = find_local_cli_script() {
         let node_st = probe_node();
         if !node_st.ok {
             return Err(node_st
@@ -913,18 +964,26 @@ fn run_cli_command(
         };
         let mut c = Command::new(node);
         c.arg(script);
-        c
+        Ok(c)
     } else if let Some(stack_cli) = resolve_bin("stack-cli") {
-        Command::new(stack_cli)
+        Ok(Command::new(stack_cli))
     } else if let Some(npx) = resolve_bin("npx") {
         let mut c = Command::new(npx);
-        c.args(["--yes", "@escacs/stack-cli"]);
-        c
+        c.args(["--yes", STACK_CLI_NPX_SPEC]);
+        Ok(c)
     } else {
-        return Err(format!(
+        Err(format!(
             "could not find stack-cli or npx on PATH to run {label}"
-        ));
-    };
+        ))
+    }
+}
+
+fn run_cli_command(
+    cli_args: &[String],
+    cwd: &Path,
+    label: &str,
+) -> Result<StackRunOutput, String> {
+    let mut cmd = stack_cli_command(label)?;
 
     unpoison_env(&mut cmd);
     cmd.args(cli_args);
@@ -1581,119 +1640,138 @@ mod tests {
         assert_eq!(parse_github_slug(""), None);
     }
 
-    #[test]
-    fn resolve_github_access_covers_roles_protection_rulesets_and_offline() {
-        let admin_perms = RepoPermissions {
+    fn admin_perms() -> RepoPermissions {
+        RepoPermissions {
             admin: true,
             maintain: true,
             push: true,
             triage: true,
             pull: true,
-        };
-        let maintain_perms = RepoPermissions {
+        }
+    }
+
+    fn maintain_perms() -> RepoPermissions {
+        RepoPermissions {
             maintain: true,
             push: true,
             pull: true,
             ..Default::default()
-        };
-        let push_perms = RepoPermissions {
+        }
+    }
+
+    fn push_perms() -> RepoPermissions {
+        RepoPermissions {
             push: true,
             pull: true,
             ..Default::default()
-        };
-        let read_perms = RepoPermissions {
+        }
+    }
+
+    fn read_perms() -> RepoPermissions {
+        RepoPermissions {
             pull: true,
             ..Default::default()
-        };
+        }
+    }
 
-        // 1. Admin on unprotected main -> direct-push
-        let a_unprot = resolve_github_access(
-            true,
-            true,
-            Some(&meta(admin_perms.clone(), true, false)),
-            None,
-            None,
-            None,
-            true,
-        );
-        assert_eq!(a_unprot.role, "admin");
-        assert_eq!(a_unprot.source, "github");
-        assert_eq!(a_unprot.default_branch.as_deref(), Some("main"));
-        assert!(!a_unprot.default_branch_protected);
-        assert!(!a_unprot.requires_pull_request);
-        assert!(a_unprot.can_push_direct);
-        assert!(a_unprot.can_open_pr);
-        assert!(a_unprot.can_merge);
-        assert!(a_unprot.can_manage_settings);
-        assert_eq!(a_unprot.recommended_workflow, "direct-push");
-        assert_eq!(a_unprot.publish_mode, "push");
-
-        // 2. Admin on protected main requiring 1 PR approval (enforceAdmins=false)
-        let pr_prot = GhBranchProtection {
+    fn pr_protection(approvals: u32, enforce_admins: bool) -> GhBranchProtection {
+        GhBranchProtection {
             required_pull_request_reviews: Some(GhPrReviews {
-                required_approving_review_count: 1,
+                required_approving_review_count: approvals,
             }),
-            enforce_admins: Some(GhEnforceAdmins { enabled: false }),
-        };
-        let a_prot = resolve_github_access(
-            true,
-            true,
-            Some(&meta(admin_perms.clone(), true, false)),
-            Some(&pr_prot),
-            None,
-            None,
-            true,
-        );
-        assert_eq!(a_prot.role, "admin");
-        assert!(a_prot.default_branch_protected);
-        assert!(a_prot.requires_pull_request);
-        assert_eq!(a_prot.required_approvals, 1);
-        assert!(!a_prot.enforce_admins);
-        assert!(a_prot.can_push_direct);
-        assert!(a_prot.can_open_pr);
-        assert!(a_prot.can_merge);
-        assert!(a_prot.can_manage_settings);
-        assert_eq!(a_prot.recommended_workflow, "pull-request");
-        assert_eq!(a_prot.publish_mode, "pr");
-
-        // 3. Admin with enforceAdmins=true cannot push directly
-        let enforced_prot = GhBranchProtection {
-            required_pull_request_reviews: Some(GhPrReviews {
-                required_approving_review_count: 2,
+            enforce_admins: Some(GhEnforceAdmins {
+                enabled: enforce_admins,
             }),
-            enforce_admins: Some(GhEnforceAdmins { enabled: true }),
-        };
-        let a_enforced = resolve_github_access(
+        }
+    }
+
+    /// Signed-in caller on a GitHub remote with a writable checkout.
+    fn github(
+        perms: RepoPermissions,
+        protection: Option<&GhBranchProtection>,
+        rules: Option<&[GhBranchRule]>,
+        protected: Option<bool>,
+    ) -> ResolvedAccess {
+        resolve_github_access(
             true,
             true,
-            Some(&meta(admin_perms.clone(), true, false)),
-            Some(&enforced_prot),
+            Some(&meta(perms, true, false)),
+            protection,
+            rules,
+            protected,
             None,
+            true,
+        )
+    }
+
+    #[test]
+    fn parse_protected_flag_reads_jq_output() {
+        assert_eq!(parse_protected_flag("true\n"), Some(true));
+        assert_eq!(parse_protected_flag(" false "), Some(false));
+        assert_eq!(parse_protected_flag(""), None);
+        assert_eq!(parse_protected_flag("null"), None);
+    }
+
+    #[test]
+    fn admin_access_follows_protection_and_enforce_admins() {
+        // Unprotected main -> direct-push.
+        let a = github(admin_perms(), None, None, Some(false));
+        assert_eq!(a.role, "admin");
+        assert_eq!(a.source, "github");
+        assert_eq!(a.default_branch.as_deref(), Some("main"));
+        assert!(!a.default_branch_protected);
+        assert!(!a.requires_pull_request);
+        assert!(a.can_push_direct && a.can_open_pr && a.can_merge && a.can_manage_settings);
+        assert_eq!(a.recommended_workflow, "direct-push");
+        assert_eq!(a.publish_mode, "push");
+
+        // Protected, 1 approval, enforce_admins off -> may bypass, but PR recommended.
+        let prot = pr_protection(1, false);
+        let a = github(admin_perms(), Some(&prot), None, Some(true));
+        assert!(a.default_branch_protected);
+        assert!(a.requires_pull_request);
+        assert_eq!(a.required_approvals, 1);
+        assert!(!a.enforce_admins);
+        assert!(a.can_push_direct && a.can_open_pr && a.can_merge && a.can_manage_settings);
+        assert_eq!(a.recommended_workflow, "pull-request");
+        assert_eq!(a.publish_mode, "pr");
+
+        // enforce_admins on -> no direct push even for admins.
+        let enforced = pr_protection(2, true);
+        let a = github(admin_perms(), Some(&enforced), None, Some(true));
+        assert!(!a.can_push_direct);
+        assert_eq!(a.required_approvals, 2);
+        assert_eq!(a.recommended_workflow, "pull-request");
+
+        // Archived -> read-only even for admin.
+        let a = resolve_github_access(
+            true,
+            true,
+            Some(&meta(admin_perms(), true, true)),
+            None,
+            None,
+            Some(false),
             None,
             true,
         );
-        assert!(!a_enforced.can_push_direct);
-        assert_eq!(a_enforced.required_approvals, 2);
-        assert_eq!(a_enforced.recommended_workflow, "pull-request");
+        assert!(a.archived);
+        assert!(!a.can_push_direct && !a.can_open_pr && !a.can_merge);
+        assert!(a.can_manage_settings);
+        assert_eq!(a.recommended_workflow, "read-only");
+    }
 
-        // 4. Maintainer on protected main -> pull-request, canMerge + canManageSettings
-        let m_prot = resolve_github_access(
-            true,
-            true,
-            Some(&meta(maintain_perms, true, false)),
-            Some(&pr_prot),
-            None,
-            None,
-            true,
-        );
-        assert_eq!(m_prot.role, "maintainer");
-        assert!(!m_prot.can_push_direct);
-        assert!(m_prot.can_open_pr);
-        assert!(m_prot.can_merge);
-        assert!(m_prot.can_manage_settings);
-        assert_eq!(m_prot.recommended_workflow, "pull-request");
+    #[test]
+    fn maintainer_and_contributor_on_protected_branches_never_get_direct_push() {
+        // Maintainer with readable classic protection.
+        let prot = pr_protection(1, false);
+        let m = github(maintain_perms(), Some(&prot), None, Some(true));
+        assert_eq!(m.role, "maintainer");
+        assert!(!m.can_push_direct);
+        assert!(m.can_open_pr && m.can_merge && m.can_manage_settings);
+        assert_eq!(m.recommended_workflow, "pull-request");
 
-        // 5. Contributor with Repository Ruleset requiring pull_request (non-admin caller)
+        // Contributor: classic `/protection` is admin-only (None), rulesets
+        // require a PR.
         let rules = vec![
             GhBranchRule {
                 rule_type: "non_fast_forward".to_string(),
@@ -1702,105 +1780,169 @@ mod tests {
             GhBranchRule {
                 rule_type: "pull_request".to_string(),
                 parameters: Some(GhBranchRuleParams {
-                    required_approving_review_count: 1,
+                    required_approving_review_count: Some(1),
                 }),
             },
         ];
-        let c_ruleset = resolve_github_access(
+        let c = github(push_perms(), None, Some(&rules), Some(true));
+        assert_eq!(c.role, "contributor");
+        assert!(c.default_branch_protected);
+        assert!(c.requires_pull_request);
+        assert_eq!(c.required_approvals, 1);
+        assert!(!c.can_push_direct);
+        assert!(c.can_open_pr);
+        assert!(!c.can_merge);
+        assert!(!c.can_manage_settings);
+        assert_eq!(c.recommended_workflow, "pull-request");
+        assert_eq!(c.publish_mode, "pr");
+
+        // Contributor on classic protection they cannot read and no rulesets:
+        // only `.protected == true` is visible, which must still block direct push.
+        let c = github(push_perms(), None, Some(&[]), Some(true));
+        assert!(c.default_branch_protected);
+        assert!(!c.can_push_direct);
+        assert_eq!(c.recommended_workflow, "pull-request");
+        assert_eq!(c.publish_mode, "pr");
+
+        // Same with the rulesets probe failing outright.
+        let c = github(push_perms(), None, None, Some(true));
+        assert!(!c.can_push_direct);
+        assert_eq!(c.recommended_workflow, "pull-request");
+
+        // Rulesets alone mark the branch protected even if `.protected` is
+        // false or unreadable.
+        let c = github(push_perms(), None, Some(&rules), None);
+        assert!(c.default_branch_protected);
+        assert!(!c.can_push_direct);
+
+        // Unprotected branch everywhere -> contributor may push directly.
+        let c = github(push_perms(), None, Some(&[]), Some(false));
+        assert!(!c.default_branch_protected);
+        assert!(c.can_push_direct);
+        assert_eq!(c.recommended_workflow, "direct-push");
+    }
+
+    #[test]
+    fn readers_get_fork_pr_or_read_only() {
+        let r = github(read_perms(), None, None, Some(false));
+        assert_eq!(r.role, "reader");
+        assert!(!r.can_push_direct && !r.can_merge && !r.can_manage_settings);
+        assert!(r.can_open_pr);
+        assert_eq!(r.recommended_workflow, "fork-pr");
+        assert_eq!(r.publish_mode, "pr");
+
+        let r = resolve_github_access(
             true,
             true,
-            Some(&meta(push_perms, true, false)),
+            Some(&meta(read_perms(), false, false)),
             None,
-            Some(&rules),
+            None,
+            Some(false),
             None,
             true,
         );
-        assert_eq!(c_ruleset.role, "contributor");
-        assert!(c_ruleset.default_branch_protected);
-        assert!(c_ruleset.requires_pull_request);
-        assert_eq!(c_ruleset.required_approvals, 1);
-        assert!(!c_ruleset.can_push_direct);
-        assert!(c_ruleset.can_open_pr);
-        assert!(!c_ruleset.can_merge);
-        assert!(!c_ruleset.can_manage_settings);
-        assert_eq!(c_ruleset.recommended_workflow, "pull-request");
-        assert_eq!(c_ruleset.publish_mode, "pr");
+        assert_eq!(r.role, "reader");
+        assert!(!r.can_push_direct && !r.can_open_pr);
+        assert_eq!(r.recommended_workflow, "read-only");
+    }
 
-        // 6. Reader with allow_forking=true -> fork-pr
-        let r_fork = resolve_github_access(
+    #[test]
+    fn local_only_checkouts_follow_the_write_bit() {
+        let w = resolve_github_access(false, false, None, None, None, None, Some("main"), true);
+        assert_eq!(w.role, "local-owner");
+        assert_eq!(w.source, "local-owner");
+        assert_eq!(w.default_branch.as_deref(), Some("main"));
+        assert!(w.can_push_direct && w.can_merge && w.can_manage_settings);
+        assert!(!w.can_open_pr);
+        assert_eq!(w.recommended_workflow, "direct-push");
+        assert_eq!(w.publish_mode, "push");
+
+        // Signed in or not makes no difference without a GitHub remote.
+        let w = resolve_github_access(false, true, None, None, None, None, Some("main"), true);
+        assert_eq!(w.role, "local-owner");
+
+        let ro = resolve_github_access(false, false, None, None, None, None, Some("main"), false);
+        assert_eq!(ro.role, "reader");
+        assert_eq!(ro.source, "offline");
+        assert!(!ro.can_push_direct && !ro.can_open_pr);
+        assert_eq!(ro.recommended_workflow, "read-only");
+    }
+
+    #[test]
+    fn unverified_github_remotes_are_read_only() {
+        // No `gh` auth on a writable GitHub clone: never local-owner/direct-push.
+        let a = resolve_github_access(true, false, None, None, None, None, Some("main"), true);
+        assert_eq!(a.role, "reader");
+        assert_eq!(a.source, "offline");
+        assert_eq!(a.default_branch.as_deref(), Some("main"));
+        assert!(!a.can_push_direct && !a.can_open_pr && !a.can_merge && !a.can_manage_settings);
+        assert_eq!(a.recommended_workflow, "read-only");
+        assert_eq!(a.publish_mode, "pr");
+
+        // Signed in but the repo metadata probe failed (offline, or a repo
+        // the caller cannot see): same read-only fallback.
+        let b = resolve_github_access(true, true, None, None, None, None, Some("main"), true);
+        assert_eq!(b, a);
+
+        // Metadata without sign-in is ignored (cannot come from GitHub).
+        let c = resolve_github_access(
             true,
-            true,
-            Some(&meta(read_perms.clone(), true, false)),
+            false,
+            Some(&meta(admin_perms(), true, false)),
             None,
             None,
-            None,
+            Some(false),
+            Some("main"),
             true,
         );
-        assert_eq!(r_fork.role, "reader");
-        assert!(!r_fork.can_push_direct);
-        assert!(r_fork.can_open_pr);
-        assert!(!r_fork.can_merge);
-        assert!(!r_fork.can_manage_settings);
-        assert_eq!(r_fork.recommended_workflow, "fork-pr");
-        assert_eq!(r_fork.publish_mode, "pr");
+        assert_eq!(c, a);
 
-        // 7. Reader with allow_forking=false -> read-only
-        let r_ro = resolve_github_access(
-            true,
-            true,
-            Some(&meta(read_perms, false, false)),
-            None,
-            None,
-            None,
-            true,
-        );
-        assert_eq!(r_ro.role, "reader");
-        assert!(!r_ro.can_push_direct);
-        assert!(!r_ro.can_open_pr);
-        assert_eq!(r_ro.recommended_workflow, "read-only");
+        // And a read-only report is refused by the contribution gate with a
+        // sign-in hint.
+        let report = AuthReport {
+            signed_in: false,
+            login: None,
+            name: None,
+            avatar_url: None,
+            role: a.role.to_string(),
+            publish_mode: a.publish_mode.to_string(),
+            source: a.source.to_string(),
+            repo_slug: Some("org/stack".to_string()),
+            default_branch: a.default_branch.clone(),
+            default_branch_protected: a.default_branch_protected,
+            requires_pull_request: a.requires_pull_request,
+            required_approvals: a.required_approvals,
+            enforce_admins: a.enforce_admins,
+            allow_forking: a.allow_forking,
+            archived: a.archived,
+            can_push_direct: a.can_push_direct,
+            can_open_pr: a.can_open_pr,
+            can_merge: a.can_merge,
+            can_manage_settings: a.can_manage_settings,
+            recommended_workflow: a.recommended_workflow.to_string(),
+        };
+        let err = require_can_contribute(&report).unwrap_err();
+        assert!(err.starts_with("Forbidden:"), "{err}");
+        assert!(err.contains("gh auth login"), "{err}");
+    }
 
-        // 8. Archived repo -> read-only even for admin
-        let archived = resolve_github_access(
-            true,
-            true,
-            Some(&meta(admin_perms, true, true)),
-            None,
-            None,
-            None,
-            true,
-        );
-        assert!(archived.archived);
-        assert!(!archived.can_push_direct);
-        assert!(!archived.can_open_pr);
-        assert!(!archived.can_merge);
-        assert!(archived.can_manage_settings);
-        assert_eq!(archived.recommended_workflow, "read-only");
+    #[test]
+    fn npx_fallback_is_pinned_to_a_major() {
+        assert_eq!(STACK_CLI_NPX_SPEC, "@escacs/stack-cli@0");
+    }
 
-        // 9. Local-only writable checkout -> local-owner, direct-push
-        let local_w = resolve_github_access(false, false, None, None, None, Some("main"), true);
-        assert_eq!(local_w.role, "local-owner");
-        assert_eq!(local_w.source, "local-owner");
-        assert_eq!(local_w.default_branch.as_deref(), Some("main"));
-        assert!(local_w.can_push_direct);
-        assert!(!local_w.can_open_pr);
-        assert!(local_w.can_merge);
-        assert!(local_w.can_manage_settings);
-        assert_eq!(local_w.recommended_workflow, "direct-push");
-        assert_eq!(local_w.publish_mode, "push");
-
-        // 10. Local-only read-only checkout -> reader, read-only
-        let local_ro = resolve_github_access(false, false, None, None, None, Some("main"), false);
-        assert_eq!(local_ro.role, "reader");
-        assert_eq!(local_ro.source, "offline");
-        assert!(!local_ro.can_push_direct);
-        assert!(!local_ro.can_open_pr);
-        assert_eq!(local_ro.recommended_workflow, "read-only");
-
-        // 11. Remote present, offline / gh unauthenticated, writable -> local-owner / offline
-        let offline_w = resolve_github_access(true, false, None, None, None, Some("main"), true);
-        assert_eq!(offline_w.role, "local-owner");
-        assert_eq!(offline_w.source, "offline");
-        assert_eq!(offline_w.recommended_workflow, "direct-push");
+    #[cfg(debug_assertions)]
+    #[test]
+    fn dev_cli_script_comes_from_the_manifest_dir_only() {
+        let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("packages/cli/bin/stack.mjs");
+        if let Some(found) = find_local_cli_script() {
+            assert_eq!(found, expected);
+        } else {
+            assert!(!expected.is_file());
+        }
     }
 
     #[test]
