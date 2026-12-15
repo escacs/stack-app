@@ -1987,213 +1987,36 @@ html[data-square], html[data-square] body { background: var(--background); }
   align-items: center;
   gap: var(--space-2);
 }
-/* Stack Repo Management */
-.repo-manage {
-  display: grid;
-  gap: var(--space-5);
-}
-.repo-manage__header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.repo-manage__head-main {
-  display: grid;
-  gap: var(--space-1);
-}
-.repo-manage__title {
-  margin: 0;
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: var(--tracking-tight);
-}
-.repo-manage__sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--on-surface-variant);
-}
-.repo-sync {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
-  background: var(--surface-low);
-}
-/* One row that wraps as two whole groups (branch | actions), never word by word. */
-.repo-sync__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  min-width: 0;
-  min-height: var(--control-height-sm);
-  font-size: var(--text-sm);
-}
-.repo-sync__branch {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 14rem;
-  min-width: 0;
-  color: var(--on-surface);
-}
-.repo-sync__branch > svg {
-  flex: none;
-  color: var(--on-surface-variant);
-}
-.repo-sync__branch-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.repo-sync__state {
-  flex: none;
-  white-space: nowrap;
-  color: var(--on-surface-variant);
-}
-.repo-sync__state::before {
-  content: '·';
-  margin-right: var(--space-2);
-  color: var(--on-surface-variant);
-}
-.repo-sync__state[data-state="dirty"],
-.repo-sync__state[data-state="behind"] {
-  color: var(--warning);
-}
-.repo-sync__right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  margin-left: auto;
-}
-.repo-sync__pr-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  height: var(--control-height-sm);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--on-surface);
+.settings__status-err {
   font-size: var(--text-xs);
   font-weight: var(--font-weight-medium);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease-standard);
+  color: var(--error);
 }
-.repo-sync__pr-link:hover {
-  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+.topbar-warn {
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--error);
+  padding: 0 var(--space-2);
 }
-.repo-sync__pr-link:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-.repo-sync__pr-link > svg {
-  flex: none;
-  color: var(--on-surface-variant);
-}
-.repo-sync__pr-num {
-  flex: none;
-}
-.repo-sync__pr-status {
+/* Stack repo -------------------------------------------------------------------------- */
+/* List views flow in the sheet; the entry detail and Changes fill it like a native canvas. */
+.repo-manage {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: var(--font-weight-regular);
-  color: var(--on-surface-variant);
 }
-.repo-sync__pr-status::before {
-  content: '·';
-  margin-right: var(--space-1);
-}
-.repo-sync__divider {
-  flex: none;
-  width: 1px;
-  height: 16px;
-  margin-inline: var(--space-1);
-  background: var(--hairline);
-}
-.repo-sync__pull {
-  flex: none;
-}
-/* Quiet 28px square icon action (status refresh, drawer close). */
-.repo-quiet-icon,
-.repo-drawer__close {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--on-surface-variant);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-}
-.repo-quiet-icon:hover:not(:disabled),
-.repo-drawer__close:hover:not(:disabled) {
-  background: rgb(var(--on-surface-rgb) / var(--state-hover));
-  color: var(--on-surface);
-}
-.repo-quiet-icon:active:not(:disabled),
-.repo-drawer__close:active:not(:disabled) {
-  background: rgb(var(--on-surface-rgb) / var(--state-press));
-}
-.repo-quiet-icon:focus-visible,
-.repo-drawer__close:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-.repo-quiet-icon:disabled {
-  cursor: default;
-}
-.repo-quiet-icon[data-busy] > svg {
-  animation: repo-spin 800ms linear infinite;
-}
-@keyframes repo-spin {
-  to { transform: rotate(360deg); }
-}
-.repo-sync__publish {
+#app.sa-shell__sheet:has(> .repo-manage[data-canvas]) {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  margin-right: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-5) 0;
 }
-.repo-sync > .sa-alert {
-  margin: 0 var(--space-2) 0 0;
-}
-.repo-sync__publish input {
-  flex: 1 1 220px;
-  min-width: 0;
-  height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--radius-control);
-  box-shadow: none;
-  background: var(--surface);
-  color: var(--on-surface);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
+.repo-manage[data-canvas] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 .repo-catalog {
   display: grid;
@@ -2243,51 +2066,6 @@ html[data-square], html[data-square] body { background: var(--background); }
   font-variant-numeric: tabular-nums;
   color: var(--on-surface-variant);
 }
-.repo-drawer-backdrop {
-  position: fixed;
-  inset: var(--titlebar-h) 0 0 0;
-  z-index: 42;
-  display: flex;
-  justify-content: flex-end;
-  background: rgb(var(--shadow-rgb) / 0.14);
-  animation: repo-fade-in var(--duration-base, 180ms) var(--ease-standard) both;
-}
-.repo-drawer {
-  box-sizing: border-box;
-  width: min(420px, 100vw);
-  height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: var(--space-5) var(--space-5) var(--space-6);
-  border-left: 1px solid var(--hairline);
-  background: var(--surface);
-  box-shadow: -1px 0 0 rgb(var(--shadow-rgb) / 0.04), -16px 0 40px -16px rgb(var(--shadow-rgb) / 0.22);
-  animation: repo-drawer-in var(--duration-slow, 240ms) var(--ease-spring-soft, cubic-bezier(.22, 1, .36, 1)) both;
-}
-@keyframes repo-fade-in {
-  from { opacity: 0; }
-}
-@keyframes repo-drawer-in {
-  from { transform: translateX(24px); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .repo-drawer-backdrop,
-  .repo-drawer,
-  .repo-quiet-icon[data-busy] > svg { animation: none; }
-}
-[data-reduce-motion="true"] :is(.repo-drawer-backdrop, .repo-drawer, .repo-quiet-icon[data-busy] > svg) { animation: none; }
-.settings__status-err {
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--error);
-}
-.topbar-warn {
-  font-size: var(--text-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--error);
-  padding: 0 var(--space-2);
-}
 .repo-catalog__list {
   display: flex;
   flex-direction: column;
@@ -2299,22 +2077,18 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-entry-row {
   display: grid;
   gap: 3px;
-  width: 100%;
   padding: 10px var(--space-3);
-  border: 0;
   border-bottom: 1px solid var(--hairline);
-  border-radius: 0;
-  background: transparent;
   color: var(--on-surface);
-  text-align: left;
-  cursor: pointer;
+  text-decoration: none;
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .repo-entry-row:hover {
   background: var(--surface-low);
 }
-.repo-entry-row[data-selected] {
-  background: rgb(var(--on-surface-rgb) / var(--state-selected));
+.repo-entry-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 .repo-entry-row__top {
   display: flex;
@@ -2325,6 +2099,15 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-entry-row__name {
   font-size: var(--text-sm);
   font-weight: var(--font-weight-semibold);
+}
+/* Modified in the working tree: one quiet dot after the name. */
+.repo-entry-row__dot {
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--warning);
 }
 .repo-entry-row__meta {
   font-size: var(--text-xs);
@@ -2361,97 +2144,207 @@ html[data-square], html[data-square] body { background: var(--background); }
   content: '·';
   margin-right: var(--space-1);
 }
-.repo-catalog__editor {
-  position: sticky;
-  top: var(--space-4);
-  padding: var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-card);
-  background: var(--surface);
-}
-.repo-catalog__placeholder {
-  padding: var(--space-6) var(--space-2);
-  text-align: center;
-}
-.repo-editor-form {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-.repo-editor-form__head {
+
+/* Entry detail: files | docked properties column (no backdrop, no shadow). */
+.repo-detail {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-1);
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
-.repo-editor-form__heading {
-  display: grid;
-  gap: 2px;
+.repo-detail__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+.repo-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2) 0 6px;
+  border-radius: var(--radius-control);
+  color: var(--on-surface-variant);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.repo-back > span {
+  font-size: 18px;
+  line-height: 1;
+  translate: 0 -1px;
+}
+.repo-back:hover {
+  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+  color: var(--on-surface);
+}
+.repo-back:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.repo-detail__heading {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: var(--space-2);
   min-width: 0;
 }
-.repo-editor-form__title {
+.repo-detail__title {
+  flex: none;
+  max-width: 60%;
   margin: 0;
-  font-size: var(--text-lg);
+  overflow: hidden;
+  font-size: var(--text-md);
   font-weight: var(--font-weight-semibold);
-  line-height: var(--leading-lg, 1.3);
-  color: var(--on-surface);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.repo-editor-form__sub {
+.repo-detail__id {
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--on-surface-variant);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.repo-editor-form__head .repo-drawer__close {
-  margin: -2px -6px 0 0;
+.repo-detail__missing {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-6) 0;
 }
-.repo-field {
+.repo-detail__body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  min-height: 0;
+}
+.repo-detail__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.repo-filetabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow-x: auto;
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  scrollbar-width: none;
+}
+.repo-filetabs__tab {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.repo-filetabs__tab:hover {
+  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+  color: var(--on-surface);
+}
+.repo-filetabs__tab[data-selected] {
+  background: rgb(var(--on-surface-rgb) / var(--state-selected));
+  color: var(--on-surface);
+}
+.repo-filetabs__tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.repo-detail__doc {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--space-5) var(--space-8) 0;
+}
+.repo-detail__doc > .raw {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+.repo-props {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) 0 var(--space-4) var(--space-4);
+  border-left: 1px solid var(--hairline);
+}
+.repo-prop {
   display: grid;
   gap: 6px;
   min-width: 0;
 }
-.repo-field__label {
+.repo-prop__label {
   font-size: var(--text-xs);
   font-weight: var(--font-weight-medium);
   color: var(--on-surface-variant);
 }
-.repo-field input,
-.repo-field textarea,
-.repo-field select {
+.repo-prop :is(input[type="text"], textarea, select),
+.repo-composer :is(.repo-composer__title, .repo-composer__body) {
+  box-sizing: border-box;
   width: 100%;
   max-width: none;
   min-width: 0;
-  box-sizing: border-box;
   height: var(--control-height-md);
+  margin: 0;
   padding: 0 var(--space-3);
   border: 1px solid var(--outline-variant);
-  box-shadow: none;
   border-radius: var(--radius-control);
+  box-shadow: none;
   background: var(--surface);
   color: var(--on-surface);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  line-height: var(--leading-sm, 1.4);
+  line-height: 1.45;
   transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
-.repo-field textarea {
-  height: auto;
-  min-height: calc(var(--control-height-md) * 2);
-  padding: var(--space-2) var(--space-3);
-  resize: vertical;
+.repo-prop input.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
-.repo-field :is(input, textarea, select):hover:not(:disabled):not(:focus) {
+.repo-prop textarea,
+.repo-composer .repo-composer__body {
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+  resize: none;
+}
+.repo-prop__summary {
+  min-height: calc(1.45em * 3 + var(--space-2) * 2 + 2px);
+  max-height: 14em;
+  field-sizing: content;
+}
+.repo-prop :is(input[type="text"], textarea, select):hover:not(:disabled):not(:focus),
+.repo-composer :is(.repo-composer__title, .repo-composer__body):hover:not(:disabled):not(:focus) {
   border-color: var(--outline);
 }
-.repo-field :is(input, textarea, select):focus,
-.repo-field :is(input, textarea, select):focus-visible {
+.repo-prop :is(input[type="text"], textarea, select):focus,
+.repo-composer :is(.repo-composer__title, .repo-composer__body):focus {
   outline: none;
   border-color: transparent;
   background: var(--surface);
   box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
 }
-.repo-field :is(input, textarea, select):disabled {
+.repo-prop :is(input, textarea, select):disabled {
   opacity: var(--state-disabled-opacity);
   cursor: default;
 }
@@ -2461,7 +2354,7 @@ html[data-square], html[data-square] body { background: var(--background); }
   display: block;
   min-width: 0;
 }
-.repo-field .repo-select select {
+.repo-prop .repo-select select {
   -webkit-appearance: none;
   appearance: none;
   padding-right: calc(var(--space-3) + 20px);
@@ -2476,33 +2369,534 @@ html[data-square], html[data-square] body { background: var(--background); }
   color: var(--on-surface-variant);
   pointer-events: none;
 }
-.repo-editor-form__actions {
+/* Tag tokens: chips and a bare input inside one field-shaped box. */
+.repo-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 4px;
+  min-height: var(--control-height-md);
+  padding: 4px 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: text;
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.repo-tags:hover:not(:focus-within):not([data-disabled]) {
+  border-color: var(--outline);
+}
+.repo-tags:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
+}
+.repo-tags[data-disabled] {
+  opacity: var(--state-disabled-opacity);
+  cursor: default;
+}
+.repo-tags__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  max-width: 100%;
+  padding: 0 2px 0 8px;
+  border-radius: var(--radius-sm);
+  background: rgb(var(--on-surface-rgb) / 0.06);
+  color: var(--on-surface);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.repo-tags[data-disabled] .repo-tags__chip {
+  padding-right: 8px;
+}
+.repo-tags__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+.repo-tags__x:hover {
+  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+  color: var(--on-surface);
+}
+.repo-tags__x:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+.repo-tags .repo-tags__input {
+  flex: 1 1 64px;
+  min-width: 64px;
+  height: 22px;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--on-surface);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  outline: none;
+}
+.repo-tags .repo-tags__input:focus {
+  box-shadow: none;
+}
+.repo-prop__facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px var(--space-3);
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-xs);
+}
+.repo-prop__facts dt {
+  color: var(--on-surface-variant);
+}
+.repo-prop__facts dd {
+  margin: 0;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+.repo-props__save {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   gap: var(--space-2);
-  margin-top: var(--space-1);
-  padding-top: var(--space-4);
+  min-height: 1.4em;
+  margin: auto 0 0;
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+}
+.repo-props__save[data-state="error"] {
+  color: var(--error);
+}
+.repo-props__save a,
+.repo-clean a,
+.repo-prline a {
+  color: var(--tertiary);
+  text-decoration: none;
+}
+.repo-props__save a:hover,
+.repo-clean a:hover,
+.repo-prline a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Changes: changed files + PR composer | unified diff. */
+.repo-changes {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+  min-height: 0;
+}
+.repo-changes__left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-right: var(--space-3);
+  border-right: 1px solid var(--hairline);
+}
+.repo-changes__head,
+.repo-diff__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 32px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+}
+.repo-changes__count {
+  padding-left: var(--space-2);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.repo-changes__files {
+  flex: 1 1 auto;
+  min-height: 64px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+}
+.repo-file {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding: 5px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--on-surface);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.repo-file:hover {
+  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+}
+.repo-file[data-selected] {
+  background: rgb(var(--on-surface-rgb) / var(--state-selected));
+}
+.repo-file:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.repo-file__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-file__dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.repo-composer {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-4);
   border-top: 1px solid var(--hairline);
 }
-.repo-editor-form__actions > .sa-button {
+.repo-composer__branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+}
+.repo-composer__branch > svg {
+  flex: none;
+}
+.repo-composer__branch input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.repo-composer__branch input:focus {
+  outline: none;
+  border-color: transparent;
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
+}
+.repo-composer__branch input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.repo-composer__branch-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-surface);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-composer__into {
   flex: none;
   white-space: nowrap;
 }
-.repo-editor-form__remove {
-  margin-left: auto;
-  color: var(--error);
+.repo-composer__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
-.repo-editor-form__remove:hover:not(:disabled) {
-  color: var(--error);
+.repo-composer__draft {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--on-surface);
+  cursor: pointer;
+}
+.repo-composer__draft input {
+  margin: 0;
+}
+.repo-composer__actions > .repo-composer__submit {
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+.repo-composer__kbd {
+  margin-left: 6px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  opacity: 0.6;
+}
+.repo-prline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+}
+.repo-prline__dot,
+.repochrome__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--outline);
+}
+:is(.repo-prline, .repochrome__pr)[data-checks="passing"] :is(.repo-prline__dot, .repochrome__dot) { background: var(--success); }
+:is(.repo-prline, .repochrome__pr)[data-checks="failing"] :is(.repo-prline__dot, .repochrome__dot) { background: var(--error); }
+:is(.repo-prline, .repochrome__pr)[data-checks="pending"] :is(.repo-prline__dot, .repochrome__dot) { background: var(--warning); }
+.repo-changes__right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0 var(--space-4) var(--space-4);
+}
+.repo-diff {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.repo-diff__path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-surface);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-diff__status {
+  flex: none;
+}
+.repo-diff__stats {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.repo-diff__add { color: var(--success); }
+.repo-diff__del { color: var(--error); }
+.repo-diff__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: var(--space-3);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+}
+.repo-diff__scroll:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.repo-diff__table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.repo-diff__row[data-kind="add"] { background: rgb(var(--success-rgb) / 0.1); }
+.repo-diff__row[data-kind="del"] { background: rgb(var(--error-rgb) / 0.1); }
+.repo-diff__row[data-kind="hunk"] { background: var(--surface-low); }
+.repo-diff__no {
+  width: 1%;
+  min-width: 4ch;
+  padding: 0 var(--space-2);
+  color: var(--on-surface-variant);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  user-select: none;
+  -webkit-user-select: none;
+  vertical-align: top;
+}
+.repo-diff__sign {
+  width: 1%;
+  padding: 0 4px;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+  vertical-align: top;
+}
+.repo-diff__row[data-kind="add"] .repo-diff__sign { color: var(--success); }
+.repo-diff__row[data-kind="del"] .repo-diff__sign { color: var(--error); }
+.repo-diff__code {
+  padding: 0 var(--space-4) 0 var(--space-1);
+  white-space: pre;
+}
+.repo-diff__code code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+.repo-diff__row[data-kind="hunk"] .repo-diff__code,
+.repo-diff__row[data-kind="note"] .repo-diff__code {
+  padding-block: 2px;
+  color: var(--on-surface-variant);
+}
+.repo-diff__row[data-kind="note"] .repo-diff__code {
+  font-style: italic;
+}
+.repo-diff__loading {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+}
+.repo-diff__none {
+  padding: var(--space-4) 0;
+}
+.repo-clean {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  max-width: 420px;
+  margin: auto;
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+}
+.repo-clean p {
+  margin: 0;
+}
+.repo-clean__pr {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+}
+.repo-clean__eyebrow {
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+}
+.repo-clean__title {
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--on-surface);
+}
+.repo-clean .repo-prline {
+  justify-content: center;
+}
+@media (max-width: 900px) {
+  #app.sa-shell__sheet:has(> .repo-manage[data-canvas]) {
+    overflow-y: auto;
+  }
+  .repo-detail__body,
+  .repo-changes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .repo-props {
+    padding: var(--space-4) 0;
+    border-top: 1px solid var(--hairline);
+    border-left: 0;
+  }
+  .repo-changes__left {
+    padding-right: 0;
+    border-right: 0;
+  }
+  .repo-changes__right {
+    min-height: 320px;
+    padding-left: 0;
+  }
+}
+
+/* Repo chrome in the window toolbar: branch, Pull N, the branch's open PR. */
+.repochrome {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+.repochrome__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+.repochrome__branch > .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repochrome__btn,
+.repochrome__pr {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--on-surface);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.repochrome__btn {
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.repochrome__btn:hover:not(:disabled),
+.repochrome__pr:hover {
+  background: rgb(var(--on-surface-rgb) / var(--state-hover));
+}
+.repochrome__btn:disabled {
+  cursor: default;
+  opacity: var(--state-disabled-opacity);
+}
+.repochrome__btn:focus-visible,
+.repochrome__pr:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 .repo-curate-sheet {
-  padding: var(--space-4);
-  border: 1px solid var(--tertiary);
-  border-radius: var(--radius-card);
-  background: var(--surface);
   display: grid;
   gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface);
 }
 .repo-curate-sheet__head {
   display: flex;
@@ -2510,10 +2904,22 @@ html[data-square], html[data-square] body { background: var(--background); }
   justify-content: space-between;
   gap: var(--space-3);
 }
+.repo-curate-sheet__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+}
 .repo-curate-sheet__grid {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
+  grid-template-columns: 160px minmax(0, 1fr);
   gap: var(--space-3);
+}
+.repo-curate-sheet__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
 }
 .repo-marketplaces,
 .repo-access {

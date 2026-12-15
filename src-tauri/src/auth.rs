@@ -1127,9 +1127,13 @@ fn probe_git_changed_files(stack_dir: &Path) -> Vec<String> {
     };
     let mut cmd = Command::new(git);
     unpoison_env(&mut cmd);
-    cmd.arg("-C")
-        .arg(stack_dir)
-        .args(["status", "--porcelain"]);
+    cmd.arg("-C").arg(stack_dir).args([
+        "-c",
+        "core.quotepath=false",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+    ]);
     let Ok((0, out, _)) = run_with_timeout_hint(
         &mut cmd,
         PROBE_TIMEOUT,
@@ -1138,19 +1142,129 @@ fn probe_git_changed_files(stack_dir: &Path) -> Vec<String> {
     ) else {
         return Vec::new();
     };
-    String::from_utf8_lossy(&out.bytes)
-        .lines()
+    parse_porcelain_paths(&String::from_utf8_lossy(&out.bytes))
+}
+
+/// Paths from `git status --porcelain` (v1) output. Renames (`old -> new`)
+/// keep the new path; quoted paths lose their surrounding quotes.
+pub fn parse_porcelain_paths(text: &str) -> Vec<String> {
+    text.lines()
         .filter_map(|line| {
-            let trimmed = line.trim();
-            if trimmed.len() > 2 {
-                Some(line[3..].trim().to_string())
-            } else if !trimmed.is_empty() {
-                Some(trimmed.to_string())
-            } else {
+            if line.trim().is_empty() {
+                return None;
+            }
+            let raw = line.get(3..).unwrap_or(line).trim();
+            let raw = raw.rsplit(" -> ").next().unwrap_or(raw);
+            let clean = raw
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .unwrap_or(raw);
+            if clean.is_empty() {
                 None
+            } else {
+                Some(clean.to_string())
             }
         })
         .collect()
+}
+
+fn run_git_diff(stack_dir: &Path, args: &[&str], ok_codes: &[i32]) -> Option<String> {
+    let git = resolve_bin("git")?;
+    let mut cmd = Command::new(git);
+    unpoison_env(&mut cmd);
+    cmd.current_dir(stack_dir)
+        .args(["-c", "core.quotepath=false", "-c", "diff.noprefix=false"])
+        .args(args);
+    let (code, out, _) =
+        run_with_timeout_hint(&mut cmd, PROBE_TIMEOUT, "git diff", "git diff timed out").ok()?;
+    if !ok_codes.contains(&code) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.bytes).to_string();
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Resolve a changed-file path (as `repo_sync_status` lists it) to a
+/// stack-relative path, refusing absolute paths and escapes.
+pub fn resolve_diff_path(canon_stack: &Path, user: &str) -> Result<String, String> {
+    let trimmed = user.trim();
+    let trimmed = trimmed.rsplit(" -> ").next().unwrap_or(trimmed);
+    let trimmed = trimmed
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    if trimmed.starts_with('-') || trimmed.chars().any(|c| c.is_control()) {
+        return Err("invalid path".to_string());
+    }
+    let joined = crate::paths::join_inside(canon_stack, trimmed)?;
+    let rel = joined
+        .strip_prefix(canon_stack)
+        .map_err(|_| "path escapes the stack repository".to_string())?;
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    if rel.is_empty() || rel == ".git" || rel.starts_with(".git/") {
+        return Err("invalid path".to_string());
+    }
+    Ok(rel)
+}
+
+/// Unified diff of uncommitted changes in the stack checkout. With `path`,
+/// the diff is limited to that file: unstaged first, then staged, then an
+/// untracked-file preview (`git diff --no-index /dev/null <path>`). Every git
+/// call shares the 5s probe timeout; output is capped by the runner.
+pub fn repo_diff(stack_dir: Option<String>, path: Option<String>) -> Result<String, String> {
+    let (canon_stack, _) = resolve_stack_dir(stack_dir.as_deref())?;
+    if resolve_bin("git").is_none() {
+        return Err("git is not installed".to_string());
+    }
+    let base = ["diff", "--no-color", "--no-ext-diff"];
+    let Some(user) = path.as_deref().map(str::trim).filter(|p| !p.is_empty()) else {
+        let mut out = String::new();
+        if let Some(d) = run_git_diff(&canon_stack, &base, &[0]) {
+            out.push_str(&d);
+        }
+        let cached = ["diff", "--cached", "--no-color", "--no-ext-diff"];
+        if let Some(d) = run_git_diff(&canon_stack, &cached, &[0]) {
+            out.push_str(&d);
+        }
+        return Ok(out);
+    };
+    let rel = resolve_diff_path(&canon_stack, user)?;
+    let unstaged = ["diff", "--no-color", "--no-ext-diff", "--", rel.as_str()];
+    if let Some(d) = run_git_diff(&canon_stack, &unstaged, &[0]) {
+        return Ok(d);
+    }
+    let staged = [
+        "diff",
+        "--cached",
+        "--no-color",
+        "--no-ext-diff",
+        "--",
+        rel.as_str(),
+    ];
+    if let Some(d) = run_git_diff(&canon_stack, &staged, &[0]) {
+        return Ok(d);
+    }
+    if canon_stack.join(&rel).is_file() {
+        let untracked = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-index",
+            "--",
+            "/dev/null",
+            rel.as_str(),
+        ];
+        // `--no-index` exits 1 when the files differ, which is the point here.
+        if let Some(d) = run_git_diff(&canon_stack, &untracked, &[0, 1]) {
+            return Ok(d);
+        }
+    }
+    Ok(String::new())
 }
 
 fn probe_git_ahead_behind(stack_dir: &Path) -> (u32, u32) {
@@ -1250,6 +1364,8 @@ pub fn repo_sync_status(stack_dir: Option<String>) -> Result<RepoSyncStatus, Str
 pub fn build_repo_publish_args(
     canon_stack: &Path,
     message: Option<&str>,
+    body: Option<&str>,
+    branch: Option<&str>,
     pr: bool,
     draft: bool,
 ) -> Result<Vec<String>, String> {
@@ -1263,6 +1379,14 @@ pub fn build_repo_publish_args(
         args.push("--message".to_string());
         args.push(validate_cli_value(m, "message", true)?);
     }
+    if let Some(b) = body.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--body".to_string());
+        args.push(validate_pr_body(b)?);
+    }
+    if let Some(br) = branch.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--branch".to_string());
+        args.push(validate_branch_name(br)?);
+    }
     if pr {
         args.push("--pr".to_string());
     }
@@ -1273,11 +1397,52 @@ pub fn build_repo_publish_args(
     Ok(args)
 }
 
+/// A PR description may span lines, but stays free of NUL / other control
+/// characters and cannot masquerade as a flag.
+pub fn validate_pr_body(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 16_384
+        || trimmed.starts_with('-')
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t' && c != '\r')
+    {
+        return Err("invalid body".to_string());
+    }
+    Ok(trimmed.replace("\r\n", "\n"))
+}
+
+/// Branch names: the safe subset of `git check-ref-format` (same rule as the
+/// CLI's `validateBranchName`).
+pub fn validate_branch_name(value: &str) -> Result<String, String> {
+    let b = validate_cli_value(value, "branch", false)?;
+    let ok = b.len() <= 200
+        && b.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+        && !b.starts_with('/')
+        && !b.starts_with('.')
+        && !b.ends_with('/')
+        && !b.ends_with('.')
+        && !b.ends_with(".lock")
+        && !b.contains("..")
+        && !b.contains("//")
+        && !b.contains("/.")
+        && b != "HEAD";
+    if ok {
+        Ok(b)
+    } else {
+        Err("invalid branch".to_string())
+    }
+}
+
 /// Commit and publish curated stack repo changes (direct push or streamlined PR).
 /// Requires contribution access (`canPushDirect || canOpenPr`).
 pub fn repo_publish(
     stack_dir: Option<String>,
     message: Option<String>,
+    body: Option<String>,
+    branch: Option<String>,
     pr: Option<bool>,
     draft: Option<bool>,
 ) -> Result<StackRunOutput, String> {
@@ -1288,6 +1453,8 @@ pub fn repo_publish(
     let cli_args = build_repo_publish_args(
         &canon_stack,
         message.as_deref(),
+        body.as_deref(),
+        branch.as_deref(),
         pr.unwrap_or(false),
         draft.unwrap_or(false),
     )?;
@@ -1297,6 +1464,75 @@ pub fn repo_publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn porcelain_paths_handle_renames_and_quotes() {
+        let out = parse_porcelain_paths(
+            " M catalog.json\n?? skills/new/SKILL.md\nR  a.md -> b.md\n?? \"with space.md\"\n\n",
+        );
+        assert_eq!(
+            out,
+            vec![
+                "catalog.json",
+                "skills/new/SKILL.md",
+                "b.md",
+                "with space.md"
+            ]
+        );
+    }
+
+    #[test]
+    fn diff_path_is_confined_to_the_stack() {
+        let dir = std::env::temp_dir().join(format!("stack-diff-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("skills")).unwrap();
+        let root = dir.canonicalize().unwrap();
+        assert_eq!(
+            resolve_diff_path(&root, "skills/x/SKILL.md").unwrap(),
+            "skills/x/SKILL.md"
+        );
+        assert_eq!(resolve_diff_path(&root, "a.md -> b.md").unwrap(), "b.md");
+        assert!(resolve_diff_path(&root, "../etc/passwd").is_err());
+        assert!(resolve_diff_path(&root, "/etc/passwd").is_err());
+        assert!(resolve_diff_path(&root, "--output=x").is_err());
+        assert!(resolve_diff_path(&root, ".git/config").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_args_carry_body_and_branch() {
+        let args = build_repo_publish_args(
+            Path::new("/s"),
+            Some("feat: x"),
+            Some("Line one\nLine two"),
+            Some("stack/alice/x"),
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "repo",
+                "publish",
+                "--stack",
+                "/s",
+                "--message",
+                "feat: x",
+                "--body",
+                "Line one\nLine two",
+                "--branch",
+                "stack/alice/x",
+                "--pr",
+                "--draft",
+                "--json"
+            ]
+        );
+        for bad in ["-x", "a..b", "a b", "x.lock", "a~1", "a:b", "HEAD"] {
+            assert!(validate_branch_name(bad).is_err(), "{bad}");
+        }
+        assert!(validate_pr_body("--help").is_err());
+        assert!(validate_pr_body("ok\0").is_err());
+    }
 
     fn meta(
         perms: RepoPermissions,

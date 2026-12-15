@@ -197,8 +197,15 @@ pub async fn repo_sync_status(stack_dir: Option<String>) -> Result<RepoSyncStatu
 pub async fn repo_publish(
     stack_dir: Option<String>,
     message: Option<String>,
+    body: Option<String>,
+    branch: Option<String>,
     pr: Option<bool>,
     draft: Option<bool>,
 ) -> Result<StackRunOutput, String> {
-    blocking(move || crate::auth::repo_publish(stack_dir, message, pr, draft)).await?
+    blocking(move || crate::auth::repo_publish(stack_dir, message, body, branch, pr, draft)).await?
+}
+
+#[tauri::command]
+pub async fn repo_diff(stack_dir: Option<String>, path: Option<String>) -> Result<String, String> {
+    blocking(move || crate::auth::repo_diff(stack_dir, path)).await?
 }

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { repoCurate, repoInit, repoPublish, repoRemoveEntry, repoUpdateEntry } from '../src/repo.mjs';
+import { repoCurate, repoInit, repoPublish, repoRemoveEntry, repoUpdateEntry, validateBranchName } from '../src/repo.mjs';
 import { authStatus, requireCanContribute, resolveAuth, resolveGitHubAccess } from '../src/auth.mjs';
 import { marketplaceAdd } from '../src/marketplace.mjs';
 import { runGit } from '../src/config.mjs';
@@ -21,6 +21,15 @@ function runCli(args, opts = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
+
+describe('validateBranchName', () => {
+  it('accepts safe names and rejects git-unsafe ones', () => {
+    assert.equal(validateBranchName(' stack/alice/fix-1 '), 'stack/alice/fix-1');
+    for (const bad of ['', '-x', 'a..b', 'a b', 'a/', 'x.lock', '/a', 'a//b', 'a@{1}', 'HEAD', 'a~1', 'a:b']) {
+      assert.throws(() => validateBranchName(bad), (err) => err.exitCode === 2, bad);
+    }
+  });
+});
 
 describe('GitHub-native auth & repo curation', () => {
   it('resolves all GitHub permission, branch protection, and ruleset combinations', () => {
@@ -331,6 +340,25 @@ describe('GitHub-native auth & repo curation', () => {
       assert.equal(pubContrib.workflow, 'pull-request');
       assert.match(pubContrib.branch, /^stack\/alice\//);
       assert.match(pubContrib.prCommand, /^gh pr create/);
+
+      // --branch / --body: explicit branch name and PR description from the composer
+      execFileSync('git', ['checkout', '-q', '-'], { cwd: stackDir });
+      repoUpdateEntry(stackDir, 'skill/starter', { env: contribEnv, summary: 'Composer update' });
+      const pubNamed = repoPublish(stackDir, {
+        env: contribEnv,
+        message: 'feat: composer',
+        body: 'Explains the change.',
+        branch: 'stack/alice/composer-change',
+        draft: true,
+      });
+      assert.equal(pubNamed.branch, 'stack/alice/composer-change');
+      assert.match(pubNamed.prCommand, /--body "Explains the change\."/);
+      assert.match(pubNamed.prCommand, /--draft$/);
+      assert.equal(
+        execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: stackDir, encoding: 'utf8' }).trim(),
+        'stack/alice/composer-change',
+      );
+      execFileSync('git', ['checkout', '-q', '-'], { cwd: stackDir });
 
       // STACK_FORCE_ROLE=reader + STACK_FORCE_WORKFLOW=fork-pr -> fork-pr workflow
       const forkEnv = { ...baseEnv, STACK_FORCE_ROLE: 'reader', STACK_FORCE_WORKFLOW: 'fork-pr' };

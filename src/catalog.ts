@@ -6,11 +6,18 @@
 import { createSignal } from 'solid-js';
 import { stackRun, type AppConfig } from './bridge';
 import type { JsonEntry } from './json';
-import { CATALOG_FRESH_MS, loadCatalog, sourceKey } from './browseData';
+import { CATALOG_FRESH_MS, clearCatalogs, loadCatalog, sourceKey } from './browseData';
 
-const [entries, setEntries] = createSignal<readonly JsonEntry[]>([]);
+const [entries, setEntriesRaw] = createSignal<readonly JsonEntry[]>([]);
+const [loaded, setLoaded] = createSignal(false);
+const setEntries = (list: readonly JsonEntry[]): void => {
+  setEntriesRaw(list);
+  setLoaded(true);
+};
 
 export const catalogEntries = entries;
+/** True once any catalog list has landed (an empty catalog included). */
+export const catalogLoaded = loaded;
 
 // The Browse search text, so the sidebar can show matches per kind.
 const [query, setQuery] = createSignal('');
@@ -47,4 +54,15 @@ export async function ensureCatalog(c: AppConfig | null): Promise<void> {
   } catch {
     asked = '';
   }
+}
+
+/**
+ * Drop every cached catalog read and list again: after a stack-side edit
+ * (repo update, curate, remove, pull) the memoized key would otherwise
+ * keep the old entries.
+ */
+export function reloadCatalog(c: AppConfig | null): Promise<void> {
+  clearCatalogs();
+  asked = '';
+  return ensureCatalog(c);
 }

@@ -1,7 +1,7 @@
 // Context-aware sidebar:
 // - Project: Tracked imports (Summary + imported entries + overflow menu)
 // - Browse: Catalog kinds (All entries + kinds + Presets when present)
-// - Stack Repo (#/repo): Catalog, Add from Marketplaces, Access & Admins
+// - Stack Repo (#/repo): Catalog, Changes (live count), Marketplaces, Permissions
 // - Settings (#/settings): Section navigation (Account, Stack repository, Appearance, Integrations, Advanced)
 // Redundant Worktrees / Active worktree blocks and duplicate Settings footer links are removed.
 import { placeFixed } from '../menuPlace';
@@ -27,6 +27,7 @@ import { actionFor, isRunning } from '../actions';
 import { SETTINGS_SECTIONS } from './Settings';
 import { resolveRepoTab } from './RepoManage';
 import { canManageRepo } from './Home';
+import { changeCount } from '../repoSync';
 
 const runAction = (id: string): void => {
   actionFor(id)?.run();
@@ -423,6 +424,14 @@ export default function Sidebar(props: { scenario: string; segs: string[]; colla
                     meta={loaded() ? String(catalogEntries().length) : undefined}
                     state={repoTab() === 'catalog' ? 'selected' : 'default'}
                     href={href(props.scenario, 'repo', 'catalog')}
+                  />
+                  <NavItem
+                    label="Changes"
+                    icon={<Icon name="edit" size={15} />}
+                    meta={changeCount() > 0 ? String(changeCount()) : undefined}
+                    state={repoTab() === 'changes' ? 'selected' : 'default'}
+                    href={href(props.scenario, 'repo', 'changes')}
+                    title="Uncommitted edits and the pull request composer"
                   />
                   <NavItem
                     label="Marketplaces"

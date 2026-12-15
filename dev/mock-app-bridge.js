@@ -886,7 +886,10 @@
     !kind || e.id.split('/')[0] === `${kind}s` || (kind === 'component' && e.id.startsWith('components/'));
 
   const removedIds = new Set();
-  const dirtyRepoFiles = new Set();
+  // Working-tree model of the stack checkout: each touched file keeps its
+  // committed text (null = did not exist) so repo_sync_status lists only
+  // files whose current text differs and repo_diff returns real hunks.
+  const repoBaseline = new Map();
   let repoBranch = 'main';
   let nextPrNumber = 42;
   const mockOpenPrs = [];
@@ -999,6 +1002,97 @@
 
   function allEntries() {
     return [...CATALOG, ...(fx.extraCatalog ?? []), ...extra].filter((e) => !removedIds.has(e.id));
+  }
+
+  // ---- Stack repo working tree (repo_* handlers) ----------------------------
+  const catalogLine = (e) =>
+    `    { "id": ${JSON.stringify(e.id)}, "status": ${JSON.stringify(e.status ?? 'active')}, "summary": ${JSON.stringify(e.summary ?? '')}, "tags": ${JSON.stringify(entryTags(e))} }`;
+  const catalogText = () =>
+    ['{', '  "version": 1,', '  "entries": [', allEntries().map(catalogLine).join(',\n'), '  ]', '}', ''].join('\n');
+  const curatedSkillDoc = (e) =>
+    ['---', `name: ${entryName(e)}`, `description: ${e.summary ?? ''}`, '---', '', `# ${entryName(e)}`, '', e.summary ?? '', ''].join('\n');
+
+  function repoFileText(path) {
+    if (path === 'catalog.json') return catalogText();
+    const m = /^(.*)\/(stack\.json|SKILL\.md)$/.exec(path);
+    if (!m) return null;
+    const e = allEntries().find((x) => x.id === m[1]);
+    if (!e) return null;
+    if (m[2] === 'stack.json') return `${JSON.stringify(entryManifest(e), null, 2)}\n`;
+    return curatedSkillDoc(e);
+  }
+
+  /** Snapshot the committed text of each path before the first edit touches it. */
+  function touchRepo(paths) {
+    for (const p of paths) if (!repoBaseline.has(p)) repoBaseline.set(p, repoFileText(p));
+  }
+
+  const repoChangedFiles = () =>
+    [...repoBaseline.keys()].filter((p) => repoBaseline.get(p) !== repoFileText(p)).sort();
+
+  /** Line diff (LCS after trimming the common prefix/suffix) rendered as a unified diff with 3 lines of context. */
+  function unifiedDiff(path, before, after) {
+    const a = before == null ? [] : before.replace(/\n$/, '').split('\n');
+    const b = after == null ? [] : after.replace(/\n$/, '').split('\n');
+    let pre = 0;
+    while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+    let suf = 0;
+    while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+    const am = a.slice(pre, a.length - suf);
+    const bm = b.slice(pre, b.length - suf);
+    const dp = Array.from({ length: am.length + 1 }, () => new Array(bm.length + 1).fill(0));
+    for (let i = am.length - 1; i >= 0; i--) {
+      for (let j = bm.length - 1; j >= 0; j--) {
+        dp[i][j] = am[i] === bm[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const ops = [];
+    for (let k = 0; k < pre; k++) ops.push([' ', a[k]]);
+    let i = 0;
+    let j = 0;
+    while (i < am.length || j < bm.length) {
+      if (i < am.length && j < bm.length && am[i] === bm[j]) {
+        ops.push([' ', am[i++]]);
+        j++;
+      } else if (i < am.length && (j >= bm.length || dp[i + 1][j] >= dp[i][j + 1])) {
+        ops.push(['-', am[i++]]);
+      } else {
+        ops.push(['+', bm[j++]]);
+      }
+    }
+    for (let k = a.length - suf; k < a.length; k++) ops.push([' ', a[k]]);
+    const header = [`diff --git a/${path} b/${path}`];
+    if (before == null) header.push('new file mode 100644');
+    if (after == null) header.push('deleted file mode 100644');
+    header.push(before == null ? '--- /dev/null' : `--- a/${path}`, after == null ? '+++ /dev/null' : `+++ b/${path}`);
+    // Group changes into hunks with 3 lines of context.
+    const CTX = 3;
+    const hunks = [];
+    let cur = null;
+    let lastChange = -Infinity;
+    ops.forEach(([t], idx) => {
+      if (t === ' ') return;
+      if (cur && idx - lastChange <= CTX * 2) cur.end = idx;
+      else hunks.push((cur = { start: idx, end: idx }));
+      lastChange = idx;
+    });
+    const out = [...header];
+    for (const h of hunks) {
+      const from = Math.max(0, h.start - CTX);
+      const to = Math.min(ops.length - 1, h.end + CTX);
+      let aStart = 1;
+      let bStart = 1;
+      for (let k = 0; k < from; k++) {
+        if (ops[k][0] !== '+') aStart++;
+        if (ops[k][0] !== '-') bStart++;
+      }
+      const body = ops.slice(from, to + 1);
+      const aLen = body.filter(([t]) => t !== '+').length;
+      const bLen = body.filter(([t]) => t !== '-').length;
+      out.push(`@@ -${aLen ? aStart : aStart - 1},${aLen} +${bLen ? bStart : bStart - 1},${bLen} @@`);
+      for (const [t, line] of body) out.push(`${t}${line}`);
+    }
+    return `${out.join('\n')}\n`;
   }
 
   function stack({ subcommand: sub, args = [] }) {
@@ -1697,12 +1791,12 @@
         summary: summary || `Curated ${resolvedName} from ${cleanSource}.`,
         tags: Array.isArray(tags) && tags.length ? [...tags] : [...(FALLBACK_TAGS_BY_KIND[resolvedKind] ?? ['agents'])],
       };
+      const touched = [`${id}/stack.json`, 'catalog.json', ...(resolvedKind === 'component' ? [] : [`${id}/SKILL.md`])];
+      touchRepo(touched);
       removedIds.delete(id);
       const idx = extra.findIndex((e) => e.id === id);
       if (idx >= 0) extra[idx] = entry;
       else extra.push(entry);
-      dirtyRepoFiles.add(`${id}/stack.json`);
-      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'curate',
@@ -1719,11 +1813,10 @@
       if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
       const target = allEntries().find((e) => e.id === id);
       if (!target) return errOut(`no entry "${id}"`);
+      touchRepo([`${target.id}/stack.json`, 'catalog.json']);
       if (summary != null && String(summary).trim()) target.summary = String(summary).trim();
       if (Array.isArray(tags)) target.tags = tags.map((t) => String(t).trim()).filter(Boolean);
       if (status != null && String(status).trim()) target.status = String(status).trim();
-      dirtyRepoFiles.add(`${target.id}/stack.json`);
-      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'update-entry',
@@ -1737,9 +1830,8 @@
       if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
       const target = allEntries().find((e) => e.id === id);
       if (!target) return errOut(`no entry "${id}"`);
+      touchRepo([`${target.id}/stack.json`, 'catalog.json', ...(/^(skills|styles)\//.test(target.id) ? [`${target.id}/SKILL.md`] : [])]);
       removedIds.add(target.id);
-      dirtyRepoFiles.add(`${target.id}/stack.json`);
-      dirtyRepoFiles.add('catalog.json');
       return jsonOut({
         command: 'repo',
         action: 'remove-entry',
@@ -1747,8 +1839,15 @@
         removed: true,
       });
     },
+    repo_diff: async ({ path } = {}) => {
+      const files = path ? [String(path)] : repoChangedFiles();
+      return files
+        .filter((p) => repoBaseline.has(p) && repoBaseline.get(p) !== repoFileText(p))
+        .map((p) => unifiedDiff(p, repoBaseline.get(p), repoFileText(p)))
+        .join('');
+    },
     repo_sync_status: async () => {
-      const changedFiles = [...dirtyRepoFiles];
+      const changedFiles = repoChangedFiles();
       const currentPr = mockOpenPrs.find((p) => p.branch === repoBranch) ?? null;
       return {
         branch: repoBranch,
@@ -1761,9 +1860,13 @@
         openPrs: [...mockOpenPrs],
       };
     },
-    repo_publish: async ({ message, pr, draft } = {}) => {
+    repo_publish: async ({ message, body, branch, pr, draft } = {}) => {
       if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
-      const filesChanged = dirtyRepoFiles.size;
+      const filesChanged = repoChangedFiles().length;
+      const requestedBranch = branch != null ? String(branch).trim() : '';
+      if (requestedBranch && (!/^[A-Za-z0-9._/-]+$/.test(requestedBranch) || requestedBranch.startsWith('-') || requestedBranch.includes('..'))) {
+        throw 'invalid branch';
+      }
       const workflow = authState.recommendedWorkflow;
       const usePr = Boolean(pr) || workflow === 'pull-request' || workflow === 'fork-pr';
       const title = (message && String(message).trim()) || 'chore(stack): publish curated updates';
@@ -1780,7 +1883,7 @@
           pushed: false,
         });
       }
-      dirtyRepoFiles.clear();
+      repoBaseline.clear();
       if (usePr) {
         const defaultBranch = authState.defaultBranch || 'main';
         const existing = mockOpenPrs.find((p) => p.branch === repoBranch);
@@ -1802,7 +1905,9 @@
             prNumber: existing.number,
           });
         }
-        if (repoBranch === defaultBranch) {
+        if (repoBranch === defaultBranch && requestedBranch && requestedBranch !== defaultBranch) {
+          repoBranch = requestedBranch;
+        } else if (repoBranch === defaultBranch) {
           const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'update';
           repoBranch = `stack/${authState.login || 'user'}/${slug}`;
         }
@@ -1813,6 +1918,7 @@
           url: `https://github.com/${authState.repoSlug || 'escacs/stack'}/pull/${num}`,
           branch: repoBranch,
           state: 'OPEN',
+          body: body ? String(body) : '',
           isDraft: Boolean(draft),
           reviewDecision: 'REVIEW_REQUIRED',
           mergeable: 'MERGEABLE',

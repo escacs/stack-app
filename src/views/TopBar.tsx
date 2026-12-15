@@ -2,7 +2,8 @@
 // Center: ONLY the clean Project | Browse segmented switcher inside a project
 // (#/project, #/browse); completely empty on Home, Settings, and Stack Repo.
 // Right: busy indicator, node-missing badge, compact worktree pill + project
-// picker (only inside a project), and the clean avatar/account menu button.
+// picker (only inside a project), the stack repo chrome (branch, Pull N, open
+// PR; only in Stack repo), and the clean avatar/account menu button.
 import { placeFixed } from '../menuPlace';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import {
@@ -29,6 +30,56 @@ import { theme, toggleTheme } from '../theme';
 import { SegmentedNav } from '../ui';
 import { Keys } from './Palette';
 import { canManageRepo, roleLabel } from './Home';
+import { prStatusText, pullRepo, repoPulling, repoSync } from '../repoSync';
+
+/** `stack/vikas/add-pdf-tags` → `…/add-pdf-tags` once it would crowd the toolbar. */
+function shortBranch(b: string): string {
+  if (b.length <= 24) return b;
+  const leaf = b.split('/').pop() ?? b;
+  return leaf.length <= 22 ? `…/${leaf}` : `${leaf.slice(0, 21)}…`;
+}
+
+/** Branch, `Pull N` when origin is ahead, and the branch's open PR: the Stack repo's git state, native-toolbar style. */
+function RepoChrome() {
+  return (
+    <Show when={repoSync()}>
+      {(st) => (
+        <div class="repochrome">
+          <span class="repochrome__branch" title={`On branch ${st().branch}`}>
+            <Icon name="branch" size={12} />
+            <span class="mono">{shortBranch(st().branch)}</span>
+          </span>
+          <Show when={st().behind > 0}>
+            <button
+              type="button"
+              class="repochrome__btn"
+              disabled={repoPulling()}
+              title={`Pull ${st().behind} new ${st().behind === 1 ? 'commit' : 'commits'} from origin`}
+              onClick={() => void pullRepo()}
+            >
+              <Icon name="download" size={12} />
+              {repoPulling() ? 'Pulling…' : `Pull ${st().behind}`}
+            </button>
+          </Show>
+          <Show when={st().currentPr}>
+            {(pr) => (
+              <a
+                class="repochrome__pr"
+                href={pr().url}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-checks={pr().checksState}
+                title={[`#${pr().number} ${pr().title}`, prStatusText(pr()), 'Open on GitHub'].filter(Boolean).join('\n')}
+              >
+                <span class="repochrome__dot" aria-hidden="true" />#{pr().number}
+              </a>
+            )}
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
+}
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
@@ -175,6 +226,9 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
           <span class="projpill__label">{project() ? leaf(project() as string) : 'Project'}</span>
           <Icon name="chevronDown" size={11} class="projpill__caret" />
         </button>
+      </Show>
+      <Show when={view() === 'repo'}>
+        <RepoChrome />
       </Show>
       <a
         href={href(props.scenario, 'settings')}

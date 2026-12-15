@@ -1,24 +1,27 @@
-// Stack Repository Management (`#/repo`, `#/repo/catalog`, `#/repo/marketplaces`, `#/repo/access`):
-// Workspace for curating catalog entries, pulling external marketplace items into the
-// stack repo, and inspecting GitHub-native repository permissions & merge policy.
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+// Stack repository workspace (`#/repo/…`), laid out like a native desktop git client:
+// - Catalog (`#/repo/catalog`): full-width entry list; a row opens the entry
+//   (`#/repo/catalog/<id>`) as a full-canvas view with its files and a docked
+//   properties column that auto-saves to the working tree. Git is the undo
+//   history, so the detail has no save or publish buttons.
+// - Changes (`#/repo/changes`): changed files + PR composer on the left, the
+//   selected file's unified diff on the right.
+// - Marketplaces / Permissions: curate external items; GitHub-native access.
+// Branch, Pull and the open PR live in the window toolbar (TopBar + ../repoSync).
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import {
   errText,
-  pullStack,
   repoCurateEntry,
+  repoDiff,
   repoPublish,
   repoRemoveEntry,
-  repoSyncStatus,
   repoUpdateEntry,
+  stackRun,
   type AuthReport,
-  type RepoPrInfo,
   type RepoPublishResult,
-  type RepoSyncStatus,
 } from '../bridge';
-import type { JsonEntry } from '../json';
-import { authInfo, authLoading, config, refreshAuth, revalidateStack, stack } from '../store';
-import { catalogEntries, ensureCatalog } from '../catalog';
-import { clearCatalogs } from '../browseData';
+import { fromStackOut, showFileArgs, toShowDoc, toShowFile, type JsonEntry, type ShowFileJson, type ShowJson } from '../json';
+import { authInfo, authLoading, config, refreshAuth, stack } from '../store';
+import { catalogEntries, catalogLoaded, ensureCatalog, reloadCatalog } from '../catalog';
 import {
   clearMarketplaceCache,
   effectiveMarketplaces,
@@ -31,38 +34,49 @@ import {
 import { visibleTags } from '../tags';
 import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
-import { Alert, Button, CliErr, LinkButton } from '../ui';
+import { Alert, Button, CliErr, Empty, LinkButton } from '../ui';
 import { Icon } from '../icons';
-import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { confirmDialog } from '../dialog';
+import { Markdown, mimeFor } from '../site';
+import { fmtBytes } from '../parse';
 import {
-  canManageRepo,
-  resolveWorkflow,
-  roleLabel,
-  workflowLabel,
-  type RepoWorkflow,
-} from './Home';
+  changedEntryIds,
+  entryDirOf,
+  isValidBranch,
+  parseUnifiedDiff,
+  suggestBranch,
+  suggestPrTitle,
+} from '../repoChanges';
+import {
+  composerDraft,
+  currentPr,
+  noteRepoAction,
+  patchComposer,
+  prStatusText,
+  refreshRepoSync,
+  repoActions,
+  repoStackDir,
+  repoSync,
+  repoSyncRev,
+  resetComposer,
+} from '../repoSync';
+import { OverflowMenu } from './Sidebar';
+import { canManageRepo, resolveWorkflow, roleLabel, workflowLabel, type RepoWorkflow } from './Home';
 
-export type RepoTab = 'catalog' | 'marketplaces' | 'access';
+export type RepoTab = 'catalog' | 'changes' | 'marketplaces' | 'access';
 
 export function resolveRepoTab(segs: string[]): RepoTab {
   const sub = segs[1] ?? '';
+  if (sub === 'changes') return 'changes';
   if (sub === 'marketplaces') return 'marketplaces';
   if (sub === 'access') return 'access';
   return 'catalog';
 }
 
-function prStatusText(pr: RepoPrInfo): string {
-  const parts: string[] = [];
-  if (pr.isDraft) parts.push('Draft');
-  if (pr.checksState === 'passing') parts.push('Checks passing');
-  else if (pr.checksState === 'failing') parts.push('Checks failing');
-  else if (pr.checksState === 'pending') parts.push('Checks running');
-  if (pr.reviewDecision === 'APPROVED') parts.push('Approved');
-  else if (pr.reviewDecision === 'CHANGES_REQUESTED') parts.push('Changes requested');
-  else if (pr.reviewDecision === 'REVIEW_REQUIRED') parts.push('Review required');
-  return parts.join(' · ');
+/** The catalog entry the route opens (`#/repo/catalog/<id…>`), or '' for the list. */
+export function repoEntryId(segs: string[]): string {
+  return segs[0] === 'repo' && (segs[1] ?? 'catalog') === 'catalog' ? segs.slice(2).join('/') : '';
 }
 
 function parsePublishResult(stdout: string): RepoPublishResult | null {
@@ -74,44 +88,32 @@ function parsePublishResult(stdout: string): RepoPublishResult | null {
   }
 }
 
+/** Throw the CLI's own words when a stack command exits non-zero. */
+function okOrThrow(out: { code: number; stdout: string; stderr: string }, what: string): void {
+  if (out.code !== 0) throw new Error(out.stderr.trim() || out.stdout.trim() || `${what} failed (exit ${out.code})`);
+}
+
+const titleCase = (s: string): string => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
 export default function RepoManage(props: { scenario: string; segs: string[] }) {
   const tab = () => resolveRepoTab(props.segs);
+  const openId = () => repoEntryId(props.segs);
   const auth = () => authInfo();
   const canContribute = () => canManageRepo(auth());
   const workflow = () => resolveWorkflow(auth());
-  const usesPr = () => workflow() === 'pull-request' || workflow() === 'fork-pr';
-
-  const [sync, setSync] = createSignal<RepoSyncStatus | null>(null);
-  const [syncing, setSyncing] = createSignal(false);
-  const [publishing, setPublishing] = createSignal(false);
-  const [publishErr, setPublishErr] = createSignal<string | null>(null);
-  const [publishTitle, setPublishTitle] = createSignal('');
-  const [pulling, setPulling] = createSignal(false);
-  const [pullErr, setPullErr] = createSignal<string | null>(null);
-
-  async function refreshSync(): Promise<void> {
-    if (!stack()?.valid) return;
-    setSyncing(true);
-    try {
-      const st = await repoSyncStatus(stack()?.path ?? config()?.stackPath ?? undefined);
-      if (st) setSync(st);
-    } catch {
-      // Quietly ignore if git/gh probe fails
-    } finally {
-      setSyncing(false);
-    }
-  }
 
   createEffect(() => {
     if (stack()?.valid) {
       void ensureCatalog(config());
-      void refreshSync();
+      void refreshRepoSync();
     }
   });
 
+  // Branch, Pull and PR status follow the window: re-probe whenever it comes back to the front.
   onMount(() => {
     const onFocus = () => {
-      if (document.visibilityState !== 'hidden') void refreshSync();
+      if (document.visibilityState !== 'hidden') void refreshRepoSync();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -121,239 +123,30 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
     });
   });
 
-  async function runPull(): Promise<void> {
-    if (pulling() || !stack()?.valid) return;
-    setPulling(true);
-    setPullErr(null);
-    try {
-      const msg = await pullStack(config()?.stackPath ?? undefined);
-      clearCatalogs();
-      await revalidateStack();
-      await Promise.all([ensureCatalog(config()), refreshSync()]);
-      pushToast({ tone: 'success', title: 'Pulled latest stack', description: msg || 'Catalog refreshed.' });
-    } catch (err) {
-      setPullErr(errText(err));
-      toastFailure('Could not pull stack repository', err);
-    } finally {
-      setPulling(false);
-    }
-  }
-
-  async function publishChanges(message?: string): Promise<RepoPublishResult | null> {
-    if (!canContribute() || publishing()) return null;
-    setPublishing(true);
-    setPublishErr(null);
-    const title = (message ?? publishTitle()).trim() || 'chore(stack): publish curated updates';
-    try {
-      const out = await repoPublish({
-        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
-        message: title,
-        pr: usesPr(),
-      });
-      if (out.code !== 0) {
-        throw new Error(out.stderr.trim() || out.stdout.trim() || `Publish failed (exit ${out.code})`);
-      }
-      const res = parsePublishResult(out.stdout);
-      setPublishTitle('');
-      clearCatalogs();
-      await Promise.all([ensureCatalog(config()), refreshSync()]);
-      if (res?.nothingToPublish) {
-        pushToast({ tone: 'info', title: 'Already in sync', description: 'No local changes to publish.' });
-      } else if (res?.mode === 'pr') {
-        const label = res.updatedExistingPr && res.prNumber
-          ? `Pushed to PR #${res.prNumber}`
-          : res.prNumber
-            ? `Opened PR #${res.prNumber}`
-            : `Committed on ${res.branch}`;
-        pushToast({
-          tone: 'success',
-          title: label,
-          description: res.prUrl?.replace(/^https?:\/\//, '') || res.prCommand || res.branch,
-        });
-      } else {
-        pushToast({
-          tone: 'success',
-          title: res?.pushed ? `Pushed to ${res.branch}` : `Committed on ${res?.branch ?? 'main'}`,
-        });
-      }
-      return res;
-    } catch (err) {
-      setPublishErr(errText(err));
-      toastFailure('Could not publish changes', err);
-      return null;
-    } finally {
-      setPublishing(false);
-    }
-  }
-
-  const primaryPublishLabel = () => {
-    const curPr = sync()?.currentPr;
-    if (curPr) return `Push to PR #${curPr.number}`;
-    if (usesPr()) return 'Open PR';
-    return `Push to ${sync()?.defaultBranch ?? 'main'}`;
-  };
-
   return (
-    <div class="repo-manage">
-      <header class="repo-manage__header">
-        <div class="repo-manage__head-main">
-          <h1 class="repo-manage__title">Stack repository</h1>
-          <div class="repo-manage__sub">
-            <Show when={auth()?.repoSlug || config()?.stackRepo}>
-              <span>{auth()?.repoSlug || config()?.stackRepo}</span>
-              <span>·</span>
-            </Show>
-            <Show when={stack()?.path}>
-              <span class="mono">{stack()?.path}</span>
-            </Show>
-          </div>
-        </div>
-      </header>
-
-      <Show when={sync()}>
-        {(st) => (
-          <div class="repo-sync">
-            <div class="repo-sync__bar">
-              <div class="repo-sync__branch" title={st().branch}>
-                <Icon name="branch" size={13} />
-                <span class="mono repo-sync__branch-name">{st().branch}</span>
-                <span class="repo-sync__state" data-state={st().dirtyCount > 0 ? 'dirty' : st().behind > 0 ? 'behind' : st().ahead > 0 ? 'ahead' : 'clean'}>
-                  {st().dirtyCount > 0
-                    ? `${st().dirtyCount} uncommitted ${st().dirtyCount === 1 ? 'change' : 'changes'}`
-                    : st().behind > 0
-                      ? `${st().behind} behind origin`
-                      : st().ahead > 0
-                        ? `${st().ahead} ahead of origin`
-                        : 'In sync'}
-                </span>
-              </div>
-
-              <div class="repo-sync__right">
-                <Show when={st().currentPr}>
-                  {(pr) => (
-                    <a
-                      class="repo-sync__pr-link"
-                      href={pr().url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={[`PR #${pr().number}: ${pr().title}`, prStatusText(pr())].filter(Boolean).join('\n')}
-                    >
-                      <span class="repo-sync__pr-num">PR #{pr().number}</span>
-                      <Show when={prStatusText(pr())}>
-                        <span class="repo-sync__pr-status">{prStatusText(pr())}</span>
-                      </Show>
-                      <Icon name="arrowUpRight" size={12} />
-                    </a>
-                  )}
-                </Show>
-                <Show when={!st().currentPr && st().openPrs.length > 0}>
-                  <a
-                    class="repo-sync__pr-link"
-                    href={st().openPrs[0].url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={st().openPrs[0].title}
-                  >
-                    <span class="repo-sync__pr-num">
-                      {st().openPrs.length === 1
-                        ? `PR #${st().openPrs[0].number}`
-                        : `${st().openPrs.length} open PRs`}
-                    </span>
-                    <Icon name="arrowUpRight" size={12} />
-                  </a>
-                </Show>
-                <Show when={st().currentPr || st().openPrs.length > 0}>
-                  <span class="repo-sync__divider" aria-hidden="true" />
-                </Show>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  class="repo-sync__pull"
-                  disabled={pulling()}
-                  title="Pull the latest catalog from origin"
-                  onClick={() => void runPull()}
-                >
-                  <Icon name="download" size={13} /> {pulling() ? 'Pulling…' : st().behind > 0 ? `Pull ${st().behind}` : 'Pull'}
-                </Button>
-                <button
-                  type="button"
-                  class="repo-quiet-icon"
-                  data-busy={syncing() ? '' : undefined}
-                  title="Refresh branch and PR status"
-                  aria-label="Refresh branch and PR status"
-                  disabled={syncing()}
-                  onClick={() => void refreshSync()}
-                >
-                  <Icon name="refresh" size={13} />
-                </button>
-              </div>
-            </div>
-
-            <Show when={st().dirtyCount > 0 && canContribute()}>
-              <form
-                class="repo-sync__publish"
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  void publishChanges();
-                }}
-              >
-                <input
-                  type="text"
-                  value={publishTitle()}
-                  disabled={publishing()}
-                  onInput={(ev) => setPublishTitle(ev.currentTarget.value)}
-                  placeholder={st().currentPr ? `Commit message for PR #${st().currentPr?.number}…` : 'PR title or commit message…'}
-                  aria-label="Pull request title or commit message"
-                />
-                <Button type="submit" variant="obsidian" size="sm" disabled={publishing()}>
-                  {publishing() ? 'Publishing…' : primaryPublishLabel()}
-                </Button>
-              </form>
-            </Show>
-            <Show when={pullErr()}>{(m) => <CliErr text={m()} />}</Show>
-            <Show when={publishErr()}>{(m) => <CliErr text={m()} />}</Show>
-          </div>
-        )}
-      </Show>
-
-      <Show when={auth() && (workflow() === 'read-only' || !canContribute())}>
+    <div class="repo-manage" data-tab={tab()} data-canvas={openId() || tab() === 'changes' ? '' : undefined}>
+      <Show when={auth() && !canContribute() && !openId() && tab() !== 'access'}>
         <Alert tone="info" icon="shield" role="status">
           <span class="sa-alert__title">Read-only access</span>
           <span class="sa-alert__description">
-            You have {roleLabel(auth()?.role).toLowerCase()} access on this repository. You can inspect entries and permissions here, while editing or curating requires push or pull-request access on GitHub.
+            You have {roleLabel(auth()?.role).toLowerCase()} access on this repository. Editing or curating needs push or pull-request access on GitHub.
           </span>
         </Alert>
       </Show>
 
       <Switch>
+        {/* Keyed: each entry mounts its own detail, so leaving one flushes its pending save. */}
+        <Match when={tab() === 'catalog' && openId()} keyed>
+          {(id) => <RepoEntryDetail scenario={props.scenario} id={id} canContribute={canContribute()} />}
+        </Match>
         <Match when={tab() === 'catalog'}>
-          <RepoCatalogTab
-            canContribute={canContribute()}
-            workflow={workflow()}
-            sync={sync()}
-            publishing={publishing()}
-            pulling={pulling()}
-            onPull={runPull}
-            onSyncRefresh={refreshSync}
-            onPublish={publishChanges}
-            onSuggestTitle={(t) => {
-              if (!publishTitle().trim()) setPublishTitle(t);
-            }}
-          />
+          <RepoCatalogList scenario={props.scenario} />
+        </Match>
+        <Match when={tab() === 'changes'}>
+          <RepoChanges scenario={props.scenario} canContribute={canContribute()} workflow={workflow()} />
         </Match>
         <Match when={tab() === 'marketplaces'}>
-          <RepoMarketplacesTab
-            scenario={props.scenario}
-            canContribute={canContribute()}
-            workflow={workflow()}
-            sync={sync()}
-            publishing={publishing()}
-            onSyncRefresh={refreshSync}
-            onPublish={publishChanges}
-            onSuggestTitle={(t) => {
-              if (!publishTitle().trim()) setPublishTitle(t);
-            }}
-          />
+          <RepoMarketplacesTab scenario={props.scenario} canContribute={canContribute()} />
         </Match>
         <Match when={tab() === 'access'}>
           <RepoAccessTab />
@@ -364,30 +157,12 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
 }
 
 /* -------------------------------------------------------------------------- */
-/* 1. Catalog tab                                                             */
+/* Catalog list                                                               */
 /* -------------------------------------------------------------------------- */
 
-function RepoCatalogTab(props: {
-  canContribute: boolean;
-  workflow: RepoWorkflow;
-  sync: RepoSyncStatus | null;
-  publishing: boolean;
-  pulling: boolean;
-  onPull: () => Promise<void>;
-  onSyncRefresh: () => Promise<void>;
-  onPublish: (message?: string) => Promise<RepoPublishResult | null>;
-  onSuggestTitle: (title: string) => void;
-}) {
+function RepoCatalogList(props: { scenario: string }) {
   const [query, setQuery] = createSignal('');
-  const [selectedId, setSelectedId] = createSignal<string | null>(null);
-  const [summaryDraft, setSummaryDraft] = createSignal('');
-  const [tagsDraft, setTagsDraft] = createSignal('');
-  const [statusDraft, setStatusDraft] = createSignal<string>('active');
-  const [saving, setSaving] = createSignal(false);
-  const [removing, setRemoving] = createSignal(false);
-  const [opErr, setOpErr] = createSignal<string | null>(null);
-
-  const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
+  const modified = createMemo(() => changedEntryIds(catalogEntries(), repoSync()?.changedFiles ?? []));
 
   const filtered = createMemo(() => {
     const q = query().trim().toLowerCase();
@@ -402,130 +177,7 @@ function RepoCatalogTab(props: {
     );
   });
 
-  const selectedEntry = createMemo<JsonEntry | null>(() => {
-    const id = selectedId();
-    if (!id) return null;
-    return catalogEntries().find((e) => e.id === id) ?? null;
-  });
-
-  const isDirty = createMemo(() => {
-    const e = selectedEntry();
-    if (!e || !props.canContribute) return false;
-    return (
-      summaryDraft().trim() !== (e.summary ?? '').trim() ||
-      tagsDraft().trim() !== visibleTags(e.tags, e).join(', ').trim() ||
-      statusDraft() !== normalizeEntryStatus(e.status)
-    );
-  });
-
-  async function confirmDiscardIfDirty(): Promise<boolean> {
-    if (!isDirty()) return true;
-    return confirmDialog({
-      title: 'Discard unsaved changes?',
-      description: 'Your edits to this catalog entry have not been saved yet.',
-      confirmLabel: 'Discard',
-      tone: 'destructive',
-    });
-  }
-
-  async function selectEntry(e: JsonEntry): Promise<void> {
-    if (selectedId() === e.id) return;
-    if (!(await confirmDiscardIfDirty())) return;
-    setSelectedId(e.id);
-    setSummaryDraft(e.summary ?? '');
-    setTagsDraft(visibleTags(e.tags, e).join(', '));
-    setStatusDraft(normalizeEntryStatus(e.status));
-    setOpErr(null);
-  }
-
-  async function closeDrawer(): Promise<void> {
-    if (!selectedId() || saving() || removing()) return;
-    if (!(await confirmDiscardIfDirty())) return;
-    setSelectedId(null);
-    setOpErr(null);
-  }
-
-  onMount(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && selectedId() && !saving() && !removing()) {
-        ev.preventDefault();
-        void closeDrawer();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    onCleanup(() => window.removeEventListener('keydown', onKey));
-  });
-
-  async function saveEntry(publishNow: boolean): Promise<void> {
-    const e = selectedEntry();
-    if (!e || !props.canContribute || saving() || props.publishing) return;
-    setSaving(true);
-    setOpErr(null);
-    const parsedTags = tagsDraft()
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const commitMsg = `chore(stack): update ${e.name ?? e.id}`;
-    try {
-      const out = await repoUpdateEntry({
-        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
-        id: e.id,
-        summary: summaryDraft().trim(),
-        tags: parsedTags,
-        // Only send a status the user changed: a legacy `stable` entry keeps its value on a summary/tag edit.
-        status: statusDraft() !== normalizeEntryStatus(e.status) ? statusDraft() : null,
-      });
-      if (out.code !== 0) {
-        throw new Error(out.stderr.trim() || out.stdout.trim() || `Update failed (exit ${out.code})`);
-      }
-      clearCatalogs();
-      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
-      if (publishNow) {
-        const res = await props.onPublish(commitMsg);
-        if (res) setSelectedId(null);
-      } else {
-        props.onSuggestTitle(commitMsg);
-        pushToast({ tone: 'success', title: `Saved ${e.name ?? e.id} locally`, description: 'Ready to publish from the sync bar.', ttl: 2500 });
-      }
-    } catch (err) {
-      setOpErr(errText(err));
-      toastFailure(`Could not update ${e.name ?? e.id}`, err);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleRemove(e: JsonEntry): Promise<void> {
-    if (!props.canContribute || removing()) return;
-    const ok = await confirmDialog({
-      title: `Remove ${e.name ?? e.id}?`,
-      description: `This removes ${e.id} from your stack repository.`,
-      confirmLabel: 'Remove entry',
-      tone: 'destructive',
-    });
-    if (!ok) return;
-    setRemoving(true);
-    setOpErr(null);
-    try {
-      const out = await repoRemoveEntry({
-        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
-        id: e.id,
-      });
-      if (out.code !== 0) {
-        throw new Error(out.stderr.trim() || out.stdout.trim() || `Remove failed (exit ${out.code})`);
-      }
-      setSelectedId(null);
-      clearCatalogs();
-      props.onSuggestTitle(`chore(stack): remove ${e.name ?? e.id}`);
-      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
-      pushToast({ tone: 'info', title: `Removed ${e.name ?? e.id}`, description: 'Publish from the sync bar to push or open a PR.' });
-    } catch (err) {
-      setOpErr(errText(err));
-      toastFailure(`Could not remove ${e.name ?? e.id}`, err);
-    } finally {
-      setRemoving(false);
-    }
-  }
+  const entryHref = (id: string) => href(props.scenario, 'repo', 'catalog', id);
 
   return (
     <div class="repo-catalog">
@@ -541,40 +193,32 @@ function RepoCatalogTab(props: {
           />
         </div>
         <span class="repo-catalog__count">{filtered().length} entries</span>
-        {/* With a sync strip above, Pull lives there; this is the fallback when git status is unavailable. */}
-        <Show when={!props.sync}>
-          <Button size="sm" variant="ghost" disabled={props.pulling || !stack()?.valid} onClick={() => void props.onPull()}>
-            <Icon name="refresh" size={13} /> {props.pulling ? 'Pulling…' : 'Pull latest'}
-          </Button>
-        </Show>
       </div>
 
-      <Show when={opErr()}>{(m) => <CliErr text={m()} />}</Show>
-
-      <div class="repo-catalog__list" role="listbox" aria-label="Stack catalog entries">
+      <div class="repo-catalog__list" role="list" aria-label="Stack catalog entries">
         <Show
           when={filtered().length > 0}
-          fallback={<p class="dimtxt repo-catalog__empty">No catalog entries match.</p>}
+          fallback={
+            <p class="dimtxt repo-catalog__empty">
+              {!catalogLoaded() ? 'Loading catalog…' : 'No catalog entries match.'}
+            </p>
+          }
         >
           <For each={filtered()}>
             {(e) => {
-              const active = () => selectedId() === e.id;
               const tags = () => visibleTags(e.tags, e);
+              const status = () => normalizeEntryStatus(e.status);
               return (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active()}
-                  class="repo-entry-row"
-                  data-selected={active() ? '' : undefined}
-                  onClick={() => void selectEntry(e)}
-                >
+                <a class="repo-entry-row" role="listitem" href={entryHref(e.id)} data-modified={modified().has(e.id) ? '' : undefined}>
                   <div class="repo-entry-row__top">
                     <span class="repo-entry-row__name">{e.name ?? e.id}</span>
+                    <Show when={modified().has(e.id)}>
+                      <span class="repo-entry-row__dot" title="Changed in the working tree" aria-label="modified" />
+                    </Show>
                     <span class="repo-entry-row__meta">{e.kind}</span>
-                    <Show when={e.status && e.status !== 'active' && e.status !== 'stable'}>
-                      <span class="repo-entry-row__status" data-status={e.status}>
-                        · {e.status}
+                    <Show when={status() !== 'active'}>
+                      <span class="repo-entry-row__status" data-status={status()}>
+                        · {status()}
                       </span>
                     </Show>
                   </div>
@@ -586,124 +230,713 @@ function RepoCatalogTab(props: {
                       <For each={tags().slice(0, 4)}>{(t) => <span class="repo-tag-chip">{t}</span>}</For>
                     </div>
                   </Show>
-                </button>
+                </a>
               );
             }}
           </For>
         </Show>
       </div>
+    </div>
+  );
+}
 
-      <Show when={selectedEntry()}>
-        {(entry) => (
-          <div class="repo-drawer-backdrop" onClick={() => void closeDrawer()}>
-            <aside
-              class="repo-drawer"
-              role="dialog"
-              aria-modal="true"
-              aria-label={`Edit ${entry().name ?? entry().id}`}
-              onClick={(ev) => ev.stopPropagation()}
-            >
-              <form
-                class="repo-editor-form"
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  void saveEntry(true);
+/* -------------------------------------------------------------------------- */
+/* Tag token input                                                            */
+/* -------------------------------------------------------------------------- */
+
+/** Chips + a bare input: Enter or comma adds, Backspace on an empty input or × removes. */
+function TagInput(props: { tags: string[]; disabled?: boolean; onChange: (tags: string[]) => void; label: string; placeholder?: string }) {
+  const [text, setText] = createSignal('');
+  let input: HTMLInputElement | undefined;
+  const add = (raw: string): void => {
+    const next = [...props.tags];
+    for (const piece of raw.split(',')) {
+      const t = piece.trim().replace(/\s+/g, '-');
+      if (t && !next.includes(t)) next.push(t);
+    }
+    setText('');
+    if (next.length !== props.tags.length) props.onChange(next);
+  };
+  const remove = (t: string): void => props.onChange(props.tags.filter((x) => x !== t));
+  return (
+    <div class="repo-tags" data-disabled={props.disabled ? '' : undefined} onClick={() => input?.focus()}>
+      <For each={props.tags}>
+        {(t) => (
+          <span class="repo-tags__chip">
+            <span>{t}</span>
+            <Show when={!props.disabled}>
+              <button
+                type="button"
+                class="repo-tags__x"
+                aria-label={`Remove tag ${t}`}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  remove(t);
                 }}
               >
-                <div class="repo-editor-form__head">
-                  <div class="repo-editor-form__heading">
-                    <h2 class="repo-editor-form__title">{entry().name ?? entry().id}</h2>
-                    <span class="repo-editor-form__sub mono">{entry().id} · {entry().kind}</span>
-                  </div>
-                  <button
-                    type="button"
-                    class="repo-drawer__close"
-                    title="Close editor (Esc)"
-                    aria-label="Close editor"
-                    disabled={saving() || removing()}
-                    ref={(el) => queueMicrotask(() => el.focus())}
-                    onClick={() => void closeDrawer()}
-                  >
-                    <Icon name="x" size={15} />
-                  </button>
+                <Icon name="x" size={11} />
+              </button>
+            </Show>
+          </span>
+        )}
+      </For>
+      <input
+        ref={input}
+        type="text"
+        class="repo-tags__input"
+        value={text()}
+        disabled={props.disabled}
+        aria-label={props.label}
+        placeholder={props.tags.length ? '' : props.placeholder ?? 'Add tag'}
+        onInput={(ev) => {
+          const v = ev.currentTarget.value;
+          if (v.includes(',')) add(v);
+          else setText(v);
+        }}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            add(text());
+          } else if (ev.key === 'Backspace' && !text() && props.tags.length) {
+            ev.preventDefault();
+            remove(props.tags[props.tags.length - 1]);
+          }
+        }}
+        onBlur={() => text().trim() && add(text())}
+      />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Entry detail: files + docked, auto-saving properties                       */
+/* -------------------------------------------------------------------------- */
+
+type Doc = ReturnType<typeof toShowDoc>;
+type FileBody = ReturnType<typeof toShowFile>;
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+const SAVE_DEBOUNCE_MS = 400;
+
+function RepoEntryDetail(props: { scenario: string; id: string; canContribute: boolean }) {
+  const entry = createMemo<JsonEntry | null>(() => catalogEntries().find((e) => e.id === props.id) ?? null);
+  const listHref = () => href(props.scenario, 'repo', 'catalog');
+  const back = () => {
+    location.hash = listHref();
+  };
+  const entryHref = (id: string) => href(props.scenario, 'repo', 'catalog', id);
+
+  // ---- properties (drafts seeded once per entry, never clobbered by catalog reloads) ----
+  const [summary, setSummary] = createSignal('');
+  const [tags, setTags] = createSignal<string[]>([]);
+  const [status, setStatus] = createSignal('active');
+  const [saveState, setSaveState] = createSignal<SaveState>('idle');
+  const [saveErr, setSaveErr] = createSignal<string | null>(null);
+  const [removing, setRemoving] = createSignal(false);
+  let saved = { summary: '', tags: '', status: 'active' };
+  let seededFor = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let saving: Promise<void> | null = null;
+
+  createEffect(() => {
+    const e = entry();
+    if (!e || seededFor === e.id) return;
+    seededFor = e.id;
+    clearTimeout(timer);
+    setSummary(e.summary ?? '');
+    setTags(visibleTags(e.tags, e));
+    setStatus(normalizeEntryStatus(e.status));
+    saved = { summary: (e.summary ?? '').trim(), tags: visibleTags(e.tags, e).join(','), status: normalizeEntryStatus(e.status) };
+    setSaveState('idle');
+    setSaveErr(null);
+  });
+
+  const dirty = () =>
+    summary().trim() !== saved.summary || tags().join(',') !== saved.tags || status() !== saved.status;
+
+  async function save(): Promise<void> {
+    clearTimeout(timer);
+    timer = undefined;
+    const e = entry();
+    if (!e || !props.canContribute) return;
+    if (saving) await saving;
+    if (!dirty()) return;
+    const next = { summary: summary().trim(), tags: tags().join(','), status: status() };
+    setSaveState('saving');
+    setSaveErr(null);
+    saving = (async () => {
+      try {
+        const out = await repoUpdateEntry({
+          stackDir: repoStackDir(),
+          id: e.id,
+          summary: next.summary !== saved.summary ? next.summary : null,
+          tags: next.tags !== saved.tags ? tags() : null,
+          // Only send a status the user changed: a legacy `stable` entry keeps its value on a summary/tag edit.
+          status: next.status !== saved.status ? next.status : null,
+        });
+        okOrThrow(out, 'Update');
+        saved = next;
+        noteRepoAction(entryDirOf(e), 'update');
+        setSaveState('saved');
+        await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
+      } catch (err) {
+        setSaveState('error');
+        setSaveErr(errText(err));
+      } finally {
+        saving = null;
+      }
+    })();
+    await saving;
+  }
+
+  const schedule = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void save(), SAVE_DEBOUNCE_MS);
+  };
+  // Leaving the entry flushes a pending edit instead of dropping it.
+  onCleanup(() => {
+    if (timer) {
+      clearTimeout(timer);
+      void save();
+    }
+  });
+
+  async function removeEntry(): Promise<void> {
+    const e = entry();
+    if (!e || !props.canContribute || removing()) return;
+    const ok = await confirmDialog({
+      title: `Remove ${e.name ?? e.id} from the catalog?`,
+      description: `This deletes ${entryDirOf(e)} from your working tree. Review it in Changes before you publish.`,
+      confirmLabel: 'Remove',
+      tone: 'destructive',
+    });
+    if (!ok) return;
+    setRemoving(true);
+    try {
+      const out = await repoRemoveEntry({ stackDir: repoStackDir(), id: e.id });
+      okOrThrow(out, 'Remove');
+      noteRepoAction(entryDirOf(e), 'remove');
+      clearTimeout(timer);
+      timer = undefined;
+      back();
+      await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
+    } catch (err) {
+      toastFailure(`Could not remove ${e.name ?? e.id}`, err);
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  // Esc returns to the list, unless a field, menu or dialog has it.
+  onMount(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      const t = ev.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [role="menu"], [role="dialog"], [role="alertdialog"]')) {
+        (t as HTMLElement).blur?.();
+        return;
+      }
+      ev.preventDefault();
+      back();
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+
+  // ---- files ----
+  const [doc, setDoc] = createSignal<Doc | null>(null);
+  const [docErr, setDocErr] = createSignal<string | null>(null);
+  const [file, setFile] = createSignal<string | null>(null);
+  const [body, setBody] = createSignal<FileBody | null>(null);
+  const [bodyErr, setBodyErr] = createSignal<string | null>(null);
+  const docFile = (): string | null => {
+    const e = entry();
+    if (!e?.doc) return null;
+    const dir = entryDirOf(e);
+    return e.doc.startsWith(`${dir}/`) ? e.doc.slice(dir.length + 1) : e.doc;
+  };
+  const files = createMemo(() => {
+    const list = doc()?.files.map((f) => f.path) ?? [];
+    const d = docFile();
+    return d && list.includes(d) ? [d, ...list.filter((x) => x !== d)] : list;
+  });
+  const shown = () => file() ?? docFile() ?? files()[0] ?? null;
+
+  let docGen = 0;
+  createEffect(
+    on(
+      () => props.id,
+      (id) => {
+        const gen = ++docGen;
+        setDoc(null);
+        setDocErr(null);
+        setFile(null);
+        const c = config();
+        stackRun('show', [id, '--json'], c?.project ?? '.', c?.stackPath)
+          .then((out) => toShowDoc(fromStackOut<ShowJson>(out)))
+          .then(
+            (d) => gen === docGen && setDoc(d),
+            (err) => gen === docGen && setDocErr(errText(err)),
+          );
+      },
+    ),
+  );
+
+  let bodyGen = 0;
+  createEffect(
+    on([shown, () => props.id, repoSyncRev], ([f, id]) => {
+      const gen = ++bodyGen;
+      setBodyErr(null);
+      if (!f || (f === docFile() && doc()?.docBody)) return setBody(null);
+      const c = config();
+      stackRun('show', showFileArgs(id, f), c?.project ?? '.', c?.stackPath)
+        .then((out) => toShowFile(fromStackOut<ShowFileJson>(out)))
+        .then(
+          (b) => gen === bodyGen && setBody(b),
+          (err) => gen === bodyGen && setBodyErr(errText(err)),
+        );
+    }),
+  );
+
+  const md = (text: string, f: string) => (
+    <Markdown
+      text={text}
+      entryId={props.id}
+      file={f}
+      entries={catalogEntries() as JsonEntry[]}
+      entryHref={entryHref}
+      fileHref={(id) => entryHref(id)}
+    />
+  );
+
+  const saveLine = () => {
+    switch (saveState()) {
+      case 'saving':
+        return 'Saving…';
+      case 'saved':
+        return 'Saved to working tree';
+      case 'error':
+        return 'Not saved';
+      default:
+        return '';
+    }
+  };
+
+  return (
+    <div class="repo-detail">
+      <header class="repo-detail__bar">
+        <a class="repo-back" href={listHref()} title="Back to catalog (Esc)">
+          <span aria-hidden="true">‹</span> Catalog
+        </a>
+        <div class="repo-detail__heading">
+          <h1 class="repo-detail__title">{entry()?.name ?? props.id}</h1>
+          <span class="repo-detail__id mono">{props.id}</span>
+        </div>
+        <Show when={props.canContribute && entry()}>
+          <OverflowMenu
+            label="Entry actions"
+            disabled={removing()}
+            items={() => [{ key: 'remove', label: 'Remove from catalog…', danger: true, onPick: () => void removeEntry() }]}
+          />
+        </Show>
+      </header>
+
+      <Show
+        when={entry() || !catalogLoaded()}
+        fallback={
+          <div class="repo-detail__missing">
+            <Empty>No entry {props.id} in this catalog.</Empty>
+            <LinkButton href={listHref()}>Back to catalog</LinkButton>
+          </div>
+        }
+      >
+        <div class="repo-detail__body">
+          <section class="repo-detail__main" aria-label="Entry files">
+            <Show when={files().length > 1}>
+              <div class="repo-filetabs" role="tablist" aria-label="Files">
+                <For each={files()}>
+                  {(f) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      class="repo-filetabs__tab"
+                      aria-selected={shown() === f}
+                      data-selected={shown() === f ? '' : undefined}
+                      onClick={() => setFile(f)}
+                    >
+                      {f}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <div class="repo-detail__doc">
+              <Show when={docErr()}>{(m) => <CliErr text={m()} />}</Show>
+              <Show when={!doc() && !docErr()}>
+                <div class="epv__loading" role="status" aria-label="Loading files">
+                  <span class="skel skel--title" />
+                  <span class="skel skel--line" />
+                  <span class="skel skel--line skel--short" />
                 </div>
+              </Show>
+              <Show when={doc()}>
+                <Switch>
+                  <Match when={shown() === docFile() && doc()?.docBody}>{md(doc()?.docBody ?? '', docFile() ?? '')}</Match>
+                  <Match when={bodyErr()}>{(m) => <CliErr text={m()} />}</Match>
+                  <Match when={body()}>
+                    {(b) => (
+                      <Show
+                        when={!b().base64}
+                        fallback={
+                          <div class="preview">
+                            <img src={`data:${mimeFor(b().file)};base64,${b().base64}`} alt={b().file} />
+                          </div>
+                        }
+                      >
+                        <Show when={!b().binary} fallback={<Empty>binary {fmtBytes(b().size)}; open it from the checkout.</Empty>}>
+                          <Show when={b().markdown} fallback={<pre class="raw">{b().text}</pre>}>
+                            {md(b().text, b().file)}
+                          </Show>
+                        </Show>
+                      </Show>
+                    )}
+                  </Match>
+                  <Match when={!files().length}>
+                    <Empty>This entry has no files yet.</Empty>
+                  </Match>
+                </Switch>
+              </Show>
+            </div>
+          </section>
 
-                <label class="repo-field">
-                  <span class="repo-field__label">Summary</span>
-                  <textarea
-                    rows={3}
-                    value={summaryDraft()}
-                    disabled={!props.canContribute || saving()}
-                    onInput={(ev) => setSummaryDraft(ev.currentTarget.value)}
-                    placeholder="Concise one-line description"
-                  />
-                </label>
+          <aside class="repo-props" aria-label="Entry properties">
+            <label class="repo-prop">
+              <span class="repo-prop__label">Summary</span>
+              <textarea
+                class="repo-prop__summary"
+                rows={3}
+                value={summary()}
+                disabled={!props.canContribute}
+                placeholder="One line on what this entry is for"
+                onInput={(ev) => {
+                  setSummary(ev.currentTarget.value);
+                  schedule();
+                }}
+                onBlur={() => void save()}
+              />
+            </label>
 
-                <label class="repo-field">
-                  <span class="repo-field__label">Tags (comma-separated)</span>
+            <div class="repo-prop">
+              <span class="repo-prop__label" id="repo-prop-tags">Tags</span>
+              <TagInput
+                label="Tags"
+                tags={tags()}
+                disabled={!props.canContribute}
+                onChange={(t) => {
+                  setTags(t);
+                  schedule();
+                }}
+              />
+            </div>
+
+            <label class="repo-prop">
+              <span class="repo-prop__label">Status</span>
+              <span class="repo-select">
+                <select
+                  value={status()}
+                  disabled={!props.canContribute}
+                  onChange={(ev) => {
+                    setStatus(ev.currentTarget.value);
+                    void save();
+                  }}
+                >
+                  <For each={ENTRY_STATUSES}>
+                    {(st) => (
+                      <option value={st} selected={st === status()}>
+                        {titleCase(st)}
+                      </option>
+                    )}
+                  </For>
+                </select>
+                <Icon name="chevronDown" size={14} />
+              </span>
+            </label>
+
+            <dl class="repo-prop__facts">
+              <dt>Kind</dt>
+              <dd class="mono">{entry()?.kind ?? '…'}</dd>
+              <dt>Path</dt>
+              <dd class="mono">{entry() ? entryDirOf(entry() as JsonEntry) : '…'}</dd>
+            </dl>
+
+            <Show when={props.canContribute}>
+              <p class="repo-props__save" data-state={saveState()} role="status" aria-live="polite">
+                <span>{saveLine()}</span>
+                <Show when={(repoSync()?.dirtyCount ?? 0) > 0}>
+                  <a href={href(props.scenario, 'repo', 'changes')}>Review changes</a>
+                </Show>
+              </p>
+              <Show when={saveErr()}>{(m) => <CliErr text={m()} />}</Show>
+            </Show>
+          </aside>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Changes: file list + PR composer | unified diff                            */
+/* -------------------------------------------------------------------------- */
+
+function RepoChanges(props: { scenario: string; canContribute: boolean; workflow: RepoWorkflow }) {
+  const files = () => repoSync()?.changedFiles ?? [];
+  const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
+  const defaultBranch = () => repoSync()?.defaultBranch ?? authInfo()?.defaultBranch ?? 'main';
+  const onDefault = () => !repoSync() || repoSync()?.branch === defaultBranch() || repoSync()?.branch === 'HEAD';
+  const pr = () => currentPr();
+
+  const [selected, setSelected] = createSignal<string | null>(null);
+  const [publishing, setPublishing] = createSignal(false);
+  const [publishErr, setPublishErr] = createSignal<string | null>(null);
+  const [lastPush, setLastPush] = createSignal<RepoPublishResult | null>(null);
+
+  // Keep a valid selection: the first file when none (or a vanished one) is selected.
+  createEffect(() => {
+    const list = files();
+    const cur = selected();
+    if (!cur || !list.includes(cur)) setSelected(list[0] ?? null);
+  });
+
+  // Title and branch follow the changes until the user types their own.
+  const suggestedTitle = createMemo(() => suggestPrTitle(files(), catalogEntries(), repoActions()));
+  const title = () => (composerDraft().titleTouched ? composerDraft().title : suggestedTitle());
+  const branch = () =>
+    !onDefault()
+      ? repoSync()?.branch ?? ''
+      : composerDraft().branchTouched
+        ? composerDraft().branch
+        : suggestBranch(authInfo()?.login, title() || 'update');
+  const branchOk = () => !usesPr() || !onDefault() || isValidBranch(branch());
+  const canSubmit = () =>
+    props.canContribute && files().length > 0 && !publishing() && title().trim().length > 0 && branchOk();
+
+  const primaryLabel = () => {
+    if (publishing()) return pr() ? 'Pushing…' : usesPr() ? 'Creating…' : 'Pushing…';
+    if (pr()) return `Push to PR #${pr()?.number}`;
+    if (usesPr()) return 'Create Pull Request';
+    return `Commit & Push to ${repoSync()?.branch ?? defaultBranch()}`;
+  };
+
+  async function publish(): Promise<void> {
+    if (!canSubmit()) return;
+    setPublishing(true);
+    setPublishErr(null);
+    try {
+      const d = composerDraft();
+      const out = await repoPublish({
+        stackDir: repoStackDir(),
+        message: title().trim(),
+        body: d.body.trim() || null,
+        branch: usesPr() && onDefault() && !pr() ? branch() : null,
+        pr: usesPr(),
+        draft: usesPr() && !pr() ? d.draft : false,
+      });
+      okOrThrow(out, 'Publish');
+      const res = parsePublishResult(out.stdout);
+      resetComposer();
+      setLastPush(res && res.mode === 'push' ? res : null);
+      await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
+    } catch (err) {
+      setPublishErr(errText(err));
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  // ⌘↩ / Ctrl+Enter submits from anywhere in the Changes view.
+  onMount(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.defaultPrevented) {
+        ev.preventDefault();
+        void publish();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+
+  const fileName = (f: string) => f.split('/').pop() ?? f;
+  const fileDir = (f: string) => f.split('/').slice(0, -1).join('/');
+
+  return (
+    <div class="repo-changes">
+      <div class="repo-changes__left">
+        <div class="repo-changes__head">
+          <span class="repo-changes__count">
+            {files().length ? `${files().length} changed ${files().length === 1 ? 'file' : 'files'}` : 'No local changes'}
+          </span>
+        </div>
+        <div class="repo-changes__files" role="listbox" aria-label="Changed files">
+          <For each={files()}>
+            {(f) => (
+              <button
+                type="button"
+                role="option"
+                class="repo-file"
+                aria-selected={selected() === f}
+                data-selected={selected() === f ? '' : undefined}
+                title={f}
+                onClick={() => setSelected(f)}
+              >
+                <span class="repo-file__name">{fileName(f)}</span>
+                <Show when={fileDir(f)}>
+                  <span class="repo-file__dir mono">{fileDir(f)}</span>
+                </Show>
+              </button>
+            )}
+          </For>
+        </div>
+
+        <Show when={props.canContribute && files().length > 0}>
+          <form
+            class="repo-composer"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              void publish();
+            }}
+          >
+            <input
+              type="text"
+              class="repo-composer__title"
+              value={title()}
+              disabled={publishing()}
+              placeholder={pr() ? 'Commit message' : usesPr() ? 'Pull request title' : 'Commit message'}
+              aria-label={pr() || !usesPr() ? 'Commit message' : 'Pull request title'}
+              onInput={(ev) => patchComposer({ title: ev.currentTarget.value, titleTouched: true })}
+            />
+            <textarea
+              class="repo-composer__body"
+              rows={4}
+              value={composerDraft().body}
+              disabled={publishing()}
+              placeholder="Description"
+              aria-label="Description"
+              onInput={(ev) => patchComposer({ body: ev.currentTarget.value })}
+            />
+            <Show when={usesPr()}>
+              <div class="repo-composer__branch">
+                <Icon name="branch" size={13} />
+                <Show
+                  when={onDefault() && !pr()}
+                  fallback={<span class="mono repo-composer__branch-name" title={branch()}>{branch()}</span>}
+                >
                   <input
                     type="text"
-                    value={tagsDraft()}
-                    disabled={!props.canContribute || saving()}
-                    onInput={(ev) => setTagsDraft(ev.currentTarget.value)}
-                    placeholder="e.g. git, review, react"
+                    class="mono"
+                    value={branch()}
+                    disabled={publishing()}
+                    aria-label="Branch name"
+                    aria-invalid={!branchOk()}
+                    spellcheck={false}
+                    onInput={(ev) => patchComposer({ branch: ev.currentTarget.value, branchTouched: true })}
                   />
-                </label>
-
-                <label class="repo-field">
-                  <span class="repo-field__label">Status</span>
-                  <span class="repo-select">
-                    <select
-                      value={statusDraft()}
-                      disabled={!props.canContribute || saving()}
-                      onChange={(ev) => setStatusDraft(ev.currentTarget.value)}
-                    >
-                      <For each={ENTRY_STATUSES}>
-                        {(st) => (
-                          <option value={st} selected={st === statusDraft()}>
-                            {st[0].toUpperCase() + st.slice(1)}
-                          </option>
-                        )}
-                      </For>
-                    </select>
-                    <Icon name="chevronDown" size={14} />
-                  </span>
-                </label>
-
-                <Show when={props.canContribute}>
-                  <div class="repo-editor-form__actions">
-                    <Button type="submit" variant="obsidian" size="sm" disabled={saving() || props.publishing}>
-                      {saving() || props.publishing
-                        ? 'Publishing…'
-                        : props.sync?.currentPr
-                          ? `Save & Push to PR #${props.sync.currentPr.number}`
-                          : usesPr()
-                            ? 'Save & Open PR'
-                            : 'Save & Push'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={saving() || props.publishing}
-                      onClick={() => void saveEntry(false)}
-                    >
-                      Save locally
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      class="repo-editor-form__remove"
-                      disabled={removing() || saving() || props.publishing}
-                      onClick={() => void handleRemove(entry())}
-                    >
-                      <Icon name="trash" size={13} /> {removing() ? 'Removing…' : 'Remove'}
-                    </Button>
-                  </div>
                 </Show>
-              </form>
-            </aside>
+                <span class="repo-composer__into">
+                  into <span class="mono">{defaultBranch()}</span>
+                </span>
+              </div>
+            </Show>
+            <Show when={publishErr()}>{(m) => <CliErr text={m()} />}</Show>
+            <div class="repo-composer__actions">
+              <Show when={usesPr() && !pr()}>
+                <label class="repo-composer__draft">
+                  <input
+                    type="checkbox"
+                    checked={composerDraft().draft}
+                    disabled={publishing()}
+                    onChange={(ev) => patchComposer({ draft: ev.currentTarget.checked })}
+                  />
+                  Draft
+                </label>
+              </Show>
+              <Button
+                type="submit"
+                variant="obsidian"
+                size="sm"
+                class="repo-composer__submit"
+                disabled={!canSubmit()}
+                title={`${primaryLabel()} (${isMac ? '⌘↩' : 'Ctrl+Enter'})`}
+              >
+                {primaryLabel()}
+                <kbd class="repo-composer__kbd" aria-hidden="true">{isMac ? '⌘↩' : 'Ctrl ↩'}</kbd>
+              </Button>
+            </div>
+            <Show when={pr()}>{(p) => <PrStatusLine pr={p()} />}</Show>
+          </form>
+        </Show>
+      </div>
+
+      <section class="repo-changes__right" aria-label="Diff">
+        <Show
+          when={selected()}
+          fallback={<CleanState scenario={props.scenario} lastPush={lastPush()} />}
+        >
+          {(f) => <DiffPane path={f()} />}
+        </Show>
+      </section>
+    </div>
+  );
+}
+
+function PrStatusLine(props: { pr: NonNullable<ReturnType<typeof currentPr>> }) {
+  return (
+    <p class="repo-prline" data-checks={props.pr.checksState}>
+      <span class="repo-prline__dot" aria-hidden="true" />
+      <span>{prStatusText(props.pr) || 'Open'}</span>
+      <span aria-hidden="true">·</span>
+      <a href={props.pr.url} target="_blank" rel="noopener noreferrer">
+        Open on GitHub <span aria-hidden="true">↗</span>
+      </a>
+    </p>
+  );
+}
+
+function CleanState(props: { scenario: string; lastPush: RepoPublishResult | null }) {
+  return (
+    <div class="repo-clean">
+      <Show
+        when={currentPr()}
+        fallback={
+          <>
+            <p class="repo-clean__title">Working tree clean</p>
+            <Show
+              when={props.lastPush}
+              fallback={
+                <p class="dimtxt">
+                  Edits you make in <a href={href(props.scenario, 'repo', 'catalog')}>Catalog</a> or{' '}
+                  <a href={href(props.scenario, 'repo', 'marketplaces')}>Marketplaces</a> show up here.
+                </p>
+              }
+            >
+              {(p) => (
+                <p class="dimtxt">
+                  {p().pushed ? 'Pushed' : 'Committed'} <span class="mono">{p().commit.slice(0, 7)}</span> to{' '}
+                  <span class="mono">{p().branch}</span>.
+                </p>
+              )}
+            </Show>
+          </>
+        }
+      >
+        {(pr) => (
+          <div class="repo-clean__pr">
+            <p class="repo-clean__eyebrow">
+              Pull request #{pr().number} · <span class="mono">{pr().branch}</span>
+            </p>
+            <p class="repo-clean__title">{pr().title}</p>
+            <PrStatusLine pr={pr()} />
+            <p class="dimtxt">New edits on this branch push to the same pull request.</p>
           </div>
         )}
       </Show>
@@ -711,21 +944,85 @@ function RepoCatalogTab(props: {
   );
 }
 
+function DiffPane(props: { path: string }) {
+  const [text, setText] = createSignal<string | null>(null);
+  const [err, setErr] = createSignal<string | null>(null);
+  let gen = 0;
+  createEffect(
+    on([() => props.path, repoSyncRev], ([p]) => {
+      const g = ++gen;
+      setErr(null);
+      repoDiff(repoStackDir(), p).then(
+        (t) => g === gen && setText(t ?? ''),
+        (e) => g === gen && setErr(errText(e)),
+      );
+    }),
+  );
+  // A new file clears the old diff at once; a refresh of the same file keeps it until the new one lands.
+  createEffect(on(() => props.path, () => setText(null), { defer: true }));
+  const parsed = createMemo(() => parseUnifiedDiff(text() ?? ''));
+
+  return (
+    <div class="repo-diff">
+      <div class="repo-diff__head">
+        <span class="mono repo-diff__path" title={props.path}>{props.path}</span>
+        <Show when={parsed().status}>
+          <span class="repo-diff__status">{parsed().status === 'new' ? 'New file' : 'Deleted'}</span>
+        </Show>
+        <Show when={parsed().added || parsed().removed}>
+          <span class="repo-diff__stats">
+            <span class="repo-diff__add">+{parsed().added}</span> <span class="repo-diff__del">−{parsed().removed}</span>
+          </span>
+        </Show>
+      </div>
+      <Show when={err()}>{(m) => <CliErr text={m()} />}</Show>
+      <Show
+        when={text() !== null}
+        fallback={
+          <Show when={!err()}>
+            <div class="repo-diff__loading" role="status" aria-label="Loading diff">
+              <span class="skel skel--line" />
+              <span class="skel skel--line" />
+              <span class="skel skel--line skel--short" />
+            </div>
+          </Show>
+        }
+      >
+        <Show when={parsed().rows.length} fallback={<p class="dimtxt repo-diff__none">No textual changes to show.</p>}>
+          <div class="repo-diff__scroll" tabindex="0" aria-label={`Diff of ${props.path}`}>
+            <table class="repo-diff__table">
+              <tbody>
+                <For each={parsed().rows}>
+                  {(r) => (
+                    <tr class="repo-diff__row" data-kind={r.kind}>
+                      <td class="repo-diff__no" aria-hidden="true">{r.oldNo ?? ''}</td>
+                      <td class="repo-diff__no" aria-hidden="true">{r.newNo ?? ''}</td>
+                      <td class="repo-diff__sign" aria-hidden="true">
+                        {r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ''}
+                      </td>
+                      <td class="repo-diff__code">
+                        <Show when={r.kind === 'add' || r.kind === 'del'}>
+                          <span class="visually-hidden">{r.kind === 'add' ? 'added: ' : 'removed: '}</span>
+                        </Show>
+                        <code>{r.text || ' '}</code>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
-/* 2. Add from Marketplaces tab                                               */
+/* Marketplaces                                                               */
 /* -------------------------------------------------------------------------- */
 
-function RepoMarketplacesTab(props: {
-  scenario: string;
-  canContribute: boolean;
-  workflow: RepoWorkflow;
-  sync: RepoSyncStatus | null;
-  publishing: boolean;
-  onSyncRefresh: () => Promise<void>;
-  onPublish: (message?: string) => Promise<RepoPublishResult | null>;
-  onSuggestTitle: (title: string) => void;
-}) {
-  const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
+function RepoMarketplacesTab(props: { scenario: string; canContribute: boolean }) {
   const [items, setItems] = createSignal<MarketplaceItem[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [errors, setErrors] = createSignal<{ name: string; error: string }[]>([]);
@@ -736,13 +1033,11 @@ function RepoMarketplacesTab(props: {
   const [curateKind, setCurateKind] = createSignal<string>('skill');
   const [curateName, setCurateName] = createSignal('');
   const [curateSummary, setCurateSummary] = createSignal('');
-  const [curateTags, setCurateTags] = createSignal('');
+  const [curateTags, setCurateTags] = createSignal<string[]>([]);
   const [curatingBusy, setCuratingBusy] = createSignal(false);
   const [curateErr, setCurateErr] = createSignal<string | null>(null);
 
-  const sources = createMemo(() =>
-    effectiveMarketplaces(config()?.marketplaces).filter((m) => m.enabled !== false),
-  );
+  const sources = createMemo(() => effectiveMarketplaces(config()?.marketplaces).filter((m) => m.enabled !== false));
 
   let gen = 0;
   async function loadAll(force = false): Promise<void> {
@@ -782,7 +1077,7 @@ function RepoMarketplacesTab(props: {
     const slug = item.name.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
     setCurateName(slug);
     setCurateSummary(item.description ?? '');
-    setCurateTags((item.tags ?? []).join(', '));
+    setCurateTags([...(item.tags ?? [])]);
     setCurateErr(null);
   }
 
@@ -792,29 +1087,21 @@ function RepoMarketplacesTab(props: {
     if (!item || !props.canContribute || curatingBusy()) return;
     setCuratingBusy(true);
     setCurateErr(null);
-    const parsedTags = curateTags()
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
     try {
       const out = await repoCurateEntry({
-        stackDir: stack()?.path ?? config()?.stackPath ?? undefined,
+        stackDir: repoStackDir(),
         source: marketplaceInstallSource(item),
         kind: curateKind(),
         name: curateName().trim() || undefined,
         summary: curateSummary().trim() || undefined,
-        tags: parsedTags.length ? parsedTags : undefined,
+        tags: curateTags().length ? curateTags() : undefined,
       });
-      if (out.code !== 0) {
-        throw new Error(out.stderr.trim() || out.stdout.trim() || `Curate exited with code ${out.code}`);
-      }
-      clearCatalogs();
-      const label = curateName() || item.title;
-      const commitMsg = `feat(stack): add ${label}`;
-      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
+      okOrThrow(out, 'Curate');
+      // The CLI writes curated entries to `<kind>s/<name>`.
+      noteRepoAction(`${curateKind()}s/${curateName().trim()}`, 'add');
       setCuratingItem(null);
-      props.onSuggestTitle(commitMsg);
-      await props.onPublish(commitMsg);
+      await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
+      location.hash = href(props.scenario, 'repo', 'changes');
     } catch (err) {
       setCurateErr(errText(err));
       toastFailure(`Could not add ${item.title} to stack`, err);
@@ -837,33 +1124,19 @@ function RepoMarketplacesTab(props: {
           />
         </div>
         <div class="sa-segmented-control sa-segmented-control--sub" role="group" aria-label="Filter by kind">
-          <button
-            type="button"
-            class="sa-segmented-control__item"
-            aria-pressed={kindFilter() === 'all'}
-            data-checked={kindFilter() === 'all' ? '' : undefined}
-            onClick={() => setKindFilter('all')}
-          >
-            All ({items().length})
-          </button>
-          <button
-            type="button"
-            class="sa-segmented-control__item"
-            aria-pressed={kindFilter() === 'skill'}
-            data-checked={kindFilter() === 'skill' ? '' : undefined}
-            onClick={() => setKindFilter('skill')}
-          >
-            Skills ({items().filter((i) => i.kind === 'skill').length})
-          </button>
-          <button
-            type="button"
-            class="sa-segmented-control__item"
-            aria-pressed={kindFilter() === 'component'}
-            data-checked={kindFilter() === 'component' ? '' : undefined}
-            onClick={() => setKindFilter('component')}
-          >
-            Components ({items().filter((i) => i.kind === 'component').length})
-          </button>
+          <For each={[['all', 'All'], ['skill', 'Skills'], ['component', 'Components']] as const}>
+            {([k, label]) => (
+              <button
+                type="button"
+                class="sa-segmented-control__item"
+                aria-pressed={kindFilter() === k}
+                data-checked={kindFilter() === k ? '' : undefined}
+                onClick={() => setKindFilter(k)}
+              >
+                {label} ({k === 'all' ? items().length : items().filter((i) => i.kind === k).length})
+              </button>
+            )}
+          </For>
         </div>
         <Button size="sm" variant="ghost" disabled={loading()} onClick={() => void loadAll(true)}>
           <Icon name="refresh" size={13} /> {loading() ? 'Loading…' : 'Refresh'}
@@ -873,9 +1146,7 @@ function RepoMarketplacesTab(props: {
       <Show when={errors().length}>
         <Alert tone="warning" icon="alert" role="status">
           <span class="sa-alert__title">Some marketplaces could not be reached</span>
-          <span class="sa-alert__description">
-            {errors().map((e) => `${e.name}: ${e.error}`).join(' · ')}
-          </span>
+          <span class="sa-alert__description">{errors().map((e) => `${e.name}: ${e.error}`).join(' · ')}</span>
         </Alert>
       </Show>
 
@@ -884,7 +1155,7 @@ function RepoMarketplacesTab(props: {
           <form class="repo-curate-sheet" onSubmit={(ev) => void submitCurate(ev)}>
             <div class="repo-curate-sheet__head">
               <div>
-                <h2 class="repo-editor-form__title">Add “{item().title}” to stack</h2>
+                <h2 class="repo-curate-sheet__title">Add “{item().title}” to the catalog</h2>
                 <span class="mono dimtxt">{marketplaceInstallSource(item())}</span>
               </div>
               <Button type="button" size="sm" variant="ghost" onClick={() => setCuratingItem(null)}>
@@ -893,14 +1164,14 @@ function RepoMarketplacesTab(props: {
             </div>
             <Show when={curateErr()}>{(m) => <CliErr text={m()} />}</Show>
             <div class="repo-curate-sheet__grid">
-              <label class="repo-field">
-                <span class="repo-field__label">Kind</span>
+              <label class="repo-prop">
+                <span class="repo-prop__label">Kind</span>
                 <span class="repo-select">
                   <select value={curateKind()} onChange={(ev) => setCurateKind(ev.currentTarget.value)}>
                     <For each={['skill', 'component', 'style', 'template']}>
                       {(k) => (
                         <option value={k} selected={k === curateKind()}>
-                          {k}
+                          {titleCase(k)}
                         </option>
                       )}
                     </For>
@@ -908,39 +1179,36 @@ function RepoMarketplacesTab(props: {
                   <Icon name="chevronDown" size={14} />
                 </span>
               </label>
-              <label class="repo-field">
-                <span class="repo-field__label">Slug name</span>
+              <label class="repo-prop">
+                <span class="repo-prop__label">Name</span>
                 <input
                   type="text"
+                  class="mono"
                   value={curateName()}
                   onInput={(ev) => setCurateName(ev.currentTarget.value)}
-                  placeholder="my-entry-slug"
+                  placeholder="my-entry"
                   required
                 />
               </label>
             </div>
-            <label class="repo-field">
-              <span class="repo-field__label">Summary</span>
+            <label class="repo-prop">
+              <span class="repo-prop__label">Summary</span>
               <input
                 type="text"
                 value={curateSummary()}
                 onInput={(ev) => setCurateSummary(ev.currentTarget.value)}
-                placeholder="Short summary for the catalog"
+                placeholder="One line on what this entry is for"
               />
             </label>
-            <label class="repo-field">
-              <span class="repo-field__label">Tags (comma-separated)</span>
-              <input
-                type="text"
-                value={curateTags()}
-                onInput={(ev) => setCurateTags(ev.currentTarget.value)}
-                placeholder="e.g. ui, tailwind, forms"
-              />
-            </label>
-            <div class="repo-editor-form__actions">
+            <div class="repo-prop">
+              <span class="repo-prop__label">Tags</span>
+              <TagInput label="Tags" tags={curateTags()} onChange={setCurateTags} />
+            </div>
+            <div class="repo-curate-sheet__actions">
               <Button type="submit" variant="obsidian" size="sm" disabled={curatingBusy() || !curateName().trim()}>
-                {curatingBusy() ? 'Adding…' : usesPr() ? 'Open PR' : 'Push to stack'}
+                {curatingBusy() ? 'Adding…' : 'Add to catalog'}
               </Button>
+              <span class="dimtxt">Lands in Changes, ready for a pull request.</span>
             </div>
           </form>
         )}
@@ -969,7 +1237,9 @@ function RepoMarketplacesTab(props: {
                   <div class="mktrow__head">
                     <Icon name={item.kind === 'skill' ? 'terminal' : 'layers'} size={14} />
                     <span class="mktrow__title">{item.title}</span>
-                    <span class="dimtxt">{item.kind} · {item.sourceName}</span>
+                    <span class="dimtxt">
+                      {item.kind} · {item.sourceName}
+                    </span>
                   </div>
                   <Show when={item.description}>
                     <p class="mktrow__desc">{item.description}</p>
@@ -977,13 +1247,8 @@ function RepoMarketplacesTab(props: {
                 </div>
                 <div class="mktrow__actions">
                   <Show when={props.canContribute}>
-                    <Button
-                      size="sm"
-                      variant="obsidian"
-                      disabled={curatingBusy()}
-                      onClick={() => openCurateForm(item)}
-                    >
-                      <Icon name="plus" size={13} /> {usesPr() ? 'Add via PR' : 'Add to stack'}
+                    <Button size="sm" variant="ghost" disabled={curatingBusy()} onClick={() => openCurateForm(item)}>
+                      <Icon name="plus" size={13} /> Add to catalog
                     </Button>
                   </Show>
                 </div>
@@ -997,7 +1262,7 @@ function RepoMarketplacesTab(props: {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. Access & Permissions tab (GitHub-native permissions & merge policy)     */
+/* Permissions (GitHub-native permissions & merge policy)                     */
 /* -------------------------------------------------------------------------- */
 
 function branchProtectionSummary(auth: AuthReport | null): string {

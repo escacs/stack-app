@@ -439,16 +439,34 @@ export function repoSyncStatus(stackDir?: string | null): Promise<RepoSyncStatus
   return invoke('repo_sync_status', { ...(stackDir ? { stackDir } : {}) });
 }
 
+/**
+ * Unified diff of uncommitted changes in the stack checkout; with `filePath`
+ * (as `RepoSyncStatus.changedFiles` lists it) only that file. Empty string
+ * when the file is unchanged.
+ */
+export function repoDiff(stackDir?: string | null, filePath?: string | null): Promise<string> {
+  return invoke('repo_diff', {
+    ...(stackDir ? { stackDir } : {}),
+    ...(filePath ? { path: filePath } : {}),
+  });
+}
+
 /** Commit and publish curated stack repo changes (direct push or streamlined PR). */
 export function repoPublish(opts: {
   stackDir?: string | null;
   message?: string | null;
+  /** Pull request description (multi-line). */
+  body?: string | null;
+  /** Branch to create when publishing from the default branch (`stack/<login>/...`). */
+  branch?: string | null;
   pr?: boolean;
   draft?: boolean;
 }): Promise<StackOut> {
   return invoke('repo_publish', {
     ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
     ...(opts.message ? { message: opts.message } : {}),
+    ...(opts.body?.trim() ? { body: opts.body } : {}),
+    ...(opts.branch?.trim() ? { branch: opts.branch.trim() } : {}),
     ...(opts.pr !== undefined ? { pr: opts.pr } : {}),
     ...(opts.draft !== undefined ? { draft: opts.draft } : {}),
   });

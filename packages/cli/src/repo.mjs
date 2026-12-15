@@ -410,6 +410,26 @@ function removeCatalogEntry(stackPath, id) {
   }
 }
 
+/**
+ * Validate a user-supplied branch name for `repo publish --branch`. Mirrors the
+ * safe subset of `git check-ref-format`: no leading `-`, no `..`, no `@{`, no
+ * whitespace or control characters, no trailing `.lock` / `/` / `.`.
+ */
+export function validateBranchName(name) {
+  const b = String(name ?? '').trim();
+  const bad = () => {
+    const err = new Error(`Invalid branch name: ${JSON.stringify(b)}`);
+    err.exitCode = 2;
+    return err;
+  };
+  if (!b || b.length > 200) throw bad();
+  if (!/^[A-Za-z0-9._/-]+$/.test(b)) throw bad();
+  if (b.startsWith('-') || b.startsWith('/') || b.startsWith('.')) throw bad();
+  if (b.endsWith('/') || b.endsWith('.') || b.endsWith('.lock')) throw bad();
+  if (b.includes('..') || b.includes('//') || b.includes('/.') || b === 'HEAD') throw bad();
+  return b;
+}
+
 function safeSlug(str) {
   const cleaned = String(str || '')
     .toLowerCase()
@@ -641,7 +661,7 @@ export function repoRemoveEntry(stackPath, id, opts = {}) {
 }
 
 /**
- * `stack repo publish [--message <msg>] [--pr]`
+ * `stack repo publish [--message <msg>] [--body <text>] [--branch <name>] [--pr] [--draft]`
  * Contribution-gated: stages and commits changes in the stack repo (`-c commit.gpgsign=false`);
  * automatically follows GitHub-detected `recommendedWorkflow`:
  * - `pull-request` / `fork-pr` (or `--pr`): creates branch `stack/<login>/<slug>` and runs/prints `gh pr create`
@@ -658,6 +678,7 @@ export function repoPublish(stackPath, opts = {}) {
       ? 'pull-request'
       : 'direct-push';
   const usePr = workflow === 'pull-request' || workflow === 'fork-pr';
+  const requestedBranch = opts.branch ? validateBranchName(opts.branch) : null;
 
   const statusRes = runGit(['status', '--porcelain'], stackPath);
   if (!statusRes.ok) {
@@ -688,9 +709,13 @@ export function repoPublish(stackPath, opts = {}) {
   let branch = currentBranch;
 
   if (usePr && onDefaultBranch) {
-    const loginSlug = safeSlug(auth.user.login);
-    const topicSlug = safeSlug(opts.slug || message.replace(/^[^:]+:\s*/, ''));
-    branch = `stack/${loginSlug}/${topicSlug}-${Date.now().toString(36).slice(-4)}`;
+    if (requestedBranch && requestedBranch !== defaultBranch) {
+      branch = requestedBranch;
+    } else {
+      const loginSlug = safeSlug(auth.user.login);
+      const topicSlug = safeSlug(opts.slug || message.replace(/^[^:]+:\s*/, ''));
+      branch = `stack/${loginSlug}/${topicSlug}-${Date.now().toString(36).slice(-4)}`;
+    }
     const checkoutRes = runGit(['checkout', '-b', branch], stackPath);
     if (!checkoutRes.ok) {
       throw new Error(`git checkout -b ${branch} failed: ${checkoutRes.stderr || checkoutRes.stdout}`);
@@ -726,9 +751,11 @@ export function repoPublish(stackPath, opts = {}) {
     : `Curated stack repository update via Stack.\n\n- **Files changed:** ${changedFiles.length}\n- **Branch:** \`${branch}\``;
   const prArgs = ['pr', 'create', '--base', defaultBranch, '--title', message, '--body', prBody];
   if (opts.draft) prArgs.push('--draft');
+  const draftFlag = opts.draft ? ' --draft' : '';
+  const prCreateCmd = `gh pr create --base ${defaultBranch} --title ${JSON.stringify(message)} --body ${JSON.stringify(prBody)}${draftFlag}`;
   const prCommand = workflow === 'fork-pr'
-    ? `gh repo fork --remote && git push -u origin ${branch} && gh pr create --base ${defaultBranch} --title ${JSON.stringify(message)} --body "Curated stack repository update via Stack."`
-    : `gh pr create --base ${defaultBranch} --title ${JSON.stringify(message)} --body "Curated stack repository update via Stack."`;
+    ? `gh repo fork --remote && git push -u origin ${branch} && ${prCreateCmd}`
+    : prCreateCmd;
 
   if (usePr) {
     if (auth.remote && !auth.offline && workflow !== 'fork-pr') {

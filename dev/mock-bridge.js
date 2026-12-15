@@ -335,7 +335,8 @@
       currentPr: null,
       openPrs: [],
     }),
-    repo_publish: async ({ message } = {}) => {
+    repo_diff: async () => "",
+    repo_publish: async ({ message, branch } = {}) => {
       if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({
         command: "repo",
@@ -344,7 +345,7 @@
         mode: "pr",
         workflow: "pull-request",
         path: "/home/dev/escacs/stack",
-        branch: "stack/vikas/curated-update",
+        branch: branch || "stack/vikas/curated-update",
         commit: "b2c3d4e",
         message: message || "chore(stack): publish curated updates",
         filesChanged: 2,

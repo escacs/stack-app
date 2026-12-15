@@ -139,7 +139,7 @@ const COMMAND_HELP = {
   remove: 'Usage: stack remove <id> [--force] [--project <dir>] [--json]',
   sync: 'Usage: stack sync [--restore] [--dry-run] [--project <dir>] [--json]',
   auth: 'Usage: stack auth status [--stack <dir>] [--json]',
-  repo: 'Usage: stack repo <init <dir> | connect <target> [--dir <path>] | pull | info | curate <source> [--kind <k>] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run] | update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated] | remove-entry <id> | publish [--message <msg>] [--pr]> [--json]',
+  repo: 'Usage: stack repo <init <dir> | connect <target> [--dir <path>] | pull | info | curate <source> [--kind <k>] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run] | update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated] | remove-entry <id> | publish [--message <msg>] [--body <text>] [--branch <name>] [--pr] [--draft]> [--json]',
   marketplace: 'Usage: stack marketplace <list | add <name> <url|repo> [--type claude-skills|shadcn|github] | remove <name> | search <query> | install <source> [--to <dir>] [--dry-run]> [--json]',
   t3: 'Usage: stack t3 <status | register [--title <t>] | inject <id> [--thread <id>|--new] [--prompt <text>] [--worktree <ref>] [--branch <name>] [--provider <p>] [--model <m>] [--inline|--workspace] | sync-worktrees> [--project <dir>] [--json]',
   skill: 'Usage: stack skill <install [--all] [--harness <name>] [--force] | status | uninstall [--harness <name>]> [--json]',
@@ -1067,6 +1067,8 @@ export async function main(argv, io = {}) {
           result = repoPublish(stackPath, {
             env,
             message: typeof flags.message === 'string' ? flags.message : undefined,
+            body: typeof flags.body === 'string' ? flags.body : undefined,
+            branch: typeof flags.branch === 'string' ? flags.branch : undefined,
             pr: Boolean(flags.pr),
             draft: Boolean(flags.draft),
             slug: typeof flags.slug === 'string' ? flags.slug : undefined,

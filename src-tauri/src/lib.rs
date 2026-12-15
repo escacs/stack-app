@@ -172,6 +172,7 @@ pub fn run() {
             commands::repo_remove_entry,
             commands::repo_sync_status,
             commands::repo_publish,
+            commands::repo_diff,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

@@ -167,3 +167,54 @@ describe('mock catalog tags and auth/curation commands', () => {
     });
   });
 });
+
+describe('mock stack repo working tree', () => {
+  type AnyInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+  it('returns real unified diffs for edits and drops reverted files', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const before = (await invoke('repo_sync_status')) as { changedFiles: string[] };
+    expect(before.changedFiles).toEqual([]);
+
+    const out = (await invoke('repo_update_entry', { id: 'skills/file-pr', summary: 'Open a PR the escacs way.' })) as StackOut;
+    expect(out.code).toBe(0);
+    const sync = (await invoke('repo_sync_status')) as { changedFiles: string[]; dirtyCount: number };
+    expect(sync.changedFiles).toEqual(['catalog.json', 'skills/file-pr/stack.json']);
+    expect(sync.dirtyCount).toBe(2);
+
+    const diff = (await invoke('repo_diff', { path: 'skills/file-pr/stack.json' })) as string;
+    expect(diff).toMatch(/^diff --git a\/skills\/file-pr\/stack\.json b\/skills\/file-pr\/stack\.json/);
+    expect(diff).toMatch(/^@@ -\d+,\d+ \+\d+,\d+ @@$/m);
+    expect(diff).toMatch(/^- {2}"summary": /m);
+    expect(diff).toMatch(/^\+ {2}"summary": "Open a PR the escacs way\.",$/m);
+
+    const removed = (await invoke('repo_remove_entry', { id: 'skills/file-pr' })) as StackOut;
+    expect(removed.code).toBe(0);
+    const gone = (await invoke('repo_diff', { path: 'skills/file-pr/stack.json' })) as string;
+    expect(gone).toMatch(/^deleted file mode/m);
+    expect(gone).toMatch(/^\+\+\+ \/dev\/null$/m);
+  });
+
+  it('honors branch, draft and body when opening a PR', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    await invoke('repo_update_entry', { id: 'skills/file-pr', tags: ['git', 'pr'] });
+    const res = (await invoke('repo_publish', {
+      message: 'chore(stack): retag file-pr',
+      body: 'Why: tidy tags.',
+      branch: 'stack/vikas/retag',
+      pr: true,
+      draft: true,
+    })) as StackOut;
+    const parsed = JSON.parse(res.stdout) as { branch: string; prNumber: number };
+    expect(parsed.branch).toBe('stack/vikas/retag');
+    const sync = (await invoke('repo_sync_status')) as {
+      branch: string;
+      dirtyCount: number;
+      currentPr: { number: number; isDraft: boolean } | null;
+    };
+    expect(sync.branch).toBe('stack/vikas/retag');
+    expect(sync.dirtyCount).toBe(0);
+    expect(sync.currentPr).toMatchObject({ number: parsed.prNumber, isDraft: true });
+    await expect(invoke('repo_publish', { branch: '-x', pr: true })).rejects.toMatch(/invalid branch/);
+  });
+});
