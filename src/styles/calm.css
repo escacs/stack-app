@@ -449,3 +449,49 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
   .pane, .setcard, .popover { border: 1px solid CanvasText; }
   .lrow[data-selected], .destinations__tab[data-active], .tabs__tab[data-active] { outline: 1px solid Highlight; }
 }
+
+/* ---- motion: GPU-composited micro-transitions (zero layout reflow) ------- */
+@keyframes calm-view-in {
+  from { opacity: 0; transform: translate3d(0, 3px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes calm-pane-in {
+  from { opacity: 0; transform: translate3d(8px, 0, 0); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes calm-pop-in {
+  from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes calm-section-in {
+  from { opacity: 0; transform: translate3d(0, -2px, 0); }
+  to   { opacity: 1; transform: none; }
+}
+
+.workspace,
+.home,
+.browse,
+.settings__col {
+  animation: calm-view-in 140ms var(--ease-standard) both;
+}
+.details,
+.epv {
+  animation: calm-pane-in 160ms var(--ease-standard) both;
+}
+.pillmenu,
+.popover,
+.ovmenu__list,
+.epv__menu,
+.bfmenu__list {
+  transform-origin: top center;
+  animation: calm-pop-in 120ms var(--ease-standard) both;
+}
+.section__rows {
+  animation: calm-section-in 130ms var(--ease-standard) both;
+}
+.scopepill,
+.hicon,
+.textlink,
+.tabs__tab {
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
