@@ -1,113 +1,59 @@
 # Portability
 
-Linux-agnostic audit of the whole tree (code, scripts, workflows, docs),
-Nov 2026. What was checked, what is supported, and the known limits.
+Stack is designed to stay **local-first, plain-file, and portable** across machines, operating systems, teams, and AI coding agents — with zero vendor lock-in.
 
-## Distro support statement
+---
 
-Supported build/run distros, all x86_64:
+## Plain Git, no lock-in
 
-| Distro | Versions | Notes |
-|---|---|---|
-| Debian | 12+ | `webkit2gtk-4.1` first shipped in bookworm |
-| Ubuntu | 22.04+ | release baseline; `libwebkit2gtk-4.1-dev` verified on jammy |
-| Fedora | 36+ | first with `webkit2gtk4.1` split packages |
-| Arch | current | `webkit2gtk-4.1` from extra |
+Your stack repository is an ordinary Git repository containing standard folders (`skills/`, `components/`, `styles/`, `presets/`, `workers/`, `templates/`, `libraries/`):
 
-Older distros that only ship `webkit2gtk-4.0` (e.g. Ubuntu 20.04, Debian
-11) cannot build or run this app: Tauri 2.12 / wry links against the 4.1
-API. No other distro-specific code exists — the app reads `$HOME` /
-`$XDG_CONFIG_HOME` / `$ESCACS_STACK` and shells out to `node` and `git`
-found on `PATH`.
+- **Host it anywhere** — GitHub (public or private), a self-hosted Git remote, or a local folder with no remote at all.
+- **No hosted database or account lock-in** — Stack never stores your catalog in a proprietary cloud service. GitHub sign-in (`gh`) is optional and only used to check repository permissions or open pull requests on GitHub-hosted stacks.
+- **Portable project manifest (`stack.toml`)** — Every project records its imports in a human-readable `stack.toml` file (entry ID, project path, source Git commit SHA, and file hashes). Commit `stack.toml` to share consistent skills and components across your team, or manage it locally per workspace. *(Legacy `stack.lock.json` files are migrated automatically on `stack init`.)*
+- **Your project files stand alone** — Imported skills, components, and styles are written as ordinary files inside your project. If you ever stop using Stack, your project files continue to work without any runtime dependency on Stack.
 
-## What was checked
+---
 
-1. **Hardcoded machine paths.** Grepped code and scripts for `/home/`,
-   `/var/home`, user names and user-specific cache paths. Clean: the only
-   `/home/...` strings are the obviously fake `/home/dev/...` fixtures in
-   `dev/mock-bridge.js` and `dev/mock-app-bridge.js`. Rust resolves the
-   stack checkout from settings → `$ESCACS_STACK` → upward walk (no home
-   assumptions); scan roots use `$HOME` with a `USERPROFILE` fallback.
-   Scripts honour `$HOME` and `$XDG_CONFIG_HOME` (with `--dir` /
-   `--config-home` / `--prefix` overrides) and were re-checked after the
-   updater/installer agents' changes.
-2. **Distro package matrix.** Every package name in
-   [INSTALL.md](INSTALL.md#prerequisites) was verified, not copied from
-   memory: Arch names against the local pacman db, Ubuntu names against
-   packages.ubuntu.com (jammy), Fedora names against Bodhi, and the full
-   build lines against the
-   [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
-   Two corrections came out of it: Arch needs `xdotool` (ships `libxdo`)
-   and `libayatana-appindicator` (`libappindicator-gtk3` no longer exists
-   in Arch repos), and AppImage users need the WebKitGTK 4.1 *runtime*
-   libs, which the bundle does not include.
-3. **glibc baseline.** `.github/workflows/release.yml` builds on
-   **ubuntu-22.04** (glibc 2.35) and carries a comment forbidding a casual
-   runner bump — that glibc is the minimum the release AppImage/deb/rpm
-   will run on. `check.yml` and `flatpak.yml` use `ubuntu-latest`, which is
-   fine: neither produces redistributed native bundles (check only runs
-   tests; Flatpak pins the GNOME 51 runtime).
-4. **Flatpak manifest sanity.**
-   - `command: stack-app` matches the Cargo package/binary name; app-id
-     matches the Tauri identifier.
-   - `finish-args` cover WebKit (`ipc`, `wayland` + `fallback-x11`,
-     `dri`), updater/stack network fetches, and `--filesystem=home` for
-     the checkout and projects. The file-chooser portal handles
-     outside-home folders with no extra bus permissions.
-   - `sdk-extensions` stay unpinned — the same form Fractal and Pika
-     Backup ship — and CI now resolves them with
-     `flatpak-builder --install-deps-from=flathub --user` instead of a
-     manual install line that would fail on multiple branches.
-   - The runtime `node` module uses the extension's `install.sh` (node
-     binary only; names verified against
-     `flathub/org.freedesktop.Sdk.Extension.node24`), not the whole-SDK
-     copy.
-   - A minimal `codes.escacs.stack.metainfo.xml` was added and is
-     installed to `/app/share/metainfo`.
-   - Config is deliberately NOT shared with the host: the sandbox
-     remaps `XDG_CONFIG_HOME`, so the first sandboxed run re-picks the
-     stack folder (or takes it from a `flatpak override
-     --env=ESCACS_STACK=...`). See [flatpak/README.md](../flatpak/README.md).
-   - Still draft: the generated npm/cargo vendor sources are uncommitted
-     and no Flatpak build has run (see the Flatpak README).
-5. **Updater config sanity.**
-   - Endpoint `.../releases/latest/download/latest.json`,
-     `plugins.updater.active`, and `bundle.createUpdaterArtifacts` are
-     set in `tauri.conf.json`; the baked-in pubkey byte-matches the
-     `/tmp/stack-app-updater.key.pub` generated alongside the release
-     work.
-   - Rust inits the updater + process plugins, capabilities allow
-     `updater:default` + `process:allow-restart`, startup does one
-     silent non-blocking check, and the footer offers
-     check/download+install/relaunch. No update URL is hardcoded in the
-     frontend — everything flows through the Tauri config.
-   - `release.yml` has `contents: write`, builds linux-only on the old
-     runner via `tauri-action@v0`, and consumes the
-     `TAURI_SIGNING_PRIVATE_KEY` secret (empty password, so no password
-     secret needed). Still untested end to end: cutting the first `v*`
-     release is a manual step in [UPDATES.md](UPDATES.md).
-6. **Script robustness.** `provision-stack.sh`'s no-JSON-tooling fallback
-   now escapes its path before writing `config.json`.
+## Works across AI coding harnesses
 
-## Known limits
+Stack installs skills in standard locations so your workflows follow you across editors and agent CLIs:
 
-- The Flatpak has never been built (missing vendor sources, no
-  `flatpak-builder` run). The manifest is reviewed but unproven.
-- No real update has been *installed* yet: `v0.1.1` is published with
-  signed bundles and `latest.json`, and the 404 that blocked checks is
-  gone (repo is public), but no older install has checked, downloaded and
-  relaunched yet. Needs: install the 0.1.1 AppImage, tag `v0.1.2`, then
-  check-for-updates from the footer and confirm the relaunch.
-- The window is frameless (`decorations: false`) with a custom titlebar.
-  Edge-resize on a frameless X11 window is compositor-dependent and was
-  never verified headless — confirm drag/resize on target setups.
-- A locally built AppImage inherits its host glibc — only the CI
-  (ubuntu-22.04) bundles are redistributable to older distros.
-- `provision-stack.sh`'s `gh` path was never exercised live (no auth in
-  test sandboxes by design); the ssh and manual paths were.
-- The app never adds `~/escacs/stack` to its *own* auto-lookup (settings
-  → env → upward walk only). A host-side clone is found after provisioning
-  because the script pins it into `config.json`; if that file is wiped the
-  app asks again instead of re-finding the clone. Candidates: teach
-  `resolve_stack_dir_inner` the default dir, or leave the explicit picker
-  as the backstop.
+- **In projects:** Skills import to `.agents/skills/<name>` and automatically link to `.claude/skills/<name>` so both universal-agent tools and Claude Code find them.
+- **Globally (`stack skill install`):** `@escacs/stack-cli` detects installed harnesses and installs the Stack `SKILL.md` into each one (while protecting any copy you customized via `.stack-skill-hash` unless `--force` is passed):
+
+| Agent / Harness | Skill path |
+| --- | --- |
+| **Claude Code** | `~/.claude/skills/stack/SKILL.md` |
+| **Universal Agents** | `~/.agents/skills/stack/SKILL.md` |
+| **Codex** | `~/.codex/skills/stack/SKILL.md` |
+| **Cursor** | `~/.cursor/skills/stack/SKILL.md` |
+| **OpenCode** | `~/.config/opencode/skills/stack/SKILL.md` |
+| **Antigravity / Gemini** | `~/.gemini/antigravity/skills/stack/SKILL.md` |
+| **Windsurf** | `~/.codeium/windsurf/skills/stack/SKILL.md` |
+
+---
+
+## Cross-platform desktop & CLI
+
+### Desktop app
+
+| OS | Architecture / Baseline | Format |
+| --- | --- | --- |
+| **macOS** | Apple Silicon (`aarch64`) & Intel (`x86_64`) | `.dmg` |
+| **Windows** | Windows 10 / 11 (`x86_64`, WebView2) | `.exe` (per-user NSIS) |
+| **Linux** | `x86_64`, **glibc 2.35+** & **WebKitGTK 4.1** (Debian 12+, Ubuntu 22.04+, Fedora 36+, Arch) | AppImage, `.deb`, `.rpm` |
+
+Older Linux distributions that only ship `webkit2gtk-4.0` (such as Ubuntu 20.04 or Debian 11) cannot run the desktop app. Use `@escacs/stack-cli` directly on those systems.
+
+### Zero-dependency CLI
+
+`@escacs/stack-cli` uses only built-in Node.js APIs (`>= 22`) with zero third-party npm dependencies. It runs identically on macOS, Windows, Linux, CI runners, containers, and remote SSH devboxes — with `--json` output and deterministic exit codes for automation.
+
+### Remote machines (SSH & T3 Connect)
+
+In **Settings › Integrations › Remote hosts**, you can pair local Stack workflows with remote machines:
+
+- **SSH remote projects** stream entry files over `ssh` in batch mode using your local SSH agent — no credentials are ever stored in Stack's config.
+- **T3 Connect** lists linked remote environments from T3 Code so you can attach remote project paths and push entries across machines.
+- **No hardcoded machine paths:** Stack resolves the stack directory via `--stack`, `STACK_DIR` / `ESCACS_STACK`, config settings, and `$HOME` / `USERPROFILE` conventions (respecting `$XDG_CONFIG_HOME` on Unix).

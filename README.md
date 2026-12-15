@@ -1,62 +1,71 @@
 # Stack
 
-Stack is the desktop app for the [escacs stack](https://escacs.net), a library of agent skills, styles, components and presets. Browse the catalog, import entries into a project with a file-level plan, keep those imports up to date, and send entries to T3 Code threads or to projects on other machines.
+Stack is the desktop app and CLI for the [escacs stack](https://escacs.net) — a local-first library of reusable agent skills, UI components, styles, templates, worker profiles, and presets.
 
-The app runs on macOS (Apple Silicon and Intel), Windows and Linux. It is built with Tauri 2, SolidJS and Vite. Current release: **v0.4.0**.
+Browse your catalog, preview every file in an import plan before writing, review upstream diffs and resolve conflicts line by line, curate items from external marketplaces, and send entries directly to T3 Code threads or remote machines over SSH.
 
-## What it does
+Built with **Tauri 2**, **SolidJS**, and **Vite** for macOS (Apple Silicon & Intel), Windows, and Linux. Current release: **v0.4.1**.
 
-- **Home** opens a project from your recent projects and saved remotes.
-- **Project** shows what a project imported from the stack, which imports are edited, outdated or missing, and one-click updates with a diff first.
-- **Browse** is the stack catalog with search, kinds, a live preview and an import plan before anything is written.
-- **Marketplaces** lists external Claude Skills marketplaces and shadcn/ui registries in the same calm list, ready to add to a project or to the stack repo.
-- **Repo** lets maintainers curate the stack repo itself: add, edit and remove entries, review changes, and open a pull request.
-- **Remote hosts** (Settings) push entries to a project on another machine over SSH, and list linked T3 Connect environments.
-- **Command palette** (`Ctrl+K` / `⌘K`) reaches every screen and action from the keyboard.
+## Highlights (v0.4.1)
 
-The interface follows one calm layout everywhere: a single 48px header, a list pane and an optional details pane, borderless surfaces in light and dark. The design rules live in [docs/adr/0001-calm-shell.md](docs/adr/0001-calm-shell.md).
+- **Calm shell:** One 48px header with a project/worktree scope switcher, `Project | Browse | Marketplaces | Repo`, borderless light & dark surfaces, and a command palette (`⌘K` / `Ctrl+K`).
+- **Home:** Quick access to recent projects (with import & attention counts), saved remote targets, and your connected stack repository.
+- **Project:** Folder overviews grouped by *Needs you* (`Update all`, `Restore files`) and kind, plus a unified-diff details pane (with side-by-side expand and per-file `Keep mine` / `Take upstream` / `Merge` choices), folder adoption, **Worktrees**, and **Threads**.
+- **Browse:** Folder cards by kind and **Presets**, fast search (`/`), multi-select batch imports, live doc/file previews, and a file-level **Import plan** modal before anything touches disk.
+- **Marketplaces:** Built-in support for **Claude Skills** marketplaces and **shadcn/ui** registries — add items directly to a project or curate them into your stack repo.
+- **Repo:** Curate and edit entries with live autosave, inspect working-tree diffs, see your GitHub role & branch-protection workflow, and commit/push or open PRs right from **Changes**.
+- **Remote hosts & T3 Code:** Configure **T3 Connect** linked environments and **SSH** remote projects in **Settings › Integrations**, push entries over SSH, and inject entries into T3 Code threads.
 
-Stack never runs `git commit` or `git push` on your project, never runs project code, and writes project files only through the stack CLI, inside the folder you picked.
+Stack never runs `git commit` or `git push` on your project, never executes project code, and writes project files only inside the folder you select.
 
 ## Install
 
-Download the installer for your platform from the [latest release](https://github.com/escacs/stack-app/releases/latest):
+Download the latest desktop installer from [GitHub Releases](https://github.com/escacs/stack-app/releases/latest):
 
 | Platform | Asset |
 | --- | --- |
-| macOS | `.dmg` (Apple Silicon or Intel) |
-| Windows | `.exe` installer |
-| Linux | AppImage, `.deb` or `.rpm` |
+| **macOS** | `.dmg` (`aarch64` Apple Silicon or `x64` Intel) |
+| **Windows** | `.exe` one-click installer (per-user) |
+| **Linux** | AppImage, `.deb`, or `.rpm` |
 
-The app updates itself from GitHub Releases. Every install needs Node.js 22 or newer on `PATH`, because stack operations run the stack's own CLI. Linux needs the WebKitGTK 4.1 runtime too. Details, provisioning and uninstalling are in [docs/INSTALL.md](docs/INSTALL.md).
+Every install requires **Node.js 22 or newer** on `PATH`. Linux also requires the WebKitGTK 4.1 runtime (and FUSE 2 for AppImage). See [docs/INSTALL.md](docs/INSTALL.md) for full setup, first-run repository provisioning, and uninstall steps.
 
 ## The `stack` CLI
 
-The same catalog is available from a terminal through [`@escacs/stack-cli`](packages/cli/README.md), a zero-dependency Node.js CLI:
+Use the same catalog, marketplaces, and T3 Code workflows from your terminal with [`@escacs/stack-cli`](packages/cli/README.md) — a standalone, zero-dependency Node.js CLI:
 
 ```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex
+
+# Or via npm / npx
 npm install -g @escacs/stack-cli
-# or
-curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh          # macOS, Linux
-irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex               # Windows
 ```
 
-If Haskell's `stack` is already on your `PATH`, use `stack-cli`; every command works the same.
+If Haskell's `stack` is already on your `PATH`, use `stack-cli` — every command is identical.
 
 ## Documentation
 
-- [docs/USAGE.md](docs/USAGE.md) covers the screens, keys, row states, where settings live and troubleshooting.
-- [docs/INSTALL.md](docs/INSTALL.md) covers installing, prerequisites, stack provisioning and uninstalling.
-- [docs/UPDATES.md](docs/UPDATES.md) explains self-updates, the nightly channel and how a release is cut.
-- [docs/PORTABILITY.md](docs/PORTABILITY.md) lists distro and glibc support for the Linux bundles.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the app talks to the stack, the security contract and the mock bridge.
+| Guide | What it covers |
+| --- | --- |
+| [docs/INSTALL.md](docs/INSTALL.md) | Desktop installers (macOS, Windows, Linux), CLI setup, prerequisites, and uninstalling |
+| [docs/USAGE.md](docs/USAGE.md) | Screens, daily workflows, Marketplaces, Repo publishing, Remote hosts, T3 Code, and shortcuts |
+| [docs/UPDATES.md](docs/UPDATES.md) | Signed in-app updates, stable vs. nightly builds, and updating the CLI |
+| [docs/PORTABILITY.md](docs/PORTABILITY.md) | Local-first Git model, `stack.toml`, AI harness compatibility, and cross-OS support |
+| [packages/cli/README.md](packages/cli/README.md) | `@escacs/stack-cli` commands, `--json` contract, exit codes, and harness discovery |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Contributor architecture, strict CLI allowlist, security contract, and mock bridge |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local development setup, required checks, and pull request guidelines |
 
-## Contributing
+Design rules for the interface live in [docs/adr/0001-calm-shell.md](docs/adr/0001-calm-shell.md).
 
-Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks and pull request expectations. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+## Contributing & Security
 
-Report security problems privately as described in [SECURITY.md](SECURITY.md), never in a public issue.
+- Contributions are welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+- Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
-## License
+## Credits & License
 
-[MIT](LICENSE)
+Built by [escacs](https://escacs.net). Licensed under the [MIT License](LICENSE).

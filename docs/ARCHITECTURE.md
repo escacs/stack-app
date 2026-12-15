@@ -72,7 +72,7 @@ python3 -c 'import sys; p=sys.argv[1]; s=open(p,encoding="utf-8").read(); open(p
 python3 -I -m http.server 8137 --bind 127.0.0.1 --directory "$out"
 ```
 
-Open `http://127.0.0.1:8137/#<scenario>,/<route>`, for example `#conflicts,/project`. Scenarios include `populated` (default), `empty`, `noworker`, `noproject`, `scan`, `conflicts`, `missing`, `lookalike`, `fresh`, `bad-stack`, `no-node`, `no-auth`, `no-cli`, `cli-foreign` and `no-path`; a `+update-available` or `+update-error` suffix drives the updater. Reload the page to switch scenario. [USAGE.md §8](USAGE.md#8-preview-without-the-native-shell) lists what each one shows.
+Open `http://127.0.0.1:8137/#<scenario>,/<route>`, for example `#conflicts,/project`. Scenarios include `populated` (default), `empty`, `noworker`, `noproject`, `scan`, `conflicts`, `missing`, `lookalike`, `fresh`, `bad-stack`, `no-node`, `no-auth`, `no-cli`, `cli-foreign` and `no-path`; a `+update-available` or `+update-error` suffix drives the updater. Reload the page to switch scenario. See the header comment in [dev/mock-app-bridge.js](../dev/mock-app-bridge.js) for the full list of scenarios and flags.
 
 `dev/mock-bridge.js` is an older, minimal mock. When a wire type changes, update both mocks in the same change.
 
