@@ -450,9 +450,41 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 }
 :root[data-theme="light"] .showcase__halo { left: 8%; right: 8%; bottom: -12px; height: 96px; transform: translateY(24px); }
 
+/* Cross-document View Transitions (/ <-> /download/) */
+@view-transition { navigation: auto; }
+.site-header { view-transition-name: site-header; }
+::view-transition-old(root) {
+  animation: vt-out 220ms cubic-bezier(.23, 1, .32, 1) both;
+}
+::view-transition-new(root) {
+  animation: vt-in 320ms cubic-bezier(.23, 1, .32, 1) both;
+}
+@keyframes vt-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateY(-6px) scale(.994); }
+}
+@keyframes vt-in {
+  from { opacity: 0; transform: translateY(10px) scale(.994); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 /* ---------- Sections ---------- */
-.section { padding: var(--sec) 0; border-top: 1px solid var(--border); }
+.section {
+  position: relative;
+  padding: var(--sec) 0;
+  border-top: 1px solid var(--border);
+  transition: opacity 420ms var(--ease-out), transform 420ms var(--ease-out);
+}
+.section::before {
+  content: "";
+  position: absolute;
+  top: -1px; left: 50%; transform: translateX(-50%);
+  width: min(420px, 60%); height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--signal) 42%, var(--border-strong)), transparent);
+  pointer-events: none;
+}
 .intro + .section { border-top: 0; }
+.intro + .section::before { opacity: .65; }
 .sec-head { max-width: 760px; }
 .sec-head h2 {
   font-size: clamp(28px, 3.4vw, 40px); font-weight: 600; line-height: 1.12; letter-spacing: -0.03em;
@@ -785,11 +817,26 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .footer__wordmark.is-lit .wm--lit { opacity: 1; }
 
 .footer__meta {
-  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 24px;
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px 24px;
   margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border);
   font-size: 12.5px; color: var(--fg-dim);
 }
-.footer__platforms { font-family: var(--font-mono); font-size: 12px; }
+.escacs-emblem {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 30px; padding: 0 12px; border-radius: 999px;
+  font-size: 12.5px; color: var(--fg-muted);
+  background: var(--fill);
+  box-shadow: var(--bevel), inset 0 0 0 1px var(--border-strong);
+  transition: color 160ms ease, background-color 160ms ease, transform 160ms var(--ease-out), box-shadow 160ms ease;
+}
+.escacs-emblem strong { color: var(--fg); font-weight: 600; letter-spacing: -0.01em; }
+.escacs-emblem .ext { font-size: 11px; opacity: .7; transition: transform 180ms var(--ease-out), opacity 160ms ease; }
+.escacs-emblem:hover {
+  color: var(--fg); background: var(--fill-hover);
+  box-shadow: var(--bevel), inset 0 0 0 1px color-mix(in srgb, var(--signal) 45%, var(--border-strong));
+  transform: translateY(-1px);
+}
+.escacs-emblem:hover .ext { opacity: 1; transform: translate(1px, -1px); }
 
 /* ---------- Motion: the one load moment ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
@@ -946,11 +993,24 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   display: none; flex: none;
 }
 .dl-tabs [data-detected="true"] .dl-tabs__dot { display: inline-block; }
-.dl-panel {
+.dl-panels {
+  display: grid;
   border-radius: var(--r-card); background: var(--bg-card);
   box-shadow: 0 0 0 1px var(--border); overflow: hidden;
 }
-.dl-panel[hidden] { display: none; }
+.dl-panel {
+  grid-area: 1 / 1;
+  align-self: start;
+  opacity: 1;
+  transform: none;
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+.dl-panel.is-hidden {
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  visibility: hidden;
+}
 .dl-row {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 16px; border-top: 1px solid var(--border);

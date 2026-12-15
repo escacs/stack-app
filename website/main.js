@@ -123,9 +123,17 @@
     var dt = tablist(dlTabs, function (tab) {
       dt.tabs.forEach(function (t) {
         var panel = document.getElementById(t.getAttribute('aria-controls'));
-        if (panel) panel.hidden = t !== tab;
+        if (!panel) return;
+        var active = t === tab;
+        panel.classList.toggle('is-hidden', !active);
+        panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+        panel.querySelectorAll('a, button').forEach(function (el) {
+          el.tabIndex = active ? 0 : -1;
+        });
       });
     });
+    // Sync initial hidden state without collapsing container height.
+    dt.select(dlTabs.querySelector('[aria-selected="true"]') || dt.tabs[0], false);
     if (osKey) {
       var osTab = dlTabs.querySelector('[data-os="' + osKey + '"]');
       if (osTab) {
