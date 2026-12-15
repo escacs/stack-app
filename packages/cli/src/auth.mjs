@@ -7,14 +7,78 @@ import { getGitRemoteUrl, resolveStackPath, runGit } from './config.mjs';
 const VALID_ROLES = new Set(['admin', 'maintainer', 'contributor', 'reader', 'local-owner']);
 const VALID_WORKFLOWS = new Set(['direct-push', 'pull-request', 'fork-pr', 'read-only']);
 
+const GITHUB_REMOTE_PREFIXES = [
+  'git@github.com:',
+  'https://github.com/',
+  'http://github.com/',
+  'ssh://git@github.com/',
+  'ssh://git@github.com:22/',
+  'git://github.com/',
+];
+
+/** Mirrors `is_safe_slug_segment` in src-tauri/src/auth.rs. */
+export function isSafeSlugSegment(seg) {
+  return typeof seg === 'string'
+    && seg.length > 0
+    && seg.length <= 100
+    && seg !== '.'
+    && seg !== '..'
+    && !seg.startsWith('-')
+    && /^[A-Za-z0-9._-]+$/.test(seg);
+}
+
+/**
+ * Extract `owner/repo` from a GitHub remote URL. Mirrors `parse_github_slug`
+ * in src-tauri/src/auth.rs: accepts `git@github.com:`, `https://`, `http://`,
+ * `ssh://git@github.com/`, `ssh://git@github.com:22/`, and `git://` forms and
+ * rejects `.`/`..`/leading-`-` segments, extra path segments, and whitespace.
+ */
 export function parseGitHubOwnerRepo(remoteUrl) {
   if (!remoteUrl || typeof remoteUrl !== 'string') return null;
   const s = remoteUrl.trim();
-  const httpsMatch = s.match(/^https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git|\/)?$/);
-  if (httpsMatch) return httpsMatch[1];
-  const sshMatch = s.match(/^(?:ssh:\/\/)?git@github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git|\/)?$/);
-  if (sshMatch) return sshMatch[1];
-  return null;
+  if (!s || /[\s\x00-\x1f\x7f]/.test(s)) return null;
+  const prefix = GITHUB_REMOTE_PREFIXES.find((p) => s.startsWith(p));
+  if (!prefix) return null;
+  let rest = s.slice(prefix.length).replace(/\/+$/, '');
+  if (rest.endsWith('.git')) rest = rest.slice(0, -4);
+  const parts = rest.split('/');
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (!isSafeSlugSegment(owner) || !isSafeSlugSegment(repo)) return null;
+  return `${owner}/${repo}`;
+}
+
+/**
+ * Extract a GitHub login from a noreply email such as
+ * `12345+alice@users.noreply.github.com` or `alice@users.noreply.github.com`.
+ */
+export function parseGitHubNoreplyLogin(email) {
+  if (!email || typeof email !== 'string') return null;
+  const trimmed = email.trim();
+  const suffix = '@users.noreply.github.com';
+  if (!trimmed.toLowerCase().endsWith(suffix)) return null;
+  const local = trimmed.slice(0, -suffix.length);
+  const candidate = local.split('+').pop().trim();
+  return isSafeSlugSegment(candidate) ? candidate : null;
+}
+
+function readGitConfigValue(key, cwd) {
+  const res = runGit(['config', '--get', key], cwd || process.cwd());
+  const v = res.ok ? res.stdout.trim() : '';
+  return v || null;
+}
+
+/**
+ * Identity fallback when `gh` is unavailable or signed out, matching the Rust
+ * desktop app: `user.name` for display, then `github.user` or a GitHub noreply
+ * `user.email` for the login.
+ */
+export function resolveGitIdentity(stackPath, readConfigValue = readGitConfigValue) {
+  const name = readConfigValue('user.name', stackPath);
+  const ghUser = readConfigValue('github.user', stackPath);
+  const login = (ghUser && isSafeSlugSegment(ghUser) ? ghUser : null)
+    || parseGitHubNoreplyLogin(readConfigValue('user.email', stackPath));
+  return { login, name };
 }
 
 function defaultRunGh(args, opts = {}) {
@@ -72,8 +136,14 @@ function detectLocalDefaultBranch(stackPath) {
  * Inspect classic branch protection (`GET /repos/<o>/<r>/branches/<b>/protection`)
  * and/or repository rulesets (`GET /repos/<o>/<r>/rules/branches/<b>`).
  */
-export function parseBranchProtection(protection, rules) {
+export function parseBranchProtection(protection, rules, branchInfo = null) {
   let defaultBranchProtected = false;
+
+  // `GET /repos/{o}/{r}/branches/{b}` exposes `.protected` to anyone with read
+  // access, even when the `/protection` endpoint is admin-only (403/404).
+  if (branchInfo && typeof branchInfo === 'object' && branchInfo.protected === true) {
+    defaultBranchProtected = true;
+  }
   let requiresPullRequest = false;
   let requiredApprovals = 0;
   let enforceAdmins = false;
@@ -128,6 +198,7 @@ export function resolveGitHubAccess({
   repoMeta = null,
   branchProtection = null,
   branchRules = null,
+  branchInfo = null,
   localDefaultBranch = null,
   stackWritable = false,
 } = {}) {
@@ -145,7 +216,7 @@ export function resolveGitHubAccess({
       requiresPullRequest,
       requiredApprovals,
       enforceAdmins,
-    } = parseBranchProtection(branchProtection, branchRules);
+    } = parseBranchProtection(branchProtection, branchRules, branchInfo);
 
     let role = 'reader';
     let roleReason = 'github-read';
@@ -353,9 +424,22 @@ export function resolveAuth(stackPath, opts = {}) {
     }
   }
 
+  if (!signedIn && user.source === 'local') {
+    const gitId = resolveGitIdentity(stackPath, opts.readGitConfig);
+    if (gitId.login || gitId.name) {
+      user = {
+        login: gitId.login || user.login,
+        name: gitId.name || null,
+        avatarUrl: gitId.login ? `https://github.com/${gitId.login}.png?size=96` : null,
+        source: 'git',
+      };
+    }
+  }
+
   let repoMeta = null;
   let branchProtection = null;
   let branchRules = null;
+  let branchInfo = null;
 
   if (hasGithubRemote && signedIn && !offline) {
     const repoRes = runGh(['api', `repos/${repoSlug}`], { env, timeout: 5000 });
@@ -366,34 +450,24 @@ export function resolveAuth(stackPath, opts = {}) {
           repoMeta = parsed;
           const branch = parsed.default_branch ? String(parsed.default_branch) : localDefaultBranch;
           if (branch) {
-            const protRes = runGh(
-              ['api', `repos/${repoSlug}/branches/${encodeURIComponent(branch)}/protection`],
-              { env, timeout: 5000 },
-            );
-            if (protRes.ok && protRes.stdout) {
+            const encoded = encodeURIComponent(branch);
+            const parseJson = (res) => {
+              if (!res.ok || !res.stdout) return null;
               try {
-                branchProtection = JSON.parse(protRes.stdout);
+                return JSON.parse(res.stdout);
               } catch {
-                branchProtection = null;
+                return null;
               }
-            } else {
-              // 404/403 (e.g. org uses Repository Rulesets or caller is non-admin):
-              // probe branch rulesets which are readable by anyone with read access.
-              const rulesRes = runGh(
-                ['api', `repos/${repoSlug}/rules/branches/${encodeURIComponent(branch)}`],
-                { env, timeout: 5000 },
-              );
-              if (rulesRes.ok && rulesRes.stdout) {
-                try {
-                  const parsedRules = JSON.parse(rulesRes.stdout);
-                  if (Array.isArray(parsedRules)) {
-                    branchRules = parsedRules;
-                  }
-                } catch {
-                  branchRules = null;
-                }
-              }
-            }
+            };
+            // 1. Branch summary: `.protected` is readable by non-admins.
+            const info = parseJson(runGh(['api', `repos/${repoSlug}/branches/${encoded}`], { env, timeout: 5000 }));
+            if (info && typeof info === 'object' && !Array.isArray(info)) branchInfo = info;
+            // 2. Classic protection details (admin-only; 403/404 otherwise).
+            const prot = parseJson(runGh(['api', `repos/${repoSlug}/branches/${encoded}/protection`], { env, timeout: 5000 }));
+            if (prot && typeof prot === 'object' && !Array.isArray(prot)) branchProtection = prot;
+            // 3. Rulesets apply alongside classic protection, so always probe them.
+            const rules = parseJson(runGh(['api', `repos/${repoSlug}/rules/branches/${encoded}`], { env, timeout: 5000 }));
+            if (Array.isArray(rules)) branchRules = rules;
           }
         }
       } catch {
@@ -409,6 +483,7 @@ export function resolveAuth(stackPath, opts = {}) {
     repoMeta,
     branchProtection,
     branchRules,
+    branchInfo,
     localDefaultBranch,
     stackWritable,
   });

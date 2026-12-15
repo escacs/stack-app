@@ -1,4 +1,4 @@
-import { getPackageVersion, requireStackPath, resolveStackPath } from './config.mjs';
+import { getPackageVersion, readConfig, requireStackPath, resolveStackPath, updateConfig } from './config.mjs';
 import {
   cleanTags,
   getEntryPath,
@@ -41,7 +41,7 @@ import {
 } from './marketplace.mjs';
 import { t3Inject, t3Register, t3Status, t3SyncWorktrees } from './t3.mjs';
 import { installSkills, skillStatus, uninstallSkills } from './skill.mjs';
-import { createUi } from './ui.mjs';
+import { createUi, sanitizeDeep, sanitizeText } from './ui.mjs';
 
 const VALUE_FLAGS = new Set([
   'stack',
@@ -66,6 +66,7 @@ const VALUE_FLAGS = new Set([
   'tags',
   'status',
   'message',
+  'body',
   'slug',
 ]);
 
@@ -142,7 +143,7 @@ const COMMAND_HELP = {
   repo: 'Usage: stack repo <init <dir> | connect <target> [--dir <path>] | pull | info | curate <source> [--kind <k>] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run] | update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated] | remove-entry <id> | publish [--message <msg>] [--body <text>] [--branch <name>] [--pr] [--draft]> [--json]',
   marketplace: 'Usage: stack marketplace <list | add <name> <url|repo> [--type claude-skills|shadcn|github] | remove <name> | search <query> | install <source> [--to <dir>] [--dry-run]> [--json]',
   t3: 'Usage: stack t3 <status | register [--title <t>] | inject <id> [--thread <id>|--new] [--prompt <text>] [--worktree <ref>] [--branch <name>] [--provider <p>] [--model <m>] [--inline|--workspace] | sync-worktrees> [--project <dir>] [--json]',
-  skill: 'Usage: stack skill <install [--all] [--harness <name>] [--force] | status | uninstall [--harness <name>]> [--json]',
+  skill: 'Usage: stack skill <install [--all] [--harness <name>] [--force] [--quiet] | status | uninstall [--harness <name>]> [--json]',
 };
 
 function formatRootHelp(ui) {
@@ -303,8 +304,11 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatHuman(result, ui = createUi()) {
-  if (!result || typeof result !== 'object') return String(result ?? '');
+export function formatHuman(rawResult, ui = createUi()) {
+  if (!rawResult || typeof rawResult !== 'object') return sanitizeText(rawResult);
+  // Every string in a result may come from an untrusted catalog, marketplace,
+  // or git remote: strip terminal escapes before adding our own styling.
+  const result = sanitizeDeep(rawResult);
 
   switch (result.command) {
     case 'list':
@@ -790,7 +794,11 @@ export function formatHuman(result, ui = createUi()) {
           h.name,
           h.detected ? ui.c.green(`${ui.glyph('ok')} detected`) : ui.c.muted(`${ui.glyph('bullet')} not found`),
           h.installed
-            ? (h.current ? ui.c.green(`${ui.glyph('ok')} installed`) : ui.c.amber(`${ui.glyph('warn')} outdated`))
+            ? (h.current
+              ? ui.c.green(`${ui.glyph('ok')} installed`)
+              : h.modified
+                ? ui.c.cyan(`${ui.glyph('dot')} edited`)
+                : ui.c.amber(`${ui.glyph('warn')} outdated`))
             : ui.c.muted('not installed'),
         ]);
         return [
@@ -806,6 +814,12 @@ export function formatHuman(result, ui = createUi()) {
         }
         for (const x of result.upToDate || []) {
           lines.push(`${ui.c.muted(ui.glyph('bullet'))} Up to date: ${x.name} ${ui.c.muted(`(${x.path})`)}`);
+        }
+        for (const x of result.preserved || []) {
+          lines.push(`${ui.c.amber(ui.glyph('warn'))} Kept your edited ${x.name} skill ${ui.c.muted(`(${x.path})`)}`);
+        }
+        if (result.preserved?.length) {
+          lines.push(ui.hint('Run stack skill install --force to overwrite edited SKILL.md files.'));
         }
         for (const x of result.errors || []) {
           lines.push(`${ui.c.red(ui.glyph('err'))} Error: ${x.name} (${x.error})`);
@@ -1172,8 +1186,11 @@ export async function main(argv, io = {}) {
 
     if (asJson) {
       stdout.write(JSON.stringify(result, null, 2) + '\n');
-    } else {
+    } else if (!(flags.quiet && cmd === 'skill' && !result.errors?.length)) {
       stdout.write(formatHuman(result, ui) + '\n');
+    }
+    if (!asJson && cmd !== 'skill') {
+      maybeShowSkillHint({ env, stderr, ui });
     }
     return 0;
   } catch (err) {
@@ -1182,8 +1199,28 @@ export async function main(argv, io = {}) {
     if (asJson) {
       stdout.write(JSON.stringify({ ok: false, error: msg, code }) + '\n');
     } else {
-      stderr.write(`${ui.c.red(ui.glyph('err'))} Error: ${msg}\n`);
+      stderr.write(`${ui.c.red(ui.glyph('err'))} Error: ${sanitizeText(msg)}\n`);
     }
     return code;
+  }
+}
+
+/**
+ * One-time stderr hint for users whose package manager skipped `postinstall`
+ * (pnpm, bun, `--ignore-scripts`): agent harnesses are present but no stack
+ * SKILL.md is installed. Persisted as `skillHintShown: true` in config.json.
+ */
+export function maybeShowSkillHint({ env = process.env, stderr = process.stderr, ui } = {}) {
+  try {
+    if (env.STACK_NO_AUTO_SKILL === '1' || env.CI === 'true' || env.CI === '1') return false;
+    if (readConfig(env).skillHintShown === true) return false;
+    const st = skillStatus({ env });
+    if (!(st.detectedCount > 0 && st.installedCount === 0)) return false;
+    updateConfig((c) => ({ ...c, skillHintShown: true }), env);
+    const text = `Tip: ${st.detectedCount} agent harness(es) found without the stack skill. Run \`stack skill install\` to add it.`;
+    stderr.write(`${ui ? ui.hint(text) : text}\n`);
+    return true;
+  } catch {
+    return false;
   }
 }

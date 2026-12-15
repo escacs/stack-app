@@ -17,6 +17,29 @@ import { requireCanContribute } from './auth.mjs';
 import { fetchMarketplaceItem, validateItemName } from './marketplace.mjs';
 import { joinInside } from './project.mjs';
 
+/**
+ * Returns `-c user.name=... -c user.email=...` for whichever identity fields
+ * git cannot resolve in `cwd`, so a commit succeeds without mutating config.
+ */
+function gitIdentityArgs(cwd, fallback) {
+  const args = [];
+  const nameRes = runGit(['config', 'user.name'], cwd);
+  if (!nameRes.ok || !nameRes.stdout) args.push('-c', `user.name=${fallback.name}`);
+  const emailRes = runGit(['config', 'user.email'], cwd);
+  if (!emailRes.ok || !emailRes.stdout) args.push('-c', `user.email=${fallback.email}`);
+  return args;
+}
+
+function isGitCheckoutRoot(dir) {
+  const res = runGit(['rev-parse', '--show-toplevel'], dir);
+  if (!res.ok || !res.stdout) return false;
+  try {
+    return fs.realpathSync(res.stdout) === fs.realpathSync(dir);
+  } catch {
+    return false;
+  }
+}
+
 function hasBinary(bin) {
   try {
     execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 3000 });
@@ -60,7 +83,7 @@ const env = { ...process.env, STACK_DIR: process.env.STACK_DIR || stackRoot };
 
 let res = spawnSync('stack-cli', args, { stdio: 'inherit', env });
 if (res.error && res.error.code === 'ENOENT') {
-  res = spawnSync('npx', ['--yes', '@escacs/stack-cli', ...args], { stdio: 'inherit', env });
+  res = spawnSync('npx', ['--yes', '@escacs/stack-cli@0', ...args], { stdio: 'inherit', env });
 }
 if (res.error) {
   console.error(\`Error: failed to invoke @escacs/stack-cli: \${res.error.message}\`);
@@ -166,16 +189,10 @@ stack import skill/starter
       }
     }
     runGit(['add', '-A'], absDir);
-    // Ensure git author exists for initial commit (especially in clean CI / temp HOME)
-    const userRes = runGit(['config', 'user.name'], absDir);
-    if (!userRes.ok || !userRes.stdout) {
-      runGit(['config', 'user.name', 'stack-cli'], absDir);
-    }
-    const emailRes = runGit(['config', 'user.email'], absDir);
-    if (!emailRes.ok || !emailRes.stdout) {
-      runGit(['config', 'user.email', 'stack-cli@local'], absDir);
-    }
-    const commitRes = runGit(['commit', '-m', 'chore: initialize stack repository'], absDir);
+    // Supply a fallback author for this one commit only (clean CI / temp HOME)
+    // instead of writing user.name/user.email into the repo's git config.
+    const identity = gitIdentityArgs(absDir, { name: 'stack-cli', email: 'stack-cli@local' });
+    const commitRes = runGit([...identity, 'commit', '-m', 'chore: initialize stack repository'], absDir);
     if (!commitRes.ok && !commitRes.stdout.includes('nothing to commit')) {
       throw new Error(`git commit failed: ${commitRes.stderr || commitRes.stdout}`);
     }
@@ -241,29 +258,67 @@ export function repoConnect(target, opts = {}) {
   }
 
   // Remote URL or GitHub owner/repo
-  const isOwnerRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(target);
+  if (target.startsWith('-')) {
+    const err = new Error(`Invalid repository target: ${JSON.stringify(target)}`);
+    err.exitCode = 2;
+    throw err;
+  }
+  const isOwnerRepo = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\/[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(target)
+    && !target.split('/').some((seg) => seg === '.' || seg === '..');
   const cloneUrl = isOwnerRepo ? `https://github.com/${target}.git` : target;
-  const repoSlug = isOwnerRepo
-    ? target.split('/')[1]
-    : path.basename(target.replace(/\.git$/, '').replace(/\/+$/, '')) || 'stack';
+  const rawSlug = isOwnerRepo
+    ? target.split('/')[1].replace(/\.git$/, '')
+    : path.basename(target.replace(/\/+$/, '').replace(/\.git$/, '').replace(/^.*:/, ''));
+  // Never let a crafted URL basename ("..", ".") steer the clone outside ~/stacks.
+  const repoSlug = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(rawSlug || '') ? rawSlug : 'stack';
 
   const destDir = opts.dir
     ? path.resolve(expandHome(opts.dir, env))
     : path.join(getHomeDir(env), repoSlug === 'stack' ? 'stack' : path.join('stacks', repoSlug));
 
   let cloned = false;
-  if (!fs.existsSync(destDir)) {
+  const destExists = fs.existsSync(destDir);
+  const destEmpty = destExists && fs.statSync(destDir).isDirectory() && fs.readdirSync(destDir).length === 0;
+
+  if (destExists && !destEmpty) {
+    // Reuse an existing checkout only if it really is a git or stack checkout.
+    if (!fs.statSync(destDir).isDirectory()) {
+      throw new Error(`Destination exists and is not a directory: ${destDir}`);
+    }
+    if (!isGitCheckoutRoot(destDir) && !isStackRepo(destDir)) {
+      throw new Error(
+        `Destination ${destDir} already exists but is not a git or stack checkout. Pass --dir <path> to clone elsewhere.`,
+      );
+    }
+  } else {
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
-    if (isOwnerRepo && hasBinary('gh')) {
-      execFileSync('gh', ['repo', 'clone', target, destDir], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 60000,
-      });
-    } else {
-      execFileSync('git', ['clone', cloneUrl, destDir], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 60000,
-      });
+    try {
+      if (isOwnerRepo && hasBinary('gh')) {
+        execFileSync('gh', ['repo', 'clone', target, destDir], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 60000,
+        });
+      } else {
+        execFileSync('git', ['clone', '--', cloneUrl, destDir], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 60000,
+        });
+      }
+    } catch (err) {
+      // Remove whatever a failed/partial clone left behind.
+      try {
+        if (destEmpty) {
+          for (const name of fs.readdirSync(destDir)) {
+            fs.rmSync(path.join(destDir, name), { recursive: true, force: true });
+          }
+        } else {
+          fs.rmSync(destDir, { recursive: true, force: true });
+        }
+      } catch {
+        // best effort
+      }
+      const detail = (err.stderr || err.message || '').toString().trim();
+      throw new Error(`Failed to clone ${cloneUrl}: ${detail}`);
     }
     cloned = true;
   }
@@ -428,6 +483,15 @@ export function validateBranchName(name) {
   if (b.endsWith('/') || b.endsWith('.') || b.endsWith('.lock')) throw bad();
   if (b.includes('..') || b.includes('//') || b.includes('/.') || b === 'HEAD') throw bad();
   return b;
+}
+
+function pushFailedError(pushRes, commit, branch) {
+  const detail = (pushRes.stderr || pushRes.stdout || 'unknown error').trim();
+  const err = new Error(
+    `git push failed: ${detail}\nCommit ${String(commit).slice(0, 7)} is saved locally on ${branch}; fix the remote and run \`git push\` or \`stack repo publish\` again.`,
+  );
+  err.exitCode = 1;
+  return err;
 }
 
 function safeSlug(str) {
@@ -722,21 +786,17 @@ export function repoPublish(stackPath, opts = {}) {
     }
   }
 
-  const userRes = runGit(['config', 'user.name'], stackPath);
-  if (!userRes.ok || !userRes.stdout) {
-    runGit(['config', 'user.name', auth.user.login || 'stack-cli'], stackPath);
-  }
-  const emailRes = runGit(['config', 'user.email'], stackPath);
-  if (!emailRes.ok || !emailRes.stdout) {
-    runGit(['config', 'user.email', `${auth.user.login || 'stack-cli'}@local`], stackPath);
-  }
+  const identity = gitIdentityArgs(stackPath, {
+    name: auth.user.login || 'stack-cli',
+    email: `${auth.user.login || 'stack-cli'}@local`,
+  });
 
   const addRes = runGit(['add', '-A'], stackPath);
   if (!addRes.ok) {
     throw new Error(`git add failed: ${addRes.stderr || addRes.stdout}`);
   }
 
-  const commitRes = runGit(['-c', 'commit.gpgsign=false', 'commit', '-m', message], stackPath);
+  const commitRes = runGit([...identity, '-c', 'commit.gpgsign=false', 'commit', '-m', message], stackPath);
   if (!commitRes.ok) {
     throw new Error(`git commit failed: ${commitRes.stderr || commitRes.stdout}`);
   }
@@ -760,42 +820,43 @@ export function repoPublish(stackPath, opts = {}) {
   if (usePr) {
     if (auth.remote && !auth.offline && workflow !== 'fork-pr') {
       const pushRes = runGit(['push', '-u', 'origin', branch], stackPath, { timeout: 60000 });
-      if (pushRes.ok) {
-        pushed = true;
-        if (hasBinary('gh') && auth.ghSignedIn) {
-          // Check if an open PR already exists for this branch (streamlined update instead of duplicate PR)
+      if (!pushRes.ok) {
+        throw pushFailedError(pushRes, commit, branch);
+      }
+      pushed = true;
+      if (hasBinary('gh') && auth.ghSignedIn) {
+        // Check if an open PR already exists for this branch (streamlined update instead of duplicate PR)
+        try {
+          const existingRaw = execFileSync('gh', ['pr', 'view', branch, '--json', 'url,number,state'], {
+            cwd: stackPath,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 15000,
+            env,
+          }).trim();
+          const existing = JSON.parse(existingRaw);
+          if (existing && existing.state === 'OPEN' && existing.url) {
+            prUrl = existing.url;
+            prNumber = typeof existing.number === 'number' ? existing.number : null;
+            updatedExistingPr = true;
+          }
+        } catch {
+          // No existing PR for this branch; create one below
+        }
+
+        if (!prUrl) {
           try {
-            const existingRaw = execFileSync('gh', ['pr', 'view', branch, '--json', 'url,number,state'], {
+            prUrl = execFileSync('gh', prArgs, {
               cwd: stackPath,
               encoding: 'utf8',
               stdio: ['ignore', 'pipe', 'pipe'],
-              timeout: 15000,
+              timeout: 30000,
               env,
             }).trim();
-            const existing = JSON.parse(existingRaw);
-            if (existing && existing.state === 'OPEN' && existing.url) {
-              prUrl = existing.url;
-              prNumber = typeof existing.number === 'number' ? existing.number : null;
-              updatedExistingPr = true;
-            }
+            const numMatch = prUrl.match(/\/pull\/(\d+)/);
+            if (numMatch) prNumber = Number(numMatch[1]);
           } catch {
-            // No existing PR for this branch; create one below
-          }
-
-          if (!prUrl) {
-            try {
-              prUrl = execFileSync('gh', prArgs, {
-                cwd: stackPath,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'pipe'],
-                timeout: 30000,
-                env,
-              }).trim();
-              const numMatch = prUrl.match(/\/pull\/(\d+)/);
-              if (numMatch) prNumber = Number(numMatch[1]);
-            } catch {
-              // Fall back to printing prCommand
-            }
+            // Fall back to printing prCommand
           }
         }
       }
@@ -821,7 +882,10 @@ export function repoPublish(stackPath, opts = {}) {
 
   if (auth.remote && !auth.offline) {
     const pushRes = runGit(['push'], stackPath, { timeout: 60000 });
-    pushed = pushRes.ok;
+    if (!pushRes.ok) {
+      throw pushFailedError(pushRes, commit, branch);
+    }
+    pushed = true;
   }
 
   return {

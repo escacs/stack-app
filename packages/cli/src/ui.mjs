@@ -1,5 +1,46 @@
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 
+// OSC (`ESC ] ... BEL` or `ESC ] ... ESC \`), plus DCS/SOS/PM/APC strings which
+// share the same string-terminator framing. Unterminated sequences run to end.
+const ESC_STRING_RE = /\x1b[\]PX^_][\s\S]*?(?:\x07|\x1b\\|$)/g;
+// CSI: `ESC [` params, intermediates, final byte.
+const CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]?/g;
+// Other two-byte escapes (`ESC c`, `ESC 7`, `ESC (B`, ...), then any bare ESC.
+const ESC_OTHER_RE = /\x1b(?:[ -/]*[0-~])?/g;
+// Remaining C0 controls except TAB and LF, DEL, and C1 controls (incl. 8-bit CSI/OSC).
+const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+
+/**
+ * Remove terminal escape sequences (ANSI/CSI/OSC/DCS) and C0/C1 control
+ * characters from untrusted text before it is printed to a terminal. Keeps
+ * TAB and LF. Use this on catalog/marketplace titles, summaries, descriptions,
+ * tags, and remote names so a hostile entry cannot retitle the terminal, write
+ * to the clipboard (OSC 52), or forge hyperlinks (OSC 8).
+ */
+export function sanitizeText(str) {
+  if (str === undefined || str === null) return '';
+  return String(str)
+    .replace(ESC_STRING_RE, '')
+    .replace(CSI_RE, '')
+    .replace(ESC_OTHER_RE, '')
+    .replace(CONTROL_RE, '');
+}
+
+/**
+ * Deep-copy a JSON-like value with every string passed through `sanitizeText`.
+ * Used on command results before human rendering (never for `--json`).
+ */
+export function sanitizeDeep(value, depth = 0) {
+  if (typeof value === 'string') return sanitizeText(value);
+  if (value === null || typeof value !== 'object' || depth > 32) return value;
+  if (Array.isArray(value)) return value.map((v) => sanitizeDeep(v, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = sanitizeDeep(v, depth + 1);
+  }
+  return out;
+}
+
 export function stripAnsi(str) {
   return String(str ?? '').replace(ANSI_RE, '');
 }

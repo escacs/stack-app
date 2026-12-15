@@ -61,6 +61,9 @@ export function marketplaceAdd(name, urlOrRepo, opts = {}) {
   if (!name || !urlOrRepo) {
     throw new Error('Usage: stack marketplace add <name> <url-or-repo> [--type claude-skills|shadcn|github]');
   }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(String(urlOrRepo)) && !/^https?:\/\/github\.com\//i.test(String(urlOrRepo))) {
+    assertSecureUrl(urlOrRepo);
+  }
   const type = inferMarketplaceType(urlOrRepo, opts.type);
   const entry = { name, source: urlOrRepo, type };
   const next = updateConfig((cfg) => {
@@ -263,37 +266,116 @@ export function parseShadcnItemJson(json) {
   };
 }
 
-async function defaultFetchText(url, fetchImpl) {
-  const fn = fetchImpl || globalThis.fetch;
+export const FETCH_TIMEOUT_MS = 15000;
+export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const GITHUB_TOKEN_HOSTS = new Set(['api.github.com', 'raw.githubusercontent.com']);
+
+/**
+ * Only `https://` URLs may be fetched. Plain `http://` is allowed solely for
+ * loopback hosts (local registries and tests).
+ */
+export function assertSecureUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    throw new Error(`Invalid URL: ${url}`);
+  }
+  if (parsed.protocol === 'https:') return parsed;
+  if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)) return parsed;
+  const err = new Error(`Refusing insecure URL ${parsed.origin}: only https:// is allowed (http:// only for localhost).`);
+  err.insecureUrl = true;
+  err.exitCode = 2;
+  throw err;
+}
+
+function githubToken(env) {
+  const t = (env && (env.GITHUB_TOKEN || env.GH_TOKEN)) || '';
+  return String(t).trim() || null;
+}
+
+async function readBodyCapped(res, url, maxBytes) {
+  const lenHeader = typeof res.headers?.get === 'function' ? res.headers.get('content-length') : null;
+  if (lenHeader && Number(lenHeader) > maxBytes) {
+    throw new Error(`Response from ${url} exceeds ${maxBytes} bytes`);
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        throw new Error(`Response from ${url} exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new Error(`Response from ${url} exceeds ${maxBytes} bytes`);
+  }
+  return text;
+}
+
+/**
+ * `net` is `{ fetchImpl?, env? }`. Enforces https, a 15 s timeout, a 10 MB
+ * body cap, and sends `GITHUB_TOKEN` (or `GH_TOKEN`) only to GitHub hosts.
+ */
+async function defaultFetchText(url, net = {}) {
+  const fn = net.fetchImpl || globalThis.fetch;
   if (typeof fn !== 'function') {
     throw new Error('Global fetch is not available in this Node runtime.');
   }
+  const parsed = assertSecureUrl(url);
+  const headers = {
+    'User-Agent': 'escacs-stack-cli',
+    Accept: 'application/json, text/plain, */*',
+  };
+  const token = githubToken(net.env || process.env);
+  if (token && parsed.protocol === 'https:' && GITHUB_TOKEN_HOSTS.has(parsed.hostname)) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   const res = await fn(url, {
-    headers: {
-      'User-Agent': 'escacs-stack-cli',
-      Accept: 'application/json, text/plain, */*',
-    },
+    headers,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(net.timeoutMs || FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }
-  return await res.text();
+  if (res.url && res.url !== url) {
+    // A redirect must not downgrade to plain http.
+    assertSecureUrl(res.url);
+  }
+  return await readBodyCapped(res, url, net.maxBytes || MAX_RESPONSE_BYTES);
 }
 
-async function fetchJsonSafe(url, fetchImpl) {
+async function fetchJsonSafe(url, net) {
   try {
-    const text = await defaultFetchText(url, fetchImpl);
+    const text = await defaultFetchText(url, net);
     return JSON.parse(text);
-  } catch {
+  } catch (err) {
+    if (err && err.insecureUrl) throw err;
     return null;
   }
 }
 
-async function fetchGitHubTreeCached(repo, fetchImpl, cache) {
+async function fetchGitHubTreeCached(repo, net, cache) {
   if (cache.has(repo)) return cache.get(repo);
   for (const branch of ['main', 'master']) {
     const treeUrl = `https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`;
-    const treeJson = await fetchJsonSafe(treeUrl, fetchImpl);
+    const treeJson = await fetchJsonSafe(treeUrl, net);
     if (treeJson && Array.isArray(treeJson.tree)) {
       cache.set(repo, treeJson.tree);
       return treeJson.tree;
@@ -303,7 +385,7 @@ async function fetchGitHubTreeCached(repo, fetchImpl, cache) {
   return null;
 }
 
-async function expandClaudeMarketplaceItems(rawItems, fetchImpl) {
+async function expandClaudeMarketplaceItems(rawItems, net) {
   const treeCache = new Map();
   const expanded = [];
 
@@ -320,7 +402,7 @@ async function expandClaudeMarketplaceItems(rawItems, fetchImpl) {
       continue;
     }
 
-    const tree = await fetchGitHubTreeCached(cleanItem.source, fetchImpl, treeCache);
+    const tree = await fetchGitHubTreeCached(cleanItem.source, net, treeCache);
     if (!tree) {
       expanded.push(cleanItem);
       continue;
@@ -378,14 +460,14 @@ async function expandClaudeMarketplaceItems(rawItems, fetchImpl) {
 }
 
 export async function fetchMarketplaceCatalog(marketplace, opts = {}) {
-  const fetchImpl = opts.fetchImpl;
+  const net = { fetchImpl: opts.fetchImpl, env: opts.env || process.env };
   const source = String(marketplace.source || '').trim();
   const type = marketplace.type || inferMarketplaceType(source);
 
   if (type === 'shadcn') {
     const cleanBase = source.replace(/\/+$/, '');
     const registryUrl = cleanBase.endsWith('.json') ? cleanBase : `${cleanBase}/registry.json`;
-    const json = await fetchJsonSafe(registryUrl, fetchImpl);
+    const json = await fetchJsonSafe(registryUrl, net);
     if (!json) {
       throw new Error(`Could not fetch shadcn registry from ${registryUrl}`);
     }
@@ -399,15 +481,15 @@ export async function fetchMarketplaceCatalog(marketplace, opts = {}) {
     // 1. Try .claude-plugin/marketplace.json on main / master
     for (const branch of ['main', 'master']) {
       const mUrl = `https://raw.githubusercontent.com/${repo}/${branch}/.claude-plugin/marketplace.json`;
-      const mJson = await fetchJsonSafe(mUrl, fetchImpl);
+      const mJson = await fetchJsonSafe(mUrl, net);
       if (mJson) {
-        return await expandClaudeMarketplaceItems(parseClaudeMarketplaceJson(mJson, repo), fetchImpl);
+        return await expandClaudeMarketplaceItems(parseClaudeMarketplaceJson(mJson, repo), net);
       }
     }
     // 2. Fallback to GitHub tree API for skills/*/SKILL.md
     for (const branch of ['main', 'master']) {
       const treeUrl = `https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`;
-      const treeJson = await fetchJsonSafe(treeUrl, fetchImpl);
+      const treeJson = await fetchJsonSafe(treeUrl, net);
       if (treeJson && Array.isArray(treeJson.tree)) {
         return parseGitHubSkillsTree(treeJson.tree, repo);
       }
@@ -416,10 +498,10 @@ export async function fetchMarketplaceCatalog(marketplace, opts = {}) {
   }
 
   // Direct JSON URL
-  const direct = await fetchJsonSafe(source, fetchImpl);
+  const direct = await fetchJsonSafe(source, net);
   if (direct) {
     if (Array.isArray(direct.plugins)) {
-      return await expandClaudeMarketplaceItems(parseClaudeMarketplaceJson(direct, source), fetchImpl);
+      return await expandClaudeMarketplaceItems(parseClaudeMarketplaceJson(direct, source), net);
     }
     if (Array.isArray(direct.items)) return parseShadcnRegistryJson(direct, source);
   }
@@ -468,7 +550,7 @@ export async function fetchMarketplaceItem(source, opts = {}) {
   if (!source) {
     throw new Error('Marketplace source is required.');
   }
-  const fetchImpl = opts.fetchImpl;
+  const net = { fetchImpl: opts.fetchImpl, env: opts.env || process.env };
   const cfg = readConfig(opts.env || process.env);
 
   let resolvedKind = 'skill';
@@ -495,7 +577,7 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       const base = market.source.replace(/\/+$/, '').replace(/\/registry\.json$/, '');
       const cleanItemName = validateItemName(itemName.replace(/\.json$/, ''), 'shadcn item name');
       const itemUrl = `${base}/${cleanItemName}.json`;
-      const raw = JSON.parse(await defaultFetchText(itemUrl, fetchImpl));
+      const raw = JSON.parse(await defaultFetchText(itemUrl, net));
       const parsed = parseShadcnItemJson(raw);
       resolvedKind = 'component';
       entryName = parsed.name;
@@ -518,7 +600,7 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       }
       validateItemName(found.name, 'skill name');
       const repo = found.source;
-      const skillText = await fetchGitHubSkillMd(repo, found.repoPath, fetchImpl, { skillName: found.name });
+      const skillText = await fetchGitHubSkillMd(repo, found.repoPath, net, { skillName: found.name });
       const fm = parseFrontmatter(skillText).data;
       if (fm.name !== undefined && fm.name !== '') {
         validateItemName(String(fm.name), 'SKILL.md frontmatter name');
@@ -533,7 +615,7 @@ export async function fetchMarketplaceItem(source, opts = {}) {
     }
   } else if (source.startsWith('http://') || source.startsWith('https://')) {
     // Case 2: Direct URL (either shadcn JSON or raw SKILL.md)
-    const text = await defaultFetchText(source, fetchImpl);
+    const text = await defaultFetchText(source, net);
     if (source.endsWith('.json')) {
       const parsed = parseShadcnItemJson(JSON.parse(text));
       resolvedKind = 'component';
@@ -578,7 +660,7 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       throw new Error(`Specify a skill name, e.g. \`${repo}/<skill-name>\` or add it via \`stack marketplace add\`.`);
     }
     entryName = validateItemName(path.posix.basename(skillName), 'skill name');
-    const skillText = await fetchGitHubSkillMd(repo, `skills/${skillName}`, fetchImpl, { skillName: entryName });
+    const skillText = await fetchGitHubSkillMd(repo, `skills/${skillName}`, net, { skillName: entryName });
     const fm = parseFrontmatter(skillText).data;
     if (fm.name !== undefined && fm.name !== '') {
       validateItemName(String(fm.name), 'SKILL.md frontmatter name');
@@ -708,7 +790,7 @@ export async function marketplaceInstall(source, opts = {}) {
   };
 }
 
-async function fetchGitHubSkillMd(repo, repoPath, fetchImpl, opts = {}) {
+async function fetchGitHubSkillMd(repo, repoPath, net, opts = {}) {
   const cleanRel = String(repoPath || '').replace(/^\/+|\/+$/g, '');
   const skillName = opts.skillName || '';
   const candidates = [];
@@ -728,7 +810,7 @@ async function fetchGitHubSkillMd(repo, repoPath, fetchImpl, opts = {}) {
     for (const rel of uniqueCandidates) {
       const url = `https://raw.githubusercontent.com/${repo}/${branch}/${rel}`;
       try {
-        return await defaultFetchText(url, fetchImpl);
+        return await defaultFetchText(url, net);
       } catch {
         // try next
       }

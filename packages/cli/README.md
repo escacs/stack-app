@@ -7,18 +7,38 @@ Standalone, zero-dependency pure Node.js CLI for managing reusable skills, compo
 
 ## Installation
 
-```bash
-npm install -g @escacs/stack-cli
-```
+| Channel | Command | Commands installed |
+| --- | --- | --- |
+| npm | `npm install -g @escacs/stack-cli` | `stack`, `stack-cli` |
+| npx (no install) | `npx @escacs/stack-cli@0 list` | none |
+| pnpm | `pnpm add -g @escacs/stack-cli` | `stack`, `stack-cli` |
+| yarn (v1) | `yarn global add @escacs/stack-cli` | `stack`, `stack-cli` |
+| bun | `bun add -g @escacs/stack-cli` | `stack`, `stack-cli` |
+| bunx (no install) | `bunx @escacs/stack-cli list` | none |
+| curl \| sh | `curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh \| sh` | `stack-cli`, plus `stack` if free |
+| Homebrew | `brew install --formula ./Formula/stack-cli.rb` (from a stack-app checkout) | `stack-cli` |
 
-On install, `postinstall` automatically installs the bundled `stack` `SKILL.md` into detected agent harnesses (Claude Code, Universal Agents, Codex, Cursor, OpenCode, Antigravity/Gemini, Windsurf).
+All channels need Node.js 22 or newer; `stack` exits with an error on older versions.
 
-To opt out of automatic `postinstall` skill installation, set `STACK_NO_AUTO_SKILL=1`:
+`install.sh` checks Node, downloads the release tarball from GitHub Releases, verifies its SHA-256, installs into `${STACK_INSTALL_DIR:-~/.local/share/stack-cli}`, and links `~/.local/bin/stack-cli`. It links `~/.local/bin/stack` only when no other `stack` (such as Haskell Stack) is already there or on `PATH`. If the release asset is missing it falls back to `npm install -g`.
+
+If Haskell's `stack` is already on your `PATH`, use `stack-cli`; every command works the same.
+
+### Agent skill (`SKILL.md`)
+
+`npm install -g` runs a `postinstall` hook that copies the bundled `stack` `SKILL.md` into detected agent harnesses (Claude Code, Universal Agents, Codex, Cursor, OpenCode, Antigravity/Gemini, Windsurf). The hook only runs for global installs, and it skips CI (`CI=true` or `CI=1`), root or `sudo` installs, and `STACK_NO_AUTO_SKILL=1`:
+
 ```bash
 STACK_NO_AUTO_SKILL=1 npm install -g @escacs/stack-cli
 ```
 
-If Haskell's `stack` binary is already on your `PATH`, use the `stack-cli` alias or `npx @escacs/stack-cli`.
+pnpm, bun, yarn, and `--ignore-scripts` installs skip `postinstall`, so run this once yourself (the CLI also prints a one-time hint):
+
+```bash
+stack skill install
+```
+
+The installer never overwrites a `SKILL.md` you edited. It records the hash it wrote in `.stack-skill-hash` next to the file and only upgrades untouched copies. `stack skill install --force` replaces edited copies.
 
 ## Quick Start
 
@@ -78,10 +98,17 @@ stack t3 sync-worktrees
 ### Agent Skill Auto-Discovery
 ```bash
 stack skill status
-stack skill install          # Installs into all detected harnesses
+stack skill install          # Installs into all detected harnesses (keeps edited copies)
+stack skill install --force  # Also overwrites edited SKILL.md files
 stack skill install --all    # Also ensures ~/.agents and ~/.claude
 stack skill uninstall
 ```
+
+## Network & Terminal Safety
+
+- Marketplace fetches use `https://` only (plain `http://` is allowed for `localhost` / `127.0.0.1`), time out after 15 s, and stop at 10 MB.
+- `GITHUB_TOKEN` (or `GH_TOKEN`) is sent as a bearer token to `api.github.com` and `raw.githubusercontent.com` only, which raises GitHub rate limits and allows private repos.
+- Human output strips terminal escape sequences and control characters from catalog, marketplace, and git data. `--json` output is unchanged.
 
 ## Machine-Readable Output
 
