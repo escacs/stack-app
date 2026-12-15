@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/escacs/stack-app/security/advisories/new
+    about: Report security problems privately. Never in a public issue.
+  - name: Contributing guide
+    url: https://github.com/escacs/stack-app/blob/main/CONTRIBUTING.md
+    about: Setup, checks and what a good pull request looks like.
+  - name: Usage guide
+    url: https://github.com/escacs/stack-app/blob/main/docs/USAGE.md
+    about: Screens, keys and troubleshooting. Many questions are answered here.

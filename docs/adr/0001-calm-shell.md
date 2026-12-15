@@ -1,7 +1,7 @@
 # ADR 0001: Calm shell, one header, list + details pane
 
-Status: accepted. Implements docs/UX_REWORK_SPEC.md §3, §4.1, §4.2, §4.5, §4.6, plus a
-Marketplaces destination. Browse is reworked separately (§4.3).
+Status: accepted, shipped in v0.4.0. Covers the shell, Home, Project, Repo, Settings and the
+Marketplaces destination. Browse uses the same panes and tokens.
 
 ## Decision
 
@@ -14,6 +14,12 @@ Marketplaces destination. Browse is reworked separately (§4.3).
 - Surfaces: `--ground` behind everything, `--panel` panes one tone step up, `--raised`
   only for menus, popovers and dialogs. Three text sizes, three radii. Colour only on
   state words and dots.
+- One boundary is a tone step or a hairline, never both. Panes and cards have no outer
+  border in either theme (`--panel-edge-line: none`); the step from `--ground` to
+  `--panel` is the edge. Hairlines (`--line`) only divide rows and headers inside a pane.
+  Focus rings and form fields keep their boundaries. Raised surfaces keep their shadow.
+- Tokens live in `src/styles/stack-alabaster/tokens.css` (light) and `tokens-dark.css`;
+  the shell and screens are styled in `src/styles/calm.css`, loaded after `app.css`.
 - Every action has one home: group actions on their group header (Update all N,
   Restore N files), object actions in the details pane header, project actions in the
   Imports pane ⋯, Branch / Pull / PR in the Repo pane header, permissions in the role
@@ -40,5 +46,5 @@ Do not reintroduce a context sidebar or a second home for an action listed above
 ## Transitional
 
 Browse keeps a quiet kind rail (`views/BrowseKinds.tsx`) until its pane header grows
-the Kind menu. Dead CSS from the removed views still sits in `app.css`; the purge
-slice (spec §8, PR 9) deletes it once the Browse rework lands.
+the Kind menu. Dead CSS from the removed views still sits in `app.css` and can be deleted
+in small, reviewed slices.

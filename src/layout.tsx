@@ -1,5 +1,5 @@
 // Calm layout primitives shared by every working screen (see
-// docs/UX_REWORK_SPEC.md §3.5). A screen is one or two panes on the window
+// docs/adr/0001-calm-shell.md). A screen is one or two panes on the window
 // ground: a list `Pane` and, on demand, a `DetailsPane` beside it. A pane owns
 // one 48px header row, an optional single notice strip, and its own scroll.
 // Lists are `SectionHeader` groups of fixed-slot `ListRow`s. Nothing here

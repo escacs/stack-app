@@ -1,0 +1,4 @@
+# Default reviewers for every path. Last matching line wins.
+# Add a user or team per path as area owners join.
+
+* @escacs

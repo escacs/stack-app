@@ -1,5 +1,5 @@
 // The Stack repo catalog as clearly divided kind sections, and the Changes
-// file list grouped by entry (docs/UX_REWORK_SPEC.md §4.5). Pure.
+// file list grouped by entry (docs/adr/0001-calm-shell.md). Pure.
 import { entryDirForFile, entryDirOf } from './repoChanges';
 
 type EntryLike = { id: string; kind: string; name?: string; summary?: string; tags?: string[]; status?: string; doc?: string };

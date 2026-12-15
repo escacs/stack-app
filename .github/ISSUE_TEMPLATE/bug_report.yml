@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in the app or the CLI does the wrong thing, breaks or crashes
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please search open issues first. Security problems go through [SECURITY.md](https://github.com/escacs/stack-app/blob/main/SECURITY.md), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: One or two sentences. Paste the exact error text if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The steps from a fresh start, the screen you were on and the entry or project involved.
+      placeholder: |
+        1. Open Browse
+        2. Select skills/file-pr and press i
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where
+      options:
+        - Desktop app
+        - stack CLI (@escacs/stack-cli)
+        - Installer or updater
+        - Docs
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux (AppImage)
+        - Linux (.deb / .rpm)
+        - Linux (built from source)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings › General in the app, or `stack --version`.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS version and Node version
+      placeholder: "Ubuntu 24.04, Node 22.12"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Screenshots help a lot for screen bugs. Remove tokens, hostnames and private paths before you paste.

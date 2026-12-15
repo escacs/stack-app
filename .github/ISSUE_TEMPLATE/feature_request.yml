@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest an improvement to the app or the CLI
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What you would like
+      description: What a person can see or do when this is done.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Home
+        - Project
+        - Browse
+        - Marketplaces
+        - Repo
+        - Settings and remote hosts
+        - T3 Code integration
+        - stack CLI
+        - Installers and updates
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use now, or other ways this could work.
+  - type: checkboxes
+    id: calm
+    attributes:
+      label: Calm shell
+      options:
+        - label: I read docs/adr/0001-calm-shell.md, and this does not bring back anything it lists as removed.

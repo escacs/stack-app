@@ -1,5 +1,5 @@
 // The Project imports list, grouped by what each row needs from you (see
-// docs/UX_REWORK_SPEC.md §4.2). Pure: no DOM, no bridge. A row whose facts
+// docs/adr/0001-calm-shell.md). Pure: no DOM, no bridge. A row whose facts
 // overlap lands once, in its most urgent group, and its state text names
 // every fact ("2 missing · 1 upstream").
 import { editedOf, missingOf, type StatusRow } from './parse';
