@@ -67,7 +67,7 @@ describe('repo + catalog + project lifecycle', () => {
       );
       fs.writeFileSync(path.join(compDir, 'Badge.tsx'), 'export const Badge = () => "v1";\n');
       execFileSync('git', ['add', '-A'], { cwd: stackDir });
-      execFileSync('git', ['commit', '-m', 'add badge component'], { cwd: stackDir });
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'add badge component'], { cwd: stackDir });
       const v1Commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: stackDir, encoding: 'utf8' }).trim();
 
       // 2. repo info & connect
@@ -127,7 +127,7 @@ describe('repo + catalog + project lifecycle', () => {
       // 8. upstream update -> status update-available -> update
       fs.writeFileSync(path.join(compDir, 'Badge.tsx'), 'export const Badge = () => "v2";\n');
       execFileSync('git', ['add', '-A'], { cwd: stackDir });
-      execFileSync('git', ['commit', '-m', 'update badge to v2'], { cwd: stackDir });
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'update badge to v2'], { cwd: stackDir });
 
       st = statusProject(stackDir, projectDir);
       assert.equal(st.rows.find((r) => r.id === 'component/badge').state, 'update-available');
