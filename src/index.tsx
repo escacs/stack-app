@@ -7,7 +7,6 @@ import './styles/stack-alabaster/tokens.css';
 import './styles/stack-alabaster/tokens-dark.css';
 import './styles/stack-alabaster/button.css';
 import './styles/stack-alabaster/icon-button.css';
-import './styles/stack-alabaster/badge.css';
 import './styles/stack-alabaster/kbd.css';
 import './styles/stack-alabaster/nav-item.css';
 import './styles/stack-alabaster/split-pill.css';

@@ -26,7 +26,7 @@ import { openPalette } from '../overlays';
 import { parseBinding, shortcuts } from '../shortcuts';
 import { t3Info, worktreeLabel } from '../t3';
 import { theme, toggleTheme } from '../theme';
-import { Badge, SegmentedNav } from '../ui';
+import { SegmentedNav } from '../ui';
 import { Keys } from './Palette';
 import { canManageRepo, roleLabel } from './Home';
 
@@ -134,9 +134,9 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
         </span>
       </Show>
       <Show when={node()?.ok === false}>
-        <Badge tone="error" title={node()?.error ?? 'node missing'}>
+        <span class="topbar-warn" title={node()?.error ?? 'node missing'}>
           node missing
-        </Badge>
+        </span>
       </Show>
       <Show when={inProjectContext() && currentWorktree()}>
         {(wt) => (

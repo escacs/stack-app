@@ -16,7 +16,7 @@ import {
   type MarketplaceItemKind,
 } from '../marketplace';
 import { href } from '../router';
-import { Alert, Badge, Button, LinkButton } from '../ui';
+import { Alert, Button, LinkButton } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
@@ -189,8 +189,7 @@ export function MarketplaceView(props: {
                   <div class="mktrow__head">
                     <Icon name={item.kind === 'skill' ? 'terminal' : 'layers'} size={14} />
                     <span class="mktrow__title">{item.title}</span>
-                    <Badge tone={item.kind === 'skill' ? 'info' : 'neutral'}>{item.kind}</Badge>
-                    <Badge tone="neutral">{item.sourceName}</Badge>
+                    <span class="dimtxt">{item.kind} · {item.sourceName}</span>
                     <Show when={item.version}>
                       <span class="dimtxt mono">v{item.version}</span>
                     </Show>

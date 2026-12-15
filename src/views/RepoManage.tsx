@@ -25,7 +25,7 @@ import {
 } from '../marketplace';
 import { visibleTags } from '../tags';
 import { href } from '../router';
-import { Alert, Badge, Button, CliErr, LinkButton } from '../ui';
+import { Alert, Button, CliErr, LinkButton } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
@@ -34,9 +34,7 @@ import {
   canManageRepo,
   resolveWorkflow,
   roleLabel,
-  roleTone,
   workflowLabel,
-  workflowTone,
   type RepoWorkflow,
 } from './Home';
 
@@ -76,14 +74,6 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
             </Show>
           </div>
         </div>
-        <Show when={auth()}>
-          {(a) => (
-            <div class="repo-manage__badges">
-              <Badge tone={roleTone(a().role)} size="xs">{roleLabel(a().role)}</Badge>
-              <Badge tone={workflowTone(workflow())} size="xs">{workflowLabel(workflow())}</Badge>
-            </div>
-          )}
-        </Show>
       </header>
 
       <Show when={auth() && (workflow() === 'read-only' || !canContribute())}>
@@ -287,11 +277,11 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
                   >
                     <div class="repo-entry-row__top">
                       <span class="repo-entry-row__name">{e.name ?? e.id}</span>
-                      <Badge tone="neutral" size="xs">{e.kind}</Badge>
+                      <span class="repo-entry-row__meta">{e.kind}</span>
                       <Show when={e.status && e.status !== 'active' && e.status !== 'stable'}>
-                        <Badge tone={e.status === 'deprecated' ? 'error' : 'warning'} size="xs">
-                          {e.status}
-                        </Badge>
+                        <span class="repo-entry-row__status" data-status={e.status}>
+                          · {e.status}
+                        </span>
                       </Show>
                     </div>
                     <Show when={e.summary}>
@@ -325,7 +315,7 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
                     <h2 class="repo-editor-form__title">{entry().name ?? entry().id}</h2>
                     <span class="mono dimtxt">{entry().id}</span>
                   </div>
-                  <Badge tone="neutral">{entry().kind}</Badge>
+                  <span class="dimtxt">{entry().kind}</span>
                 </div>
 
                 <label class="repo-field">
@@ -628,8 +618,7 @@ function RepoMarketplacesTab(props: { scenario: string; canContribute: boolean; 
                   <div class="mktrow__head">
                     <Icon name={item.kind === 'skill' ? 'terminal' : 'layers'} size={14} />
                     <span class="mktrow__title">{item.title}</span>
-                    <Badge tone={item.kind === 'skill' ? 'info' : 'neutral'} size="xs">{item.kind}</Badge>
-                    <Badge tone="neutral" size="xs">{item.sourceName}</Badge>
+                    <span class="dimtxt">{item.kind} · {item.sourceName}</span>
                   </div>
                   <Show when={item.description}>
                     <p class="mktrow__desc">{item.description}</p>
@@ -723,7 +712,7 @@ function RepoAccessTab() {
           <div class="perm-row">
             <span class="perm-row__label">Role</span>
             <span class="perm-row__value">
-              <Badge tone={roleTone(auth()?.role)} size="xs">{roleLabel(auth()?.role)}</Badge>
+              <span>{roleLabel(auth()?.role)}</span>
             </span>
           </div>
 
@@ -738,7 +727,7 @@ function RepoAccessTab() {
           <div class="perm-row">
             <span class="perm-row__label">Workflow</span>
             <span class="perm-row__value">
-              <Badge tone={workflowTone(workflow())} size="xs">{workflowLabel(workflow())}</Badge>
+              <span>{workflowLabel(workflow())}</span>
             </span>
           </div>
         </div>

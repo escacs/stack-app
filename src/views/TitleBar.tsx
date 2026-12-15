@@ -9,7 +9,6 @@ import { Show } from 'solid-js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BrandMark } from '../icons';
 import { appVersion } from '../store';
-import { Badge } from '../ui';
 import { isNightly } from '../updater';
 
 function current() {
@@ -83,10 +82,11 @@ export default function TitleBar(props: {
             )}
           </Show>
           <Show when={isNightly(appVersion())}>
-            <span class="sa-shell__channel">
-              <Badge tone="warning" size="xs" title={`Nightly build v${appVersion()}: ahead of the next stable release, expect rough edges. It updates itself to the next stable release.`}>
-                nightly
-              </Badge>
+            <span
+              class="sa-shell__channel"
+              title={`Nightly build v${appVersion()}: ahead of the next stable release, expect rough edges. It updates itself to the next stable release.`}
+            >
+              nightly
             </span>
           </Show>
           <Show when={props.breadcrumb}>

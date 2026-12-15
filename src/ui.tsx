@@ -207,27 +207,6 @@ export function IconButton(
   );
 }
 
-export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'error';
-
-export function Badge(props: { tone?: BadgeTone; size?: 'xs' | 'sm'; mono?: boolean; variant?: 'soft' | 'raised'; title?: string; children: JSX.Element }) {
-  const tone = () => props.tone ?? 'neutral';
-  const variant = () => props.variant ?? 'soft';
-  const size = () => props.size ?? 'sm';
-  return (
-    <span
-      data-slot="badge"
-      data-tone={tone()}
-      data-variant={variant()}
-      data-size={size()}
-      data-mono={props.mono ? '' : undefined}
-      title={props.title}
-      class={`sa-badge sa-badge--${tone()} sa-badge--variant-${variant()} sa-badge--${size()}${props.mono ? ' sa-badge--mono' : ''}`}
-    >
-      {props.children}
-    </span>
-  );
-}
-
 export function Kbd(props: { children: JSX.Element; class?: string }) {
   return (
     <kbd data-slot="kbd" class={`sa-kbd${props.class ? ` ${props.class}` : ''}`}>
@@ -290,9 +269,9 @@ export function NavItem(props: {
           </Show>
         }
       >
-        <Badge tone="info" size="xs">
+        <span class="sa-nav-item__meta">
           {props.targetLabel ?? 'Target'}
-        </Badge>
+        </span>
       </Show>
     </>
   );

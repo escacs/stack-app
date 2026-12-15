@@ -39,13 +39,13 @@ import {
   type ShortcutId,
 } from '../shortcuts';
 import { setTheme, theme } from '../theme';
-import { Alert, Badge, Button, CliErr, LinkButton, Rich } from '../ui';
+import { Alert, Button, CliErr, LinkButton, Rich } from '../ui';
 import { Icon } from '../icons';
 import { href } from '../router';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { cliStatusText } from '../humanize';
-import { canManageRepo, roleLabel, roleTone } from './Home';
+import { canManageRepo, roleLabel } from './Home';
 
 export const SETTINGS_SECTIONS = [
   { id: 'settings-account', label: 'Account', icon: 'user' },
@@ -269,7 +269,7 @@ export default function Settings(props: { scenario: string }) {
             <div class="settings__row-title">
               <span>{auth()?.signedIn && auth()?.login ? `@${auth()?.login}` : 'Not signed in'}</span>
               <Show when={auth()}>
-                {(a) => <Badge tone={roleTone(a().role)} size="xs">{roleLabel(a().role)}</Badge>}
+                {(a) => <span class="dimtxt">· {roleLabel(a().role)}</span>}
               </Show>
             </div>
             <Show when={auth()?.name}>
@@ -298,9 +298,9 @@ export default function Settings(props: { scenario: string }) {
               <span class="mono settings__path" title={stack()?.path ?? ''}>
                 {stack()?.path ?? 'Not configured'}
               </span>
-              <Badge tone={stack()?.valid ? 'success' : 'error'} size="xs">
-                {stack()?.valid ? 'Valid' : 'Needs setup'}
-              </Badge>
+              <Show when={!stack()?.valid}>
+                <span class="settings__status-err">Needs setup</span>
+              </Show>
             </div>
           </div>
           <div class="settings__row-actions">
@@ -410,9 +410,6 @@ export default function Settings(props: { scenario: string }) {
               <div class="settings__row">
                 <div class="settings__row-main">
                   <div class="settings__row-title">
-                    <Badge tone={st().status === 'linked-ok' ? 'success' : 'warning'} size="xs">
-                      {st().status === 'linked-ok' ? 'Linked' : st().status}
-                    </Badge>
                     <span class="dimtxt"><Rich text={cliStatusText(st())} /></span>
                   </div>
                 </div>
@@ -437,18 +434,18 @@ export default function Settings(props: { scenario: string }) {
           <div class="settings__row">
             <div class="settings__row-main">
               <div class="settings__row-title">
-                <Badge tone={t3Info()?.t3Available ? 'success' : 'warning'} size="xs">
+                <span>
                   {t3Info()?.t3Available ? `Connected${t3Info()?.t3Version ? ` (${t3Info()?.t3Version})` : ''}` : 'Not connected'}
-                </Badge>
+                </span>
                 <Show when={t3Info()?.t3Available}>
                   <span class="dimtxt">
-                    {t3Info()?.registered
+                    · {t3Info()?.registered
                       ? `${t3Info()?.threads.length ?? 0} thread(s) · ${t3Info()?.worktrees.length ?? 0} worktree(s)`
                       : 'Current project is not registered in T3 Code yet.'}
                   </span>
                 </Show>
                 <Show when={!t3Info()?.t3Available && t3Info()?.t3Error}>
-                  <span class="dimtxt">{t3Info()?.t3Error}</span>
+                  <span class="dimtxt">· {t3Info()?.t3Error}</span>
                 </Show>
               </div>
             </div>

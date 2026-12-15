@@ -15,7 +15,7 @@ import {
 import { catalogEntries, ensureCatalog } from '../catalog';
 import { clearCatalogs } from '../browseData';
 import { href } from '../router';
-import { Badge, Button, CliErr, LinkButton } from '../ui';
+import { Button, CliErr, LinkButton } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
@@ -41,12 +41,6 @@ export function roleLabel(role: AuthReport['role'] | undefined): string {
   }
 }
 
-export function roleTone(role: AuthReport['role'] | undefined): 'info' | 'success' | 'neutral' {
-  if (role === 'admin' || role === 'maintainer') return 'info';
-  if (role === 'local-owner' || role === 'contributor') return 'success';
-  return 'neutral';
-}
-
 export function resolveWorkflow(auth: AuthReport | null): RepoWorkflow {
   if (!auth) return 'read-only';
   if (auth.recommendedWorkflow) return auth.recommendedWorkflow;
@@ -69,19 +63,6 @@ export function workflowLabel(wf: RepoWorkflow): string {
       return 'Fork & PR';
     case 'read-only':
       return 'Read-only';
-  }
-}
-
-export function workflowTone(wf: RepoWorkflow): 'success' | 'info' | 'warning' | 'neutral' {
-  switch (wf) {
-    case 'direct-push':
-      return 'success';
-    case 'pull-request':
-      return 'info';
-    case 'fork-pr':
-      return 'warning';
-    case 'read-only':
-      return 'neutral';
   }
 }
 
@@ -184,13 +165,16 @@ export default function Home(props: { scenario: string }) {
             </Show>
             <Show when={auth()}>
               {(a) => (
-                <Badge tone={roleTone(a().role)} size="xs">
-                  {roleLabel(a().role)}
-                </Badge>
+                <>
+                  <Show when={a().login}>
+                    <span class="dimtxt" aria-hidden="true">·</span>
+                  </Show>
+                  <span class="dimtxt">{roleLabel(a().role)}</span>
+                </>
               )}
             </Show>
             <Show when={!auth()?.signedIn && auth()?.source === 'offline'}>
-              <span class="dimtxt">Offline mode</span>
+              <span class="dimtxt">· Offline mode</span>
             </Show>
           </div>
         </div>
@@ -285,9 +269,6 @@ export default function Home(props: { scenario: string }) {
               <div class="home__repo-name-row">
                 <Icon name="layers" size={15} />
                 <span class="home__repo-name">{repoDisplay()}</span>
-                <Show when={auth()}>
-                  {(a) => <Badge tone={roleTone(a().role)} size="xs">{roleLabel(a().role)}</Badge>}
-                </Show>
               </div>
               <Show when={stack()?.path}>
                 <span class="home__repo-path mono" title={stack()?.path ?? ''}>{stack()?.path}</span>
