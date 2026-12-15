@@ -103,7 +103,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ contains(github.ref_name, 'nightly') && format('Stack {0} (nightly)', github.ref_name) || format('Stack {0}', github.ref_name) }}
-          releaseBody: ${{ contains(github.ref_name, 'nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'Desktop installers for macOS (Apple Silicon & Intel), Windows (.exe / .msi), and Linux (AppImage / .deb / .rpm). See the assets below to download and install this version.' }}
+          releaseBody: ${{ contains(github.ref_name, 'nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'Desktop installers for macOS (Apple Silicon & Intel .dmg), Windows (.exe installer), and Linux (AppImage / .deb / .rpm). See the assets below to download and install this version.' }}
           releaseDraft: false
           # A nightly must never become the "latest" release every install polls.
           prerelease: ${{ contains(github.ref_name, 'nightly') }}
