@@ -477,6 +477,207 @@
     secs.forEach(function (sec) { io.observe(sec); });
   }
 
+  /* ---------- Custom smooth scroll & overlay scrollbar (refresh-rate synced) ----------
+     Uses dt-normalized exponential damping on requestAnimationFrame so wheel momentum
+     and thumb tracking match the user's native display refresh rate (60/120/144/240Hz)
+     with identical physical feel, and stops the rAF loop completely when idle. */
+  if (pointerFxOK()) {
+    doc.classList.add('has-cscroll');
+    var track = document.createElement('div');
+    track.className = 'cscroll';
+    track.setAttribute('aria-hidden', 'true');
+    var thumb = document.createElement('div');
+    thumb.className = 'cscroll__thumb';
+    track.appendChild(thumb);
+    document.body.appendChild(track);
+
+    var LAMBDA = 14; // damping constant (s^-1); identical feel across 60–240Hz
+    var curY = window.scrollY;
+    var tgtY = curY;
+    var rafId = 0;
+    var lastT = 0;
+    var hideTimer = 0;
+    var dragging = false;
+    var dragStartY = 0;
+    var dragStartScroll = 0;
+    var maxScroll = 0;
+    var trackH = 0;
+    var thumbH = 36;
+    var programmatic = false;
+
+    function measure() {
+      var vh = window.innerHeight;
+      var sh = Math.max(doc.scrollHeight, document.body.scrollHeight);
+      maxScroll = Math.max(0, sh - vh);
+      track.hidden = maxScroll < 8;
+      if (track.hidden) return;
+      trackH = track.clientHeight || Math.max(0, vh - 12);
+      thumbH = Math.max(36, Math.round((vh / sh) * trackH));
+      thumb.style.height = thumbH + 'px';
+      paintThumb(curY);
+    }
+
+    function paintThumb(y) {
+      if (maxScroll <= 0) return;
+      var ratio = Math.max(0, Math.min(1, y / maxScroll));
+      var ty = ratio * (trackH - thumbH);
+      thumb.style.transform = 'translate3d(0,' + ty.toFixed(2) + 'px,0)';
+    }
+
+    function flash() {
+      track.classList.add('is-visible');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(function () {
+        if (!dragging) track.classList.remove('is-visible');
+      }, 900);
+    }
+
+    function canScrollInner(el, dy) {
+      while (el && el !== document.body && el !== doc) {
+        if (el.tagName === 'DIALOG' && el.open) return true;
+        var st = getComputedStyle(el);
+        var oy = st.overflowY;
+        if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) {
+          if ((dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) ||
+              (dy < 0 && el.scrollTop > 0)) {
+            return true;
+          }
+        }
+        el = el.parentElement;
+      }
+      return false;
+    }
+
+    function tick(now) {
+      rafId = 0;
+      if (!lastT) lastT = now;
+      var dt = Math.min((now - lastT) / 1000, 0.05);
+      lastT = now;
+      var diff = tgtY - curY;
+      if (Math.abs(diff) < 0.25) {
+        curY = tgtY;
+        programmatic = true;
+        window.scrollTo(0, curY);
+        programmatic = false;
+        paintThumb(curY);
+        lastT = 0;
+        return;
+      }
+      var alpha = 1 - Math.exp(-LAMBDA * dt);
+      curY += diff * alpha;
+      programmatic = true;
+      window.scrollTo(0, curY);
+      programmatic = false;
+      paintThumb(curY);
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function start() {
+      if (!rafId) {
+        lastT = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    window.addEventListener('wheel', function (e) {
+      if (e.ctrlKey || e.metaKey || doc.classList.contains('lb-open')) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (canScrollInner(e.target, e.deltaY)) return;
+      if (maxScroll <= 0) return;
+      e.preventDefault();
+      var dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 32;
+      else if (e.deltaMode === 2) dy *= window.innerHeight;
+      if (!rafId) curY = tgtY = window.scrollY;
+      tgtY = Math.max(0, Math.min(maxScroll, tgtY + dy));
+      flash();
+      start();
+    }, { passive: false });
+
+    // Sync when scrolled by keyboard, anchor jumps, or find-in-page.
+    window.addEventListener('scroll', function () {
+      if (programmatic) return;
+      curY = tgtY = window.scrollY;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastT = 0; }
+      paintThumb(curY);
+      flash();
+    }, { passive: true });
+
+    // Smoothly animate same-page hash anchor clicks through the same rAF loop.
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="#"]');
+      if (!a) return;
+      var id = a.getAttribute('href').slice(1);
+      var el = id ? document.getElementById(id) : null;
+      if (!el && id !== 'top') return;
+      e.preventDefault();
+      var y = id === 'top' ? 0 : Math.max(0, Math.min(maxScroll, el.getBoundingClientRect().top + window.scrollY - 88));
+      curY = window.scrollY;
+      tgtY = y;
+      flash();
+      start();
+      if (history.pushState) history.pushState(null, '', '#' + id);
+    });
+
+    // Thumb drag + track click scrubbing.
+    track.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || maxScroll <= 0) return;
+      e.preventDefault();
+      measure();
+      if (e.target === thumb) {
+        dragging = true;
+        dragStartY = e.clientY;
+        dragStartScroll = window.scrollY;
+      } else {
+        var rect = track.getBoundingClientRect();
+        var clickRatio = Math.max(0, Math.min(1, (e.clientY - rect.top - thumbH / 2) / Math.max(1, trackH - thumbH)));
+        curY = window.scrollY;
+        tgtY = clickRatio * maxScroll;
+        dragging = true;
+        dragStartY = e.clientY;
+        dragStartScroll = tgtY;
+        start();
+      }
+      track.classList.add('is-dragging');
+      doc.classList.add('is-cscrolling');
+      if (track.setPointerCapture) track.setPointerCapture(e.pointerId);
+      flash();
+    });
+
+    track.addEventListener('pointermove', function (e) {
+      if (!dragging || maxScroll <= 0) return;
+      var delta = e.clientY - dragStartY;
+      var avail = Math.max(1, trackH - thumbH);
+      var next = Math.max(0, Math.min(maxScroll, dragStartScroll + (delta / avail) * maxScroll));
+      tgtY = curY = next;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastT = 0; }
+      programmatic = true;
+      window.scrollTo(0, curY);
+      programmatic = false;
+      paintThumb(curY);
+    });
+
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      track.classList.remove('is-dragging');
+      doc.classList.remove('is-cscrolling');
+      if (track.releasePointerCapture && e && e.pointerId != null) {
+        try { track.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      flash();
+    }
+    track.addEventListener('pointerup', endDrag);
+    track.addEventListener('pointercancel', endDrag);
+
+    measure();
+    window.addEventListener('resize', measure, { passive: true });
+    if ('ResizeObserver' in window) {
+      var scrollRo = new ResizeObserver(measure);
+      scrollRo.observe(document.body);
+    }
+  }
+
   /* ---------- Footer year ---------- */
   var year = document.getElementById('year');
   if (year) year.textContent = String(new Date().getFullYear());

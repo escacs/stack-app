@@ -987,3 +987,55 @@ html.lb-open { overflow: hidden; scrollbar-gutter: stable; }
 }
 .docs__body p a, .card p a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; transition: text-decoration-color 160ms ease; }
 .docs__body p a:hover, .card p a:hover { text-decoration-color: currentColor; }
+
+/* ---------- Custom refresh-rate-synced overlay scrollbar ---------- */
+html.has-cscroll {
+  scrollbar-width: none;
+  scroll-behavior: auto;
+}
+html.has-cscroll::-webkit-scrollbar { display: none; }
+
+.cscroll {
+  position: fixed;
+  top: 6px;
+  right: 3px;
+  bottom: 6px;
+  width: 12px;
+  z-index: 60;
+  opacity: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 280ms var(--ease-out);
+}
+.cscroll.is-visible,
+.cscroll:hover,
+.cscroll.is-dragging { opacity: 1; }
+.cscroll[hidden] { display: none; }
+
+.cscroll__thumb {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 4px;
+  min-height: 36px;
+  border-radius: 999px;
+  background: rgb(var(--ink) / .24);
+  will-change: transform;
+  cursor: grab;
+  transition: width 160ms var(--ease-out), background-color 160ms ease;
+}
+.cscroll:hover .cscroll__thumb,
+.cscroll.is-dragging .cscroll__thumb {
+  width: 6px;
+  background: rgb(var(--ink) / .48);
+}
+.cscroll.is-dragging .cscroll__thumb {
+  cursor: grabbing;
+  background: rgb(var(--ink) / .72);
+}
+html.is-cscrolling { user-select: none; }
+
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .cscroll { display: none !important; }
+}
