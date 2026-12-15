@@ -17,6 +17,7 @@ This skill is a method, not a look. It turns a product's real proof into a page 
 6. **The user's explicit words and named references beat this skill.** Then upstream artifacts, in the precedence order of §2.
 7. **Copy is plain.** The h1 names the category or the job. Buttons are verb + object. No exclamation marks, no buzzwords.
 8. **Brand names are a quality bar, not a costume.** Copy how a reference is built (structure, ratios, restraint). Never copy its words, assets, logo, or signature effect verbatim.
+9. **Zero redundant narration.** Every fact appears once. Never write a caption above or below a screenshot, tab bar, or live UI that narrates what the artifact already shows. Cap non-artifact marketing copy to ≤ 350 words on a launch page (≤ 500 for editorial).
 
 ## 2. Pick the mode: interoperable or standalone
 
@@ -36,6 +37,7 @@ Before designing anything, look for upstream design work in the session and work
 - **Co-active skill boundaries (never overwrite what another skill owns):**
   - *Stylized / visual-system skills* (brand systems, custom theme skills, `unslop`): honor their palette, type, surface and visual voice verbatim; contribute landing-page architecture, proof rhythm, SEO/AEO and the craft floor.
   - *Model-management & orchestration skills* (e.g. `hillclimb`, swarm/worker routers, multi-agent organizers): **never** override which model, provider, subagent topology or optimization loop to run. Defer all model selection, delegation routing and iteration cadence to that skill; supply only the landing-page brief, archetype picks, asset contracts and critique rubric as its build/scoring specification.
+  - *Effects & motion passover (`web-effects-craft`):* companion second-pass skill for WebGL/WebGPU shaders, Paper Shaders, GSAP/Motion/Lenis choreography, React Bits, or bespoke motion polish. Lock layout, copy, proof and the craft floor here first, then hand off to `web-effects-craft`.
 - **Standalone mode** (nothing found): run the full 5-step picker in §3.
 
 Either way, write decisions to `.taste/plan.md` in the project (create `.taste/` if missing) so later runs and other skills can read them. Keep `.taste/` at the project root, outside `public/`, `dist/` and any other deployed output.
@@ -78,6 +80,7 @@ The proof inventory decides the hero. The world list decides the metaphor and th
 2. Score each 1-5 for fit against Buyer, World and One memory. Pick the winner and write one sentence on why it beats the other two.
 3. Pick a type pairing from the verified pairings table in the same file. Use a free substitute when the original is licensed.
 4. Derive the accent (if any) from a World artifact, not from "brand blue". Write 4-6 hex/oklch values: canvas, sheet, ink, muted ink, hairline, accent.
+5. Name **one concrete domain-native material cue** from the World list (e.g. archival paper & ruled hairlines, matte chassis & micro LED slit, atmospheric horizon plate behind crisp chrome) and apply it to at least one interactive surface without adding canvas chroma > 0.02.
 
 ### Step 3. Pick section archetypes
 
@@ -94,6 +97,8 @@ Pick exactly one archetype ID per slot (the Stage slot may be `none` or a pair) 
 
 Composition rules:
 - No section archetype twice on one page. At most one contrasting ground band, meaning one section that inverts the theme (a dark band on a light page or a light band on a dark page). Tonal surface steps within one theme, such as Anthropic's ivory 100/150/200 or Zed's cream to sand, do not count.
+- **Viewport-calibrated interactive hero:** when the hero includes a product artifact, compose the first `1440×900` viewport so the h1, primary CTA, and a live interactive control (clickable tab, filter, stepper, or copyable command with feedback) are visible together above the fold.
+- **Full-page coherence (no "One Gorgeous Screen" trap):** carry the hero's material and spatial language through sections 2–4 rather than dropping into generic symmetric cards; use at least two distinct spatial silhouettes below the hero (e.g. asymmetric split, full-bleed workbench, sticky-index + proof) with zero consecutive identical grid shapes.
 - Choose the hero by the proof you have: a great screenshot → HERO-1; dense UI rebuildable in DOM → HERO-2; a tryable action → HERO-3 or HERO-6; mission or brand as product → HERO-4; terminal or native medium → HERO-5.
 - Name the one bold move and which section owns it.
 
@@ -172,6 +177,10 @@ T1 leads whenever it exists. T2 never renders UI, text, logos or real people. If
 - Every image, video and frame has `width`/`height` or `aspect-ratio`. Hero image `fetchpriority="high"`, never `loading="lazy"`.
 - Self-hosted WOFF2, preload at most 2 files, `font-display: swap` with metric-override fallbacks.
 
+**Copy**
+- Zero redundant narration: every fact appears once. Never write a caption above or below a screenshot, tab bar, or live UI that narrates what the artifact already shows, and never repeat the same claim across eyebrow, h1, and subhead.
+- Non-artifact marketing copy ≤ 350 words on a launch page (≤ 500 for editorial); section subheads ≤ 1 sentence (≤ 20 words); feature blurbs ≤ 1 clause (≤ 14 words).
+
 **Honesty**
 - No fake proof, fake urgency, email gates on docs/pricing/binaries, pre-checked boxes, exit-intent popups or chat widgets covering content.
 - JSON-LD only describes what is visible on the page.
@@ -221,6 +230,7 @@ Load only what the current decision needs. Each reference stands alone.
 | Screenshots, image generation prompts, SVG/canvas subagent briefs, OG art | `references/visual-assets-and-media.md` |
 | `<head>`, JSON-LD, OG/X card, `llms.txt`, robots, sitemap, Core Web Vitals, conversion ethics | `references/seo-geo-and-performance.md` |
 | Slop blacklist, scoring rubric, ship gate, pairing with other design skills | `references/anti-slop-and-critique.md` |
+| WebGL/WebGPU shaders, Paper Shaders, GSAP/Motion/Lenis choreography, React Bits, bespoke motion polish | Companion skill: `web-effects-craft` (second pass after locking layout & craft floor) |
 
 Typical load order for a standalone run: Step 2 → visual-systems; Step 3 → headers, heroes, sections, footers; Step 4 → visual-assets; Step 5 → seo-geo, then anti-slop.
 

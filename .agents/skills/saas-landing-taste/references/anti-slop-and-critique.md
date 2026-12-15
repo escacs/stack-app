@@ -41,7 +41,8 @@ A calibration default (SKILL.md §7) without a written "chosen because" is a P1.
 | S7 | macOS window chrome around a non-Mac product or a screenshot that already has chrome | P2 | 1px ring, no fake chrome |
 | S8 | Skewed or 3D-tilted product stage | P1 | True-scale STAGE-1/2 |
 | S9 | Two bold moves competing | P1 | Keep one, quiet the other |
-| S10 | Caption text under every image | P3 | Put context in section copy |
+| S10 | Caption text under/above an image or stage | P3 (P1 if it duplicates visible UI or section copy; see C-Dedupe) | Let visible UI and tab labels carry the meaning; keep captions only for non-obvious facts |
+| L-Coherence | "One Gorgeous Screen" drop: bespoke hero followed by generic symmetric cards in sections 2–4 | P1 | Carry the hero's material/spatial language down the page with ≥ 2 distinct spatial silhouettes below the hero |
 
 ### Copy
 | ID | Pattern | Sev | Replace with |
@@ -55,6 +56,8 @@ A calibration default (SKILL.md §7) without a written "chosen because" is a P1.
 | C7 | "Trusted by 10,000+ teams" without a source | P0 | A real number with source, or nothing |
 | C8 | Title Case Everywhere | P3 | Sentence case |
 | C9 | One accented word in the h1 (coloured or italic for no reason) | P2 | Uniform h1; contrast via two-tone sentence if needed |
+| C-Budget | Marketing copy bloat: non-artifact copy > 350 words (> 500 editorial) or multi-paragraph filler outside SEC-4 | P1 | Trim to budget: 1-sentence subheads (≤ 20 words), 1-clause feature blurbs (≤ 14 words) |
+| C-Dedupe | Triple-echo (eyebrow + h1 + subhead + caption restating the same claim) or caption narrating visible UI | P1 | State each fact once; delete any subhead that paraphrases its h1 or caption describing legible UI |
 
 ### Motion
 | ID | Pattern | Sev | Replace with |
@@ -77,6 +80,7 @@ A calibration default (SKILL.md §7) without a written "chosen because" is a P1.
 | A5 | Stale screenshots, lorem ipsum, empty states as hero | P0 | Current release, seeded realistic data |
 | A6 | Images without dimensions; lazy-loaded hero | P1 | width/height, eager + fetchpriority |
 | A7 | Image of code or terminal output | P2 | Real `<pre><code>` |
+| A-Realism | Placeholder data inside UI replicas, canvases, or demos ("Item 1/2/3", fake round numbers, lorem, abstract bars) | P1 | Seed domain-authentic data: real timestamps, believable names/queries/diffs, realistic numbers |
 
 ## 3. Five fast tests
 
@@ -135,6 +139,10 @@ Then the score table, the total, and the gate result. Record in `.taste/plan.md`
 **Model-management & orchestration skills** (e.g. `hillclimb`, swarm coordinators, multi-model routing or review harnesses).
 - Non-overwrite rule: this skill owns *what* makes a landing page great, never *which model*, *which provider*, *how many workers* or *what iteration loop* runs.
 - When co-active with `hillclimb` or a model organizer: let that skill control candidate generation, model assignment, branch/worktree strategy and hillclimbing loops; plug this skill in as the brief/archetype selector, asset contract and 32-point scoring rubric.
+
+**`web-effects-craft` (companion effects & motion passover).**
+- Second-pass skill for WebGL/WebGPU shaders (`shaders.com`, `@paper-design/shaders-react`, `ogl`, `three`), GSAP/Motion/Lenis choreography, React Bits, or bespoke motion polish.
+- Runs *after* `saas-landing-taste` locks layout, copy, proof, and the craft floor. Never let an effects pass break reduced-motion support, offscreen pausing, CLS = 0, or the ≤ 1 live WebGL context budget.
 
 **`unslop`.**
 - Before building: if an `unslop` Direction contract exists (Product, Character, World, Moments, Signature), use World as the Step 1 world list and Signature as the bold move.

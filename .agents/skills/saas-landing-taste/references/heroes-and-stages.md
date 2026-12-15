@@ -22,6 +22,8 @@ Summary: hero copy anatomy, six measured hero archetypes (HERO-1 to HERO-6), six
 4. **Actions.** One primary (OS-aware download, "Start building", "Install") + one honest secondary (install command with copy, docs, GitHub). Humor at most once ("Steal our code (legally) ↗").
 5. **Micro row (optional).** Platforms or secondary apps as text links: "Also on iOS and Android".
 
+**First-Viewport Calibration.** When the hero has a product artifact, compose the first `1440×900` viewport so the h1, primary CTA, and a live interactive artifact control (clickable tab, filter, stepper, or copyable command with feedback) are simultaneously visible above the fold. Never push the product below a tall centered text block.
+
 Load stagger (the page's one orchestrated moment), from T3 Code [M]:
 ```css
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
@@ -130,7 +132,7 @@ h1 { font-weight: 400; font-size: clamp(44px, 5.3cqw, 80px); letter-spacing: -0.
 ```
 Mono 14px, 48px tall, radius 10px, ring `0 0 0 1px var(--hairline)`; the prompt `$` is not copied; the copy button crossfades to "Copied" with a 2px blur midpoint, reverts after 1.5 s. Tabs persist the last choice in `localStorage` (wrapped in try/catch).
 
-**ASCII/glyph animation rules.** Pre-render frames; 8-24 fps; pause offscreen with `IntersectionObserver`; static frame under reduced motion; `aria-hidden` with the one-sentence description as real text.
+**ASCII/glyph animation rules.** Pre-render frames; 8-24 fps; pause offscreen with `IntersectionObserver`; static frame under reduced motion; `aria-hidden` with the one-sentence description as real text. For WebGL/WebGPU shaders, canvas dither pipelines, or bespoke interactive choreography, run the companion `web-effects-craft` skill as a second pass.
 
 **Pick when.** Terminal, launcher, CLI or native utility whose own medium can carry the hero.
 **Remix.** Replace the render with a real 6-line terminal session that types itself once (40ms per char, output lines appear whole).
@@ -170,11 +172,11 @@ Mono 14px, 48px tall, radius 10px, ring `0 0 0 1px var(--hairline)`; the prompt 
 - Use the `box-shadow` ring, not `border`, so the image keeps its full box.
 - Do not add fake macOS chrome when the screenshot already includes window chrome, or when the product is not a macOS app.
 - Screenshots must match the current release. Stale UI is fake proof.
-- Under the stage, no caption. If context is needed, it belongs in the section copy.
+- **Zero Narrating Captions.** Tab labels and visible UI carry the meaning. Never place a caption above or below a screenshot, tab bar, or live UI that narrates what the artifact already shows; delete explanatory sub-captions unless they add a non-obvious fact.
 
 ## Remix rules
 
 - Remix across at most two archetypes, one axis each: e.g. HERO-1 layout + HERO-2 two-tone h1; HERO-4 serif + HERO-5 install bar.
 - Never stack two bold moves (huge serif word + animated ASCII + floating tiles). Pick one.
 - Keep the measured spec for anything you did not deliberately change; write the changed values in `.taste/plan.md`.
-- The hero ends where the stage begins; the h1 + primary CTA must sit inside the first viewport at 1440×900 and at 390×844.
+- The hero ends where the stage begins; at `1440×900` the h1, primary CTA, and (when present) the interactive product artifact sit together in the first viewport; at `390×844` the h1 and primary CTA sit in the first viewport.

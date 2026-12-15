@@ -19,6 +19,7 @@ Summary: a capability check, four asset tiers (T1 real product, T2 image generat
 - **T3 explains or marks.** Diagrams of real architecture, brand marks, icons, product-native glyph canvases.
 - **T4 is always available** and often the best choice for developer products: terminals, diffs, specimens, dotted-leader specs, type-led statements.
 - Max one atmospheric effect per page (glyph canvas, dither, grid glow). Zero over body text or photography.
+- **Companion effects passover (`web-effects-craft`):** when a product warrants WebGL/WebGPU shaders (`shaders.com`, `@paper-design/shaders-react`, `ogl`, `three`), GSAP/Motion/Lenis choreography, or React Bits, run `web-effects-craft` as a second pass after locking layout and the craft floor. Keep motion budget on **state-driven micro-choreography** (interactive tab/filter/drawer transitions) rather than repetitive scroll fade-ins.
 
 ## 2. Decision matrix
 

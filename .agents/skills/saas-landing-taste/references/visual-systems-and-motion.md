@@ -210,5 +210,8 @@ Decision: entering or exiting → ease-out; moving on screen → ease-in-out; ho
 - Springs (stiffness/damping) for drag, drawers and stacked toasts so velocity carries and reversals never snap.
 - High-frequency surfaces (⌘K, context menus) skip entrance animation or keep it under 100ms.
 - Rise distances: 16px hero, 8px small elements; line stagger 90ms.
+- **State-Driven Micro-Choreography.** Spend the motion budget on interactive state transitions (tab switches, drawer reveals, filter reflows, spring toggles at `150–300ms` ease-out) rather than repetitive scroll-triggered fade-ins.
 
 **Reduced motion.** Freeze on the most informative frame, never blank. Keep opacity transitions under 150ms if any.
+
+**Companion effects passover (`web-effects-craft`).** When a product warrants WebGL/WebGPU shaders (`shaders.com`, `@paper-design/shaders-react`, `ogl`, `three`), GSAP/Motion/Lenis choreography, or React Bits, hand off to `web-effects-craft` as a second pass after locking layout and the craft floor here.
