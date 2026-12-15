@@ -229,7 +229,7 @@
     var st = tablist(stageTabs, function (tab) {
       st && st.tabs.forEach(function (t) {
         var panel = document.getElementById(t.getAttribute('aria-controls'));
-        panel.classList.toggle('is-active', t === tab);
+        if (panel) panel.classList.toggle('is-active', t === tab);
       });
     });
     // Warm the next screenshots once the page is idle so tab switches are instant.

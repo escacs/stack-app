@@ -1,0 +1,297 @@
+/* Stack visual effects & scroll choreography (zero-dep, token-driven).
+   Composes cleanly over styles.css without modifying layout, copy, or tokens. */
+
+/* =====================================================================
+   1. Hero Ambient Strata Poster + WebGL2 Surface
+   CSS radial glow paints before JS (zero LCP/CLS impact) and serves as
+   the graceful static fallback when WebGL2 is unavailable, context is
+   lost, or prefers-reduced-motion is active.
+   ===================================================================== */
+.hero::before,
+.page-hero::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--header-h) * -1) 0 auto;
+  height: 760px;
+  max-height: calc(100% + var(--header-h));
+  z-index: -3;
+  pointer-events: none;
+  background:
+    radial-gradient(62% 52% at 50% 18%, color-mix(in srgb, var(--focus) 14%, transparent) 0%, transparent 72%),
+    radial-gradient(46% 36% at 32% 30%, rgb(var(--ink) / .045) 0%, transparent 68%),
+    radial-gradient(48% 38% at 68% 26%, color-mix(in srgb, var(--focus) 8%, transparent) 0%, transparent 70%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 58%, transparent 100%);
+  transition: opacity 600ms var(--ease-out);
+}
+
+:root[data-theme="light"] .hero::before,
+:root[data-theme="light"] .page-hero::before {
+  background:
+    radial-gradient(64% 52% at 50% 16%, color-mix(in srgb, var(--focus) 10%, transparent) 0%, transparent 72%),
+    radial-gradient(46% 36% at 30% 28%, rgb(var(--ink) / .03) 0%, transparent 68%),
+    radial-gradient(48% 36% at 70% 24%, color-mix(in srgb, var(--focus) 6%, transparent) 0%, transparent 70%);
+}
+
+/* Soften the static CSS poster once the live WebGL2 field fades in so they never double-stack. */
+.hero.fx-webgl-live::before,
+.page-hero.fx-webgl-live::before {
+  opacity: 0;
+}
+
+.fx-hero-canvas {
+  position: absolute;
+  inset: calc(var(--header-h) * -1) 0 auto;
+  width: 100%;
+  height: 780px;
+  max-height: calc(100% + var(--header-h));
+  z-index: -2;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 640ms var(--ease-out);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+}
+
+.fx-hero-canvas.is-live {
+  opacity: 1;
+}
+
+/* =====================================================================
+   2. Top Scroll Progress Hairline (GPU scaleX, zero layout thrash)
+   ===================================================================== */
+.fx-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  z-index: 70;
+  pointer-events: none;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  opacity: 0;
+  will-change: transform, opacity;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--focus) 48%, transparent) 0%,
+    var(--focus) 72%,
+    rgb(var(--ink) / .88) 100%
+  );
+  box-shadow: 0 0 8px color-mix(in srgb, var(--focus) 45%, transparent);
+  transition: opacity 240ms var(--ease-out);
+}
+
+:root[data-theme="light"] .fx-progress {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--focus) 38%, transparent) 0%,
+    var(--focus) 78%,
+    color-mix(in srgb, var(--focus) 85%, rgb(var(--ink))) 100%
+  );
+  box-shadow: 0 0 6px color-mix(in srgb, var(--focus) 22%, transparent);
+}
+
+.fx-progress.is-active {
+  opacity: 1;
+}
+
+/* =====================================================================
+   3. 3D Showcase Perspective Settle (.stage-wrap / .stage)
+   ===================================================================== */
+.stage.fx-stage-tilted {
+  transform-origin: 50% 30%;
+  will-change: transform;
+}
+
+/* =====================================================================
+   4. Staggered Blur-to-Sharp Section & Item Reveals
+   Never hides content without JS; effects.js applies .fx-reveal only to
+   strictly below-the-fold elements and cleans up after reveal.
+   ===================================================================== */
+.fx-reveal {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0);
+  filter: blur(4px);
+  will-change: opacity, transform, filter;
+  transition:
+    opacity 580ms var(--ease-out) var(--fx-delay, 0ms),
+    transform 620ms var(--ease-out) var(--fx-delay, 0ms),
+    filter 580ms var(--ease-out) var(--fx-delay, 0ms);
+}
+
+.fx-reveal.is-in {
+  opacity: 1;
+  transform: none;
+  filter: blur(0);
+}
+
+/* =====================================================================
+   5. Animated Specular Border Beam (.install & .stage__frame)
+   Pure CSS @property conic-gradient masked to a 1px hairline perimeter.
+   Zero JS per frame; pauses cleanly under prefers-reduced-motion.
+   ===================================================================== */
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes fx-beam-spin {
+  from { --beam-angle: 0deg; }
+  to   { --beam-angle: 360deg; }
+}
+
+.install {
+  position: relative;
+}
+
+@supports (background: conic-gradient(from 0deg, transparent, #000)) and ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+  .install,
+  .stage__frame {
+    --fx-beam-tail: color-mix(in srgb, var(--focus) 52%, transparent);
+    --fx-beam-core: rgb(var(--ink) / .68);
+  }
+
+  :root[data-theme="light"] .install,
+  :root[data-theme="light"] .stage__frame {
+    --fx-beam-tail: color-mix(in srgb, var(--focus) 38%, transparent);
+    --fx-beam-core: color-mix(in srgb, var(--focus) 84%, rgb(var(--ink)));
+  }
+
+  .install::after,
+  .stage__frame::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    padding: 1px;
+    background: conic-gradient(
+      from var(--beam-angle, 0deg),
+      transparent 0deg,
+      transparent 296deg,
+      var(--fx-beam-tail) 326deg,
+      var(--fx-beam-core) 346deg,
+      var(--fx-beam-tail) 355deg,
+      transparent 360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+            mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    animation: fx-beam-spin 9.5s linear infinite;
+  }
+
+  /* Align directly over .install's 1px outer box-shadow ring */
+  .install::after {
+    inset: -1px;
+    border-radius: calc(var(--r-panel) + 1px);
+    z-index: 2;
+    opacity: .85;
+  }
+
+  /* Trace cleanly inside .stage__frame's overflow:hidden perimeter */
+  .stage__frame::after {
+    inset: 0;
+    border-radius: inherit;
+    z-index: 3;
+    opacity: .72;
+    animation-duration: 13s;
+    animation-delay: -4s;
+  }
+
+  :root[data-theme="light"] .install::after { opacity: .68; }
+  :root[data-theme="light"] .stage__frame::after { opacity: .56; }
+}
+
+/* =====================================================================
+   6. Subtle Magnetic CTA Pull (.btn--primary & .nav__cta)
+   Uses independent CSS `translate` so it composes cleanly with :hover
+   translateY(-1px) and :active scale(.97) in styles.css.
+   ===================================================================== */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .btn--primary.fx-mag,
+  .nav__cta.fx-mag {
+    translate: var(--mag-x, 0px) var(--mag-y, 0px);
+    will-change: translate;
+  }
+}
+
+/* =====================================================================
+   7. Reduced Motion, Low-Power, Forced Colors & Touch Degradation
+   ===================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .fx-hero-canvas {
+    display: none !important;
+  }
+  .hero.fx-webgl-live::before,
+  .page-hero.fx-webgl-live::before {
+    opacity: 1 !important;
+  }
+  .fx-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    will-change: auto !important;
+    transition: none !important;
+  }
+  .stage.fx-stage-tilted {
+    transform: none !important;
+    will-change: auto !important;
+  }
+  .install::after,
+  .stage__frame::after {
+    animation: none !important;
+    opacity: .35;
+  }
+  .btn--primary.fx-mag,
+  .nav__cta.fx-mag {
+    translate: none !important;
+    will-change: auto !important;
+  }
+}
+
+:root[data-reduce-motion] .fx-hero-canvas {
+  display: none !important;
+}
+:root[data-reduce-motion] .hero.fx-webgl-live::before,
+:root[data-reduce-motion] .page-hero.fx-webgl-live::before {
+  opacity: 1 !important;
+}
+:root[data-reduce-motion] .fx-reveal {
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+  transition: none !important;
+}
+:root[data-reduce-motion] .install::after,
+:root[data-reduce-motion] .stage__frame::after {
+  animation: none !important;
+  opacity: .35;
+}
+:root[data-reduce-motion] .btn--primary.fx-mag,
+:root[data-reduce-motion] .nav__cta.fx-mag {
+  translate: none !important;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .stage.fx-stage-tilted {
+    transform: none !important;
+    will-change: auto !important;
+  }
+  .btn--primary.fx-mag,
+  .nav__cta.fx-mag {
+    translate: none !important;
+    will-change: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .hero::before,
+  .page-hero::before,
+  .fx-hero-canvas,
+  .fx-progress,
+  .install::after,
+  .stage__frame::after {
+    display: none !important;
+  }
+}
