@@ -15,7 +15,7 @@ All nine channels, including Homebrew, are listed on the [download page](https:/
 ## Core
 - [Overview](https://escacs.github.io/stack-app/): What Stack is, desktop app screenshots, install commands.
 - [Download](https://escacs.github.io/stack-app/download/): Desktop app for macOS (Apple Silicon and Intel .dmg), Windows (.exe installer) and Linux (AppImage, .deb, .rpm); every CLI install channel; requirements; agent skill auto-install; FAQ.
-- [CLI reference](https://escacs.github.io/stack-app/cli/): Quickstart, catalog, project and repo commands, the `--json` contract and exit codes (0, 1, 2, 3, 4, 77), marketplaces, T3 Code, agent skills, GitHub publish workflows, configuration resolution.
+- [Docs & Help (Wiki)](https://github.com/escacs/stack-app/wiki): Quickstart, catalog, project and repo commands, the `--json` contract and exit codes (0, 1, 2, 3, 4, 77), marketplaces, T3 Code, agent skills, GitHub publish workflows, configuration resolution.
 - [CLI README](https://github.com/escacs/stack-app/tree/main/packages/cli#readme): The same reference as Markdown in the repository.
 - [Desktop app usage](https://github.com/escacs/stack-app/blob/main/docs/USAGE.md): Screens, keys, row states and actions.
 - [Desktop app install](https://github.com/escacs/stack-app/blob/main/docs/INSTALL.md): AppImage and Flatpak on Linux, prerequisites.
