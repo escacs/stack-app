@@ -78,6 +78,24 @@ const COMBINED: Record<IconName, string> = Object.fromEntries(
   ]),
 ) as Record<IconName, string>;
 
+/**
+ * One outline icon per catalog kind, shared by every list (Browse, Project,
+ * Marketplaces, Repo) so a glyph always means the same kind.
+ */
+export const KIND_ICON: Readonly<Record<string, IconName>> = {
+  skill: 'terminal',
+  style: 'palette',
+  component: 'layers',
+  system: 'server',
+  library: 'folder',
+  asset: 'image',
+  template: 'file',
+  worker: 'user',
+};
+
+/** The kind's icon; an unknown kind gets the neutral list glyph. */
+export const kindIcon = (kind: string): IconName => KIND_ICON[kind] ?? 'list';
+
 export function Icon(props: { name: IconName; size?: number; class?: string }): JSX.Element {
   return (
     <svg

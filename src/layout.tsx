@@ -252,8 +252,12 @@ export function ListRow(props: {
         </a>
       </Show>
       <span class="lrow__action" data-has={props.action ? '' : undefined}>
-        <Show when={props.action} fallback={<span class="lrow__menu">{props.menu}</span>}>
-          {props.action}
+        {/* Callback children reuse the element `when` built (reading a JSX prop twice would build it twice). */}
+        <Show
+          when={props.action}
+          fallback={<Show when={props.menu}>{(m) => <span class="lrow__menu">{m()}</span>}</Show>}
+        >
+          {(a) => a()}
         </Show>
       </span>
     </div>

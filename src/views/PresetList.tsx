@@ -18,6 +18,7 @@ import { config, lock, refreshLock, refreshReport } from '../store';
 import { t3Info } from '../t3';
 import { presetOutcome } from '../undo';
 import { Button, CliErr } from '../ui';
+import { StateWord } from '../layout';
 import { LABEL } from '../vocab';
 import { ImportPlan, type PlanView } from './ImportPlan';
 
@@ -130,7 +131,7 @@ export function PresetList(props: {
                       <span class="erow__open-t">{open() === p.name ? 'Close' : 'Open'}</span>
                       <Icon name="chevronDown" size={14} class="erow__open-i" />
                     </Button>
-                    <Show when={!imported(p)} fallback={<span class="erow__imported" title="Every entry is already in this project">Imported ✓</span>}>
+                    <Show when={!imported(p)} fallback={<StateWord tone="success" title="Every entry is already in this project">Imported</StateWord>}>
                       <Button
                         size="sm"
                         aria-label={`Import ${p.name}`}

@@ -34,6 +34,12 @@ export const isRunning = (id: string): boolean => runningIds().has(id);
 /** Run `fn` under the id's lock; resolves false (and does nothing) when it is already running or just ran. */
 export const runGuarded = (id: string, fn: () => unknown): Promise<boolean> => guard.run(id, fn);
 
+/**
+ * The Refresh shortcut (`r` by default, Settings › Shortcuts) runs whichever
+ * view registered this id: each view knows what "reload" means for it.
+ */
+export const REFRESH_VIEW = 'refresh-view';
+
 /** Register for the current component's lifetime (call during setup). */
 export function useAction(id: string, handler: ActionHandler): void {
   const h: ActionHandler = handler.guard

@@ -1,14 +1,17 @@
 // One catalog row in the Browse list: fixed, crisp single-line slots with no
 // cluttering Open button (click, Enter, or `o` opens the right inspector).
+// It speaks the calm list language every screen shares: kind icon in the
+// lead, the name in ink (never clipped before its pills), a status pill,
+// muted meta, and one StateWord in the right column.
 // `Marked` short-circuits when the search query is empty so scrolling creates
 // zero extra reactive scopes or `<For>` loops per row.
 import { Show, createMemo } from 'solid-js';
-import { highlightRanges, markSegments, rowKindText, rowStatus } from '../browseList';
+import { highlightRanges, markSegments, rowBaseText, rowStatus, rowStatusPill } from '../browseList';
 import type { JsonEntry } from '../json';
 import { fmtBytes } from '../parse';
 import { fileCountLabel } from '../plan';
-import { Icon } from '../icons';
 import { Sprite } from '../site';
+import { StateWord } from '../layout';
 import { Button } from '../ui';
 
 function Marked(props: { text: string; query: string }) {
@@ -48,12 +51,8 @@ export function EntryRow(props: {
   onImport: () => void;
 }) {
   const status = createMemo(() => rowStatus(props.e));
-  const kindParts = createMemo(() => {
-    const text = rowKindText(props.e, props.showId, props.inLibrary);
-    if (!text) return null;
-    const sep = text.indexOf(' · ');
-    return sep < 0 ? { primary: text, rest: '' } : { primary: text.slice(0, sep), rest: text.slice(sep) };
-  });
+  const pill = () => rowStatusPill(props.e);
+  const base = () => rowBaseText(props.e, props.showId, props.inLibrary);
   const tip = () => {
     const s = status();
     return `${props.e.name ?? props.e.id} · ${fileCountLabel(props.e.files)} · ${fmtBytes(props.e.bytes)}${s ? ` · ${s.text}` : ''}`;
@@ -81,26 +80,11 @@ export function EntryRow(props: {
         <span class="erow__name">
           <span class="erow__nm"><Marked text={props.e.name ?? props.e.id} query={props.query} /></span>
         </span>
-        <Show when={kindParts() || status()}>
-          <span class="erow__lib">
-            <Show when={kindParts()}>
-              {(kp) => (
-                <>
-                  {kp().primary}
-                  <Show when={kp().rest}>
-                    <span class="erow__lib-x">{kp().rest}</span>
-                  </Show>
-                </>
-              )}
-            </Show>
-            <Show when={status()}>
-              {(s) => (
-                <span class="erow__status" data-tone={s().tone} title={s().title}>
-                  {kindParts() ? ' · ' : ''}{s().text}
-                </span>
-              )}
-            </Show>
-          </span>
+        <Show when={pill()}>
+          {(p) => <span class="pill" data-status={p()}>{p()}</span>}
+        </Show>
+        <Show when={base()}>
+          <span class="erow__lib">{base()}</span>
         </Show>
       </span>
       <span class="erow__sum"><Marked text={props.e.summary} query={props.query} /></span>
@@ -108,19 +92,23 @@ export function EntryRow(props: {
         <Show
           when={!props.imported}
           fallback={
-            <span
-              class="erow__imported"
-              data-update={props.hasUpdate ? '' : undefined}
-              role="img"
-              aria-label={props.hasUpdate ? 'Update available' : 'Imported'}
-              title={props.hasUpdate ? 'Imported · update available in Project' : 'Already in this project'}
-            >
-              <Icon name="check" size={14} />
-              <span class="erow__imported-label">{props.hasUpdate ? 'update' : 'imported'}</span>
-            </span>
+            <StateWord tone={props.hasUpdate ? 'warning' : 'success'} title={props.hasUpdate ? 'Imported · update available in Project' : 'Already in this project'}>
+              {props.hasUpdate ? 'Update' : 'Imported'}
+            </StateWord>
           }
         >
-          <Show when={props.e.committed}>
+          <Show
+            when={props.e.committed}
+            fallback={
+              <Show when={status()}>
+                {(s) => (
+                  <StateWord tone="warning" title={s().title}>
+                    {s().text}
+                  </StateWord>
+                )}
+              </Show>
+            }
+          >
             <Button
               size="sm"
               variant="ghost"

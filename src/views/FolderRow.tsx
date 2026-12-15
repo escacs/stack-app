@@ -6,6 +6,7 @@
 import { Show } from 'solid-js';
 import { folderSummary, memberCountLabel, type Folder, type FolderImport } from '../folders';
 import { Icon } from '../icons';
+import { StateWord } from '../layout';
 import { Button } from '../ui';
 
 export function FolderRow(props: {
@@ -53,7 +54,7 @@ export function FolderRow(props: {
       onDblClick={() => props.onOpen()}
     >
       <span class="erow__lead">
-        <Icon name="folder" size={18} class="erow__fold" />
+        <Icon name="folder" size={15} class="erow__fold" />
       </span>
       <span class="erow__main">
         <span class="erow__name">
@@ -70,9 +71,9 @@ export function FolderRow(props: {
           <Show
             when={props.imp.state !== 'imported'}
             fallback={
-              <span class="erow__imported" title={props.imp.reason ?? undefined}>
-                Imported ✓
-              </span>
+              <StateWord tone="success" title={props.imp.reason ?? undefined}>
+                Imported
+              </StateWord>
             }
           >
             <Button

@@ -316,7 +316,7 @@ export function EntryPreview(props: {
                   <Show
                     when={locked()}
                     fallback={
-                      <Button size="sm" variant="raised" disabled title="Not committed in the stack checkout">
+                      <Button size="sm" variant="raised" class="epv__split-main" disabled title="Not committed in the stack checkout">
                         Not in stack
                       </Button>
                     }
@@ -350,7 +350,8 @@ export function EntryPreview(props: {
               <button
                 type="button"
                 ref={menuBtn}
-                class="sa-button sa-button--obsidian sa-button--sm epv__split-caret"
+                class={`sa-button sa-button--${available() || locked() ? 'obsidian' : 'raised'} sa-button--sm epv__split-caret`}
+                data-muted={available() || locked() ? undefined : ''}
                 aria-label="More import actions"
                 aria-haspopup="menu"
                 aria-expanded={menuOpen()}
@@ -468,7 +469,11 @@ export function EntryPreview(props: {
             class="epv__tab"
             aria-selected={!showFiles()}
             data-active={!showFiles() ? '' : undefined}
-            onClick={() => setTab('overview')}
+            onClick={() => {
+              setTab('overview');
+              // A file link keeps Files on screen; Overview leaves the file route too.
+              if (props.file !== null) location.hash = props.entryHref(id());
+            }}
           >
             Overview
           </button>

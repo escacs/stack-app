@@ -5,7 +5,7 @@
 //   custom repository URL, project scan roots.
 // - Integrations: the `stack` CLI command, T3 Code, remote hosts.
 // - Shortcuts: the rebindable keys, Reset defaults in the group header.
-// "Recheck" at the right of the tab row re-runs auth, the stack check and
+// "Recheck" at the right of the tab row (Stack and Integrations only) re-runs auth, the stack check and
 // the CLI status.
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { pickFolder, stackCliStatus, t3OpenApp, t3RegisterProject, type CliStatus } from '../bridge';
@@ -114,9 +114,12 @@ export default function Settings(props: { scenario: string; segs?: string[] }) {
             />
           </div>
           <div class="pane-head__controls">
-            <Button size="sm" disabled={rechecking() || authLoading()} title="Re-check GitHub access, the stack checkout and the CLI command" onClick={() => void recheck()}>
-              <Icon name="refresh" size={13} /> {rechecking() ? 'Checking…' : 'Recheck'}
-            </Button>
+            {/* Recheck re-reads what the Stack and Integrations tabs show; elsewhere it has nothing to update. */}
+            <Show when={tab() === 'stack' || tab() === 'integrations'}>
+              <Button size="sm" disabled={rechecking() || authLoading()} title="Re-check GitHub access, the stack checkout and the CLI command" onClick={() => void recheck()}>
+                <Icon name="refresh" size={13} /> {rechecking() ? 'Checking…' : 'Recheck'}
+              </Button>
+            </Show>
           </div>
         </header>
         <div class="pane__body">

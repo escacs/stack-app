@@ -12,7 +12,7 @@ import { Modal } from '../dialog';
 import { Icon } from '../icons';
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen } from '../overlays';
 import { groupRanked, isListed, rankCommands, segments, step, type Ranked } from '../palette';
-import { formatCombo, matchesBinding, shortcuts } from '../shortcuts';
+import { formatCombo, matchesBinding, parseBinding, shortcuts } from '../shortcuts';
 import { Kbd } from '../ui';
 
 export function Keys(props: { combo: Parameters<typeof formatCombo>[0] }) {
@@ -179,18 +179,18 @@ function PaletteSheet() {
 }
 
 // Browse's own single-letter keys, listed for discovery (they live in Browse).
+// Refresh is the shell's configurable shortcut, so it is read from settings below.
 const BROWSE_KEYS: { keys: string[]; label: string }[] = [
   { keys: ['↑↓', 'j', 'k'], label: 'Move the highlight and select that row' },
   { keys: ['Shift', '↑↓'], label: 'Extend the selection from where it started' },
   { keys: ['Ctrl', '↑↓'], label: 'Move the highlight without changing the selection' },
   { keys: ['Space'], label: 'Add or remove the highlighted row' },
-  { keys: ['Click'], label: 'Select a row (double-click opens it)' },
+  { keys: ['Click'], label: 'Open the entry or folder' },
   { keys: ['Ctrl', 'click'], label: 'Add or remove a row' },
   { keys: ['Shift', 'click'], label: 'Select the range from the last row clicked (Ctrl+Shift adds it)' },
   { keys: ['a'], label: 'Select every entry not yet imported (Ctrl+A too)' },
   { keys: ['↵'], label: 'Open the highlighted entry or folder' },
   { keys: ['i'], label: 'Import the selection, or the highlighted entry' },
-  { keys: ['r'], label: 'Refresh the catalog' },
   { keys: ['Esc'], label: 'Clear the selection, then the search, then go up a level' },
 ];
 
@@ -198,13 +198,15 @@ function HelpSheet() {
   const close = () => setHelpOpen(false);
   let btn: HTMLButtonElement | undefined;
   const withKeys = () => commands().filter((c) => c.shortcut && isListed(c));
+  const paletteCombo = () => parseBinding(shortcuts().palette) ?? { mod: true, key: 'k' };
+  const refreshCombo = () => parseBinding(shortcuts().refresh);
   return (
     <Modal onClose={close} initialFocus={() => btn}>
       <div class="sa-dialog__content help-sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1" data-modal-content>
         <div class="sa-dialog__header">
           <h2 class="sa-dialog__title">Keyboard shortcuts</h2>
           <p class="sa-dialog__description">
-            <Kbd>{mac ? '⌘' : 'Ctrl'}</Kbd> <Kbd>K</Kbd> opens the command palette and runs anything below by name.
+            <Keys combo={paletteCombo()} /> opens the command palette and runs anything below by name.
           </p>
         </div>
         <div class="help-sheet__cols">
@@ -224,9 +226,19 @@ function HelpSheet() {
             <div class="help-sheet__row">
               <dt>Command palette</dt>
               <dd>
-                <Keys combo={{ mod: true, key: 'k' }} />
+                <Keys combo={paletteCombo()} />
               </dd>
             </div>
+            <Show when={refreshCombo()}>
+              {(c) => (
+                <div class="help-sheet__row">
+                  <dt>Refresh the view</dt>
+                  <dd>
+                    <Keys combo={c()} />
+                  </dd>
+                </div>
+              )}
+            </Show>
           </dl>
         </section>
         <section aria-labelledby="hk-browse">

@@ -122,6 +122,7 @@ describe('retired combos', () => {
       { mod: true, key: '1' },
       { mod: true, key: '2' },
       { mod: true, key: '3' },
+      { mod: true, key: '4' },
       { key: '/' },
       { key: '?' },
       { mod: true, key: 'k' },

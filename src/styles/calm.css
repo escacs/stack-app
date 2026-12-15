@@ -39,21 +39,8 @@ html[data-square], html[data-square] body { background: var(--ground); }
 /* Home is a single scrolling column on the ground. */
 #shell[data-view="home"] .sa-shell__sheet,
 #shell[data-view="missing"] .sa-shell__sheet { overflow-y: auto; }
-/* Browse is not reworked here: the sheet itself is its pane. */
-#shell[data-view="browse"] #app.sa-shell__sheet {
-  background: var(--panel); border-radius: var(--radius-panel); box-shadow: var(--panel-edge-line);
-  padding: var(--space-3) var(--space-4);
-}
 .appnotice { flex: none; }
 .appnotice > .sa-alert { margin: 0; }
-
-/* Browse's kind rail: quiet, on the ground, the only one left. */
-.kindrail {
-  flex: 0 0 200px; display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto;
-  padding: var(--space-1) 0;
-}
-.kindrail__head { margin: 0 0 var(--space-1); padding: 0 var(--space-2); font-size: var(--text-meta); line-height: var(--leading-meta); font-weight: 500; color: var(--ink-3); }
-@media (max-width: 999px) { .kindrail { flex-basis: 160px; } }
 
 /* ---- header slots ------------------------------------------------------- */
 .scopepill {
@@ -207,6 +194,8 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .lrow__state:empty { min-width: 0; }
 .lrow__action { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-1); min-width: 36px; padding-right: var(--space-1); }
 .lrow__action[data-has] { min-width: 96px; }
+/* A row with neither an action nor a menu gives the column back, so its state lines up with the header's right edge. */
+.lrow__action:empty { min-width: 0; padding-right: 0; }
 .lrow__menu { display: inline-flex; opacity: 0; transition: opacity var(--duration-fast) var(--ease-standard); }
 .lrow:hover .lrow__menu, .lrow:focus-within .lrow__menu, .lrow__menu:has([aria-expanded="true"]) { opacity: 1; }
 .lrow__btns { display: inline-flex; align-items: center; gap: var(--space-1); }
@@ -366,7 +355,8 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 
 /* ---- Repo --------------------------------------------------------------- */
 .gitstate { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-meta); color: var(--ink-3); }
-.gitstate__branch { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
+.gitstate__branch { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); line-height: 1; }
+.gitstate__branch > .mono { font-size: var(--text-meta); line-height: var(--leading-meta); }
 .gitstate__pull {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 0; border-radius: var(--radius-pill);
   background: rgb(var(--info-rgb) / 0.12); color: var(--info); font: inherit; font-size: var(--text-meta); font-weight: 500; cursor: pointer;
@@ -427,7 +417,7 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 
 /* ---- Settings ----------------------------------------------------------- */
 .settings { display: flex; }
-.settings__col { max-width: 880px; margin: 0 auto; padding: var(--space-2) var(--pane-pad) var(--space-8); display: flex; flex-direction: column; gap: var(--space-5); }
+.settings__col { max-width: 880px; margin: 0; padding: var(--space-2) var(--pane-pad) var(--space-8); display: flex; flex-direction: column; gap: var(--space-5); }
 .settings .pane__body { padding-bottom: 0; }
 .setgroup .section { position: static; padding: var(--space-3) 0 var(--space-2); background: none; border-top: 0; }
 .setcard { border-radius: var(--radius-panel); box-shadow: 0 0 0 1px var(--line); background: var(--panel); }
@@ -441,7 +431,8 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .setrow__control { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-2); max-width: 60%; flex-wrap: wrap; }
 .setrow__form { display: flex; align-items: center; gap: var(--space-2); }
 .setrow__form input[type="text"] { width: 280px; }
-.setrow__updates { font-size: var(--text-body); }
+.setrow__updates { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-body); }
+.setrow__updates .footcard__status { gap: var(--space-2); }
 .settings__path { font-size: var(--text-body); }
 .setcard--pad .settings__subgroup { margin-top: var(--space-3); }
 .setcard--pad .settings__subhead { font-size: var(--text-meta); color: var(--ink-3); font-weight: 500; }

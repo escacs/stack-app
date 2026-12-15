@@ -53,10 +53,11 @@ import { Alert, Button, CliErr, LinkButton, OpResult, OverflowMenu, type Overflo
 import { DetailsPane, EmptyState, KeyValue, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton, StateWord, Tabs } from '../layout';
 import { nameIds, nameOf } from '../humanize';
 import { LABEL } from '../vocab';
-import { Icon, type IconName } from '../icons';
+import { Icon, kindIcon } from '../icons';
 import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
 import { lockedWorktrees, runSyncAllWorktrees, syncRes, syncing } from '../worktreeSync';
-import { runGuarded, useAction } from '../actions';
+import { REFRESH_VIEW, runGuarded, useAction } from '../actions';
+import { reloadCatalog } from '../catalog';
 import { confirmDialog } from '../dialog';
 import { bothSides } from '../diff';
 import { bothFiles, choicesFor, clearChoices, liveChoices, mergeFiles } from '../choices';
@@ -77,16 +78,6 @@ import { readCollapsed, readProjectTab, toggleKey, writeCollapsed, writeProjectT
 import { AdoptDialog } from './project/AdoptDialog';
 import { ThreadsTab, WorktreesTab } from './project/WorkspaceTabs';
 
-const KIND_ICON: Record<string, IconName> = {
-  skill: 'terminal',
-  style: 'palette',
-  component: 'layers',
-  system: 'server',
-  library: 'folder',
-  asset: 'image',
-  template: 'file',
-  worker: 'user',
-};
 
 /** The filter field appears once a list is longer than this. */
 const FILTER_AT = 12;
@@ -600,6 +591,8 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     guard: true,
     reason: () => (pending() ? 'Another operation is running' : lock().rows.length ? (syncable() ? null : NOTHING_TO_SYNC) : 'Nothing is imported yet'),
   });
+  // The shell's Refresh shortcut: re-read stack.toml status, the report and the catalog.
+  useAction(REFRESH_VIEW, { run: () => Promise.all([refreshLock(), refreshReport(), reloadCatalog(config())]) });
   // The Imports pane "⋯" and the palette dispatch these same actions.
   useAction('adopt-folder', {
     run: () => void pickFlow(),
@@ -895,13 +888,13 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
                 <For each={g.rows}>
                   {(r) => (
                     <ListRow
-                      icon={KIND_ICON[kindOf(r.id)] ?? 'list'}
+                      icon={kindIcon(kindOf(r.id))}
                       name={nameOf(r.id)}
                       meta={<span class="mono">{r.path}</span>}
                       title={r.id}
                       href={detailHref(r.id)}
                       selected={detailId() === r.id}
-                      state={<StateWord tone={g.key === 'uptodate' ? 'muted' : g.tone}>{importStateText(r)}</StateWord>}
+                      state={g.key === 'uptodate' ? undefined : <StateWord tone={g.tone}>{importStateText(r)}</StateWord>}
                       action={rowAction(r, g.key)}
                       menu={<OverflowMenu label={`More for ${r.id}`} disabled={!!pending()} items={rowMenu(r)} />}
                     />

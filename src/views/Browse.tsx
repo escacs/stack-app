@@ -48,10 +48,14 @@ import { config, lock, refreshLock, refreshReport, stack } from '../store';
 import { pullRepo, repoPulling } from '../repoSync';
 import { t3Info } from '../t3';
 import { LABEL } from '../vocab';
-import { Alert, Button, CliErr, IconButton, LinkButton, Picker, TechDetails } from '../ui';
+import { Alert, Button, CliErr, IconButton, LinkButton, OverflowMenu, Picker, TechDetails, type OverflowItem } from '../ui';
 import { Icon } from '../icons';
+import { StateWord } from '../layout';
 import { rovingBar } from '../roving';
-import { useAction } from '../actions';
+import { REFRESH_VIEW, useAction } from '../actions';
+import { BROWSE_TOGGLE_DETAILS } from '../nav';
+import { modalOpen } from '../modal';
+import { recordingShortcut } from '../shortcuts';
 import { toastFailure, toastOutcome } from '../mutations';
 import { pushToast } from '../toast';
 import { batchOutcome, importOutcome } from '../undo';
@@ -119,7 +123,6 @@ import {
 import { EntryPreview, clearEntryCache } from './EntryPreview';
 import { ImportPlan, type PlanView } from './ImportPlan';
 import { PresetList } from './PresetList';
-import { MarketplaceView } from './Marketplace';
 import { ensurePresets, presetCount } from '../presets';
 
 /** One planned batch import: '' dest means the CLI default. */
@@ -205,6 +208,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const [narrow, setNarrow] = createSignal(typeof matchMedia === 'function' && matchMedia(NARROW).matches);
   const [announce, setAnnounce] = createSignal('');
   const [importedAt, setImportedAt] = createSignal<Map<string, number>>(new Map());
+  // The cursor row is painted only once the keyboard moves it (not on first load, not after a click).
+  const [kbdCursor, setKbdCursor] = createSignal(false);
   let inputEl: HTMLInputElement | undefined;
   let listEl: HTMLDivElement | undefined;
   let listGen = 0;
@@ -257,8 +262,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   createEffect(() => setImportedAt(readImportedAt(project())));
   const route = createMemo<Route>(() => resolveRoute(props.segs, entries()), { kind: 'home' }, { equals: sameRoute });
   const presetsMode = createMemo(() => route().kind === 'presets');
-  const marketplacesMode = createMemo(() => route().kind === 'marketplaces');
-  const specialMode = () => presetsMode() || marketplacesMode();
+  const specialMode = presetsMode;
   const routeSel = createMemo(() => routeSelection(route(), entries()));
   const routeKey = createMemo(() => `${routeSel().kind ?? ''}|${routeSel().library ?? ''}|${routeSel().entryId ?? ''}`);
   const index = createMemo<CatalogIndex>(() => buildIndex(entries()));
@@ -281,15 +285,13 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   onCleanup(() => publishQuery(''));
   createEffect(() =>
     publishScope(
-      marketplacesMode()
-        ? 'marketplaces'
-        : presetsMode()
-          ? 'presets'
-          : listKind() === undefined
-            ? undefined
-            : listKind()
-              ? pluralOf(listKind() as string)
-              : '',
+      presetsMode()
+        ? 'presets'
+        : listKind() === undefined
+          ? undefined
+          : listKind()
+            ? pluralOf(listKind() as string)
+            : '',
     ),
   );
   createEffect(() => void ensurePresets(config()));
@@ -479,6 +481,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const moveTo = (i: number, how: 'follow' | 'extend' | 'add' | 'keep'): void => {
     const before = curKey();
     keyboardNav = true;
+    setKbdCursor(true);
     setCursor(i);
     const to = rows()[i]?.key;
     if (to && how !== 'keep') {
@@ -1058,8 +1061,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   const batchBase = (plan: BatchPlan): string =>
     plan.needDest.length && plan.needDest.every((e) => e.kind === 'component') ? 'src/components' : '';
-  const scopeWord = (): string | null =>
-    marketplacesMode() ? 'marketplaces' : presetsMode() ? 'presets' : kind() ? pluralOf(kind() as string) : null;
+  const scopeWord = (): string | null => (presetsMode() ? 'presets' : kind() ? pluralOf(kind() as string) : null);
 
   // ------------------------------------------------------------------ search, filters
 
@@ -1178,6 +1180,40 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     }
   }
 
+  /** The toolbar ⋯: only what can run right now (OverflowMenu never lists a disabled row). */
+  const catalogMenu = (): OverflowItem[] => {
+    const out: OverflowItem[] = [];
+    if (stack()?.valid && !importBusy() && !repoPulling()) {
+      out.push({ key: 'pull', label: 'Pull latest from origin', onPick: () => void pullRepo() });
+    }
+    if (stack()?.path ?? config()?.stackPath) {
+      out.push({ key: 'copy', label: 'Copy catalog path', onPick: () => void copyCatalogPath() });
+    }
+    return out;
+  };
+
+  const headMeta = (): string => {
+    const n = presetsMode() ? presetCount() : entries().length;
+    const [one, many] = presetsMode() ? ['preset', 'presets'] : ['entry', 'entries'];
+    return `${n} ${n === 1 ? one : many}`;
+  };
+
+  // The shell's Refresh shortcut (App.tsx) reloads the catalog through the toolbar's own button logic.
+  useAction(REFRESH_VIEW, { run: () => refresh() });
+
+  // ⌘\ closes the open entry, or reopens the last one closed this way.
+  let lastDetail: string | null = null;
+  useAction(BROWSE_TOGGLE_DETAILS, {
+    run: () => {
+      if (openEntry()) {
+        lastDetail = location.hash;
+        closeDetail();
+      } else if (lastDetail) {
+        location.hash = lastDetail;
+      }
+    },
+  });
+
   // ------------------------------------------------------------------ keys
 
   const canGoUp = (): boolean => !!upRoute(route()) && !single() && !batchBusyState(batch());
@@ -1198,7 +1234,11 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   onMount(() => {
     const onKey = (ev: KeyboardEvent) => {
+      // The shell (App.tsx) or an open menu already took this key, a dialog
+      // owns the keyboard, or Settings is recording a shortcut.
+      if (ev.defaultPrevented || modalOpen() || recordingShortcut()) return;
       const t = ev.target as HTMLElement | null;
+      if (t?.closest('[role="menu"], [role="listbox"]:not(#entry-list), .popover')) return;
       if (t && t !== inputEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
       if (t === inputEl && !['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)) return;
       if (t && ['BUTTON', 'A', 'SUMMARY'].includes(t.tagName) && (ev.key === 'Enter' || ev.key === ' ')) return;
@@ -1323,11 +1363,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           selectAllNotImported();
           return;
         }
-      }
-      if (ev.key === 'r') {
-        ev.preventDefault();
-        void refresh();
-        return;
       }
       if (ev.key === ' ') {
         ev.preventDefault();
@@ -1647,7 +1682,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                   </div>
                   <Show
                     when={openImport().state !== 'imported'}
-                    fallback={<span class="erow__imported" title={openImport().reason ?? undefined}><Icon name="check" size={14} /> Imported</span>}
+                    fallback={<StateWord tone="success" title={openImport().reason ?? undefined}>Imported</StateWord>}
                   >
                     <Button
                       size="sm"
@@ -1667,27 +1702,10 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             {/* Default single clean toolbar row */}
             <Match when={true}>
               <div class="browse__bar">
-                <nav class="browse__sources" aria-label="Catalog source">
-                  <a
-                    href={kindHref('')}
-                    class="browse__source"
-                    data-active={!marketplacesMode() ? '' : undefined}
-                    aria-current={!marketplacesMode() ? 'page' : undefined}
-                  >
-                    <span>Catalog</span>
-                    <Show when={loaded()}>
-                      <span class="browse__count">{entries().length}</span>
-                    </Show>
-                  </a>
-                  <a
-                    href={href(props.scenario, 'browse', 'marketplaces')}
-                    class="browse__source"
-                    data-active={marketplacesMode() ? '' : undefined}
-                    aria-current={marketplacesMode() ? 'page' : undefined}
-                  >
-                    <span>Marketplaces</span>
-                  </a>
-                </nav>
+                <h2 class="pane-head__title browse__title">{presetsMode() ? 'Presets' : 'Catalog'}</h2>
+                <Show when={loaded()}>
+                  <span class="pane-head__meta">{headMeta()}</span>
+                </Show>
 
                 <div class="browse__controls">
                   <div class="browse__search">
@@ -1712,16 +1730,14 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                     </Show>
                   </div>
 
-                  <Show when={!marketplacesMode()}>
-                    <Picker
-                      variant="ghost"
-                      placement="down"
-                      label="Kind"
-                      value={kindValue()}
-                      options={kindOptions()}
-                      onChange={onKindChange}
-                    />
-                  </Show>
+                  <Picker
+                    variant="ghost"
+                    placement="down"
+                    label="Kind"
+                    value={kindValue()}
+                    options={kindOptions()}
+                    onChange={onKindChange}
+                  />
 
                   <Show when={!specialMode()}>
                     <BrowseFilterMenu
@@ -1737,13 +1753,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
                   <RefreshButton state={rs()} disabled={importBusy()} onRefresh={() => void refresh()} />
 
-                  <BrowseMoreMenu
-                    pulling={repoPulling()}
-                    canPull={!!stack()?.valid && !importBusy()}
-                    hasPath={!!(stack()?.path ?? config()?.stackPath)}
-                    onPull={() => void pullRepo()}
-                    onCopyPath={() => void copyCatalogPath()}
-                  />
+                  <OverflowMenu label="Catalog actions" items={catalogMenu} />
                 </div>
               </div>
             </Match>
@@ -1825,9 +1835,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         <div class="browse__scroll">
           <Show when={!(note() && !entries().length)} fallback={<ListError text={note() as string} onRetry={() => void load()} />}>
             <Switch>
-              <Match when={marketplacesMode()}>
-                <MarketplaceView scenario={props.scenario} query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
-              </Match>
               <Match when={!loaded()}>
                 <div class="browse__skeleton" role="status" aria-label="Loading the catalog">
                   <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>{() => <span class="skel skel--row" />}</For>
@@ -1876,6 +1883,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                   aria-label={`Catalog entries, ${visible().length}`}
                   aria-multiselectable="true"
                   aria-activedescendant={selIdx() >= 0 ? `opt-${selIdx()}` : undefined}
+                  data-kbd={kbdCursor() ? '' : undefined}
+                  onPointerDown={() => setKbdCursor(false)}
                 >
                   <Show
                     when={!library()}
@@ -1967,7 +1976,12 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   );
 }
 
-/** Combined Filter + Sort dropdown menu for the single Browse toolbar row. */
+/**
+ * Combined Filter + Sort dropdown for the Browse toolbar. Every option is a
+ * real button: Tab-free roving focus with ArrowUp/ArrowDown/Home/End, and
+ * Enter or Space toggles a filter (the menu stays open) or picks a sort (the
+ * menu closes). Handled keys stop here, so the list hotkeys never see them.
+ */
 function BrowseFilterMenu(props: {
   chips: ReadonlySet<ChipKey>;
   counts: Record<ChipKey, number>;
@@ -1985,12 +1999,14 @@ function BrowseFilterMenu(props: {
     const t = ev.target as Node;
     if (!list?.contains(t) && !btn?.contains(t)) close(false);
   };
-  function show() {
+  const items = (): HTMLElement[] => [...(list?.querySelectorAll<HTMLElement>('.browse__fmenu-item') ?? [])];
+  function show(focusLast = false) {
     setOpen(true);
     document.addEventListener('pointerdown', onDoc, true);
     queueMicrotask(() => {
       if (list && btn) placePicker(list, btn);
-      list?.focus();
+      const all = items();
+      (focusLast ? all[all.length - 1] : all[0])?.focus();
     });
   }
   function close(refocus: boolean) {
@@ -1999,6 +2015,40 @@ function BrowseFilterMenu(props: {
     if (refocus) btn?.focus();
   }
   onCleanup(() => document.removeEventListener('pointerdown', onDoc, true));
+
+  const onMenuKey = (ev: KeyboardEvent) => {
+    const all = items();
+    const i = all.indexOf(document.activeElement as HTMLElement);
+    switch (ev.key) {
+      case 'ArrowDown':
+        all[(i + 1) % all.length]?.focus();
+        break;
+      case 'ArrowUp':
+        all[(i - 1 + all.length) % all.length]?.focus();
+        break;
+      case 'Home':
+        all[0]?.focus();
+        break;
+      case 'End':
+        all[all.length - 1]?.focus();
+        break;
+      case 'Escape':
+        close(true);
+        break;
+      case 'Tab':
+        close(false);
+        return;
+      case 'Enter':
+      case ' ':
+        // The focused button's own click runs; stop the list hotkeys from seeing the key too.
+        ev.stopPropagation();
+        return;
+      default:
+        return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
 
   const activeCount = () => props.chips.size;
   const sortLabel = () => BROWSE_SORTS.find((s) => s.key === props.sort)?.label ?? 'Name';
@@ -2026,6 +2076,13 @@ function BrowseFilterMenu(props: {
         aria-controls={`${id}-menu`}
         aria-label={`Filter and sort${summary() ? `: ${summary()}` : ''}`}
         onClick={() => (open() ? close(false) : show())}
+        onKeyDown={(ev) => {
+          if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            show(ev.key === 'ArrowUp');
+          }
+        }}
       >
         <Icon name="filter" size={13} />
         <span class="sa-picker__label">Filter</span>
@@ -2040,22 +2097,17 @@ function BrowseFilterMenu(props: {
           id={`${id}-menu`}
           class="sa-picker__list browse__fmenu"
           role="menu"
-          tabindex="-1"
           aria-label="Filter and sort entries"
-          onKeyDown={(ev) => {
-            if (ev.key === 'Escape') {
-              ev.preventDefault();
-              ev.stopPropagation();
-              close(true);
-            }
-          }}
+          onKeyDown={onMenuKey}
         >
-          <div class="browse__fmenu-head">Filter</div>
+          <div class="browse__fmenu-head" role="presentation">Filter</div>
           <For each={CHIPS}>
             {(c) => (
-              <div
+              <button
+                type="button"
                 role="menuitemcheckbox"
-                class="sa-picker__opt sa-picker__opt--check"
+                tabindex="-1"
+                class="sa-picker__opt sa-picker__opt--check browse__fmenu-item"
                 aria-checked={props.chips.has(c.key)}
                 onClick={() => props.onToggleChip(c.key)}
               >
@@ -2066,19 +2118,20 @@ function BrowseFilterMenu(props: {
                 </span>
                 <span class="sa-picker__opt-label">{c.label}</span>
                 <span class="sa-picker__opt-n">{props.counts[c.key]}</span>
-              </div>
+              </button>
             )}
           </For>
           <Show when={!props.searching}>
             <div class="browse__fmenu-sep" role="separator" />
-            <div class="browse__fmenu-head">Sort</div>
+            <div class="browse__fmenu-head" role="presentation">Sort</div>
             <For each={BROWSE_SORTS}>
               {(s) => (
-                <div
+                <button
+                  type="button"
                   role="menuitemradio"
-                  class="sa-picker__opt sa-picker__opt--check"
+                  tabindex="-1"
+                  class="sa-picker__opt sa-picker__opt--check browse__fmenu-item"
                   aria-checked={props.sort === s.key}
-                  aria-selected={props.sort === s.key}
                   onClick={() => {
                     props.onSort(s.key);
                     close(true);
@@ -2090,14 +2143,16 @@ function BrowseFilterMenu(props: {
                     </Show>
                   </span>
                   <span class="sa-picker__opt-label">{s.label}</span>
-                </div>
+                </button>
               )}
             </For>
           </Show>
           <Show when={activeCount() > 0}>
             <button
               type="button"
-              class="sa-picker__clear"
+              role="menuitem"
+              tabindex="-1"
+              class="sa-picker__clear browse__fmenu-item"
               onClick={() => {
                 props.onClearChips();
                 close(true);
@@ -2106,87 +2161,6 @@ function BrowseFilterMenu(props: {
               Clear filters
             </button>
           </Show>
-        </div>
-      </Show>
-    </span>
-  );
-}
-
-/** Compact overflow menu (⋯) in the Browse toolbar for Pull latest & Copy catalog path. */
-function BrowseMoreMenu(props: {
-  pulling: boolean;
-  canPull: boolean;
-  hasPath: boolean;
-  onPull: () => void;
-  onCopyPath: () => void;
-}) {
-  const [open, setOpen] = createSignal(false);
-  let wrap: HTMLSpanElement | undefined;
-  let btn: HTMLButtonElement | undefined;
-  const close = (refocus = false) => {
-    setOpen(false);
-    if (refocus) btn?.focus();
-  };
-  createEffect(() => {
-    if (!open()) return;
-    const onDoc = (ev: PointerEvent) => {
-      if (!wrap?.contains(ev.target as Node)) close(false);
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault();
-        ev.stopPropagation();
-        close(true);
-      }
-    };
-    document.addEventListener('pointerdown', onDoc, true);
-    document.addEventListener('keydown', onKey, true);
-    onCleanup(() => {
-      document.removeEventListener('pointerdown', onDoc, true);
-      document.removeEventListener('keydown', onKey, true);
-    });
-  });
-
-  return (
-    <span class="browse__more" ref={wrap}>
-      <IconButton
-        ref={btn}
-        label="Catalog actions"
-        variant="ghost"
-        aria-haspopup="menu"
-        aria-expanded={open()}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Icon name="moreHorizontal" size={15} />
-      </IconButton>
-      <Show when={open()}>
-        <div class="epv__menu browse__more-menu" role="menu" aria-label="Catalog actions">
-          <button
-            type="button"
-            class="epv__menuitem"
-            role="menuitem"
-            disabled={!props.canPull || props.pulling}
-            onClick={() => {
-              close(false);
-              props.onPull();
-            }}
-          >
-            <Icon name="refresh" size={13} />
-            <span>{props.pulling ? 'Pulling latest…' : 'Pull latest from origin'}</span>
-          </button>
-          <button
-            type="button"
-            class="epv__menuitem"
-            role="menuitem"
-            disabled={!props.hasPath}
-            onClick={() => {
-              close(false);
-              props.onCopyPath();
-            }}
-          >
-            <Icon name="copy" size={13} />
-            <span>Copy catalog path</span>
-          </button>
         </div>
       </Show>
     </span>

@@ -149,12 +149,12 @@ export default function Home(props: { scenario: string }) {
         <SectionHeader label="Stack" />
         <div class="list" role="list" aria-label="Stack repository">
           <ListRow
-            icon="layers"
+            icon="shield"
             name={repoName()}
             meta={repoMeta()}
-            title={stack()?.path ?? undefined}
+            title={canManageRepo(auth()) ? `Open the stack repo${stack()?.path ? ` · ${stack()?.path}` : ''}` : `Browse the catalog${stack()?.path ? ` · ${stack()?.path}` : ''}`}
             href={canManageRepo(auth()) ? href(props.scenario, 'repo') : href(props.scenario, 'browse')}
-            state={<span class="textlink">{canManageRepo(auth()) ? 'Open stack repo ›' : 'Browse catalog ›'}</span>}
+            state={<Icon name="chevronRight" size={14} />}
           />
         </div>
         <Show when={signedOut()}>

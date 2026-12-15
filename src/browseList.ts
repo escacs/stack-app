@@ -107,12 +107,18 @@ export function rowStatus(e: JsonEntry): RowStatus | null {
   return null;
 }
 
+/** Muted text after the name: the library, or the kind when rows mix kinds. */
+export function rowBaseText(e: JsonEntry, showKind: boolean, inLibrary = false): string {
+  // A list scoped to one library already says which; the name would repeat on every row.
+  return e.library?.name && !inLibrary ? e.library.name : e.library?.name ? '' : showKind ? e.kind : '';
+}
+
+/** A status worth a pill (`experimental`, `deprecated`); `stable` is never shown. */
+export const rowStatusPill = (e: JsonEntry): string | null => (e.status && e.status !== 'stable' ? e.status : null);
+
 /** Muted text after the name: the library or kind, plus a non-stable status. `stable` is never shown. */
 export function rowKindText(e: JsonEntry, showKind: boolean, inLibrary = false): string {
-  // A list scoped to one library already says which; the name would repeat on every row.
-  const base = e.library?.name && !inLibrary ? e.library.name : e.library?.name ? '' : showKind ? e.kind : '';
-  const st = e.status && e.status !== 'stable' ? e.status : '';
-  return [base, st].filter(Boolean).join(' · ');
+  return [rowBaseText(e, showKind, inLibrary), rowStatusPill(e) ?? ''].filter(Boolean).join(' · ');
 }
 
 /** Plain label for the sort in effect. */

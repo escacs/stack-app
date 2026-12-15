@@ -1,11 +1,13 @@
 import { Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { setActionRunner } from './humanize';
-import { actionError, addStackCommand, backgroundRefresh, refreshAuth, refreshLock, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
+import { actionError, addStackCommand, backgroundRefresh, refreshAuth, refreshLock, refreshReport, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
 import { mac, runShortcut } from './commands';
-import { clearCatalogs } from './browseData';
-import { ensureCatalog } from './catalog';
+import { reloadCatalog } from './catalog';
+import { REFRESH_VIEW, actionFor } from './actions';
+import { refreshRepoSync } from './repoSync';
+import { clearMarketplaceCache } from './marketplace';
 import { goSearch, toggleDetails } from './nav';
 import { DialogHost } from './dialog';
 import { openPalette, paletteOpen, setPaletteOpen } from './overlays';
@@ -39,13 +41,23 @@ export default function App() {
   };
   const onHash = settle;
 
+  // The view on screen registers what Refresh means for it (actions.ts
+  // REFRESH_VIEW); the fallback re-reads the shared data that view shows.
   const refreshActiveView = () => {
+    const own = actionFor(REFRESH_VIEW);
+    if (own) {
+      void own.run();
+      return;
+    }
     const v = view();
     if (v === 'project') {
       void refreshLock();
+      void refreshReport();
+      void reloadCatalog(config());
     } else if (v === 'browse' || v === 'repo' || v === 'marketplaces') {
-      clearCatalogs();
-      void ensureCatalog(config());
+      if (v === 'marketplaces') clearMarketplaceCache();
+      if (v === 'repo') void refreshRepoSync();
+      void reloadCatalog(config());
     } else {
       void refreshAuth();
       void revalidateStack();

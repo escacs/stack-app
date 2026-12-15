@@ -30,11 +30,13 @@ import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
 import { Button, CliErr, Empty, OverflowMenu, Picker } from '../ui';
 import { DetailsPane, EmptyState, KeyValue, ListRow, Pane, PaneHeader, Popover, SearchField, SectionHeader, Skeleton, StateWord, Tabs } from '../layout';
-import { Icon } from '../icons';
+import { Icon, kindIcon } from '../icons';
+import { REFRESH_VIEW, useAction } from '../actions';
+import { modalOpen } from '../modal';
 import { toastFailure } from '../mutations';
 import { confirmDialog } from '../dialog';
 import { Markdown, mimeFor } from '../site';
-import { fmtBytes, pluralOf } from '../parse';
+import { fmtBytes, kindOf, pluralOf } from '../parse';
 import {
   changedEntryIds,
   entryDirOf,
@@ -133,6 +135,9 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
       document.removeEventListener('visibilitychange', onFocus);
     });
   });
+
+  // The shell's Refresh shortcut: re-list the catalog and re-probe branch, Pull and PR state.
+  useAction(REFRESH_VIEW, { run: () => Promise.all([reloadCatalog(config()), refreshRepoSync()]) });
 
   const repoName = () => auth()?.repoSlug || config()?.stackRepo || (stack()?.path ?? '').split(/[\\/]+/).filter(Boolean).pop() || 'Stack repo';
 
@@ -236,7 +241,6 @@ export function RoleChip() {
         <>
           <Icon name="shield" size={12} />
           <span>{auth() ? roleLabel(auth()?.role) : 'Access'}</span>
-          <Icon name="info" size={12} />
         </>
       }
     >
@@ -354,6 +358,7 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
                           const tags = () => tagLine(visibleTags(e.tags, e));
                           return (
                             <ListRow
+                              icon={kindIcon(e.kind)}
                               name={e.name ?? e.id}
                               meta={e.summary}
                               title={e.id}
@@ -419,14 +424,21 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
   const [removing, setRemoving] = createSignal(false);
   let saved = { summary: '', tags: '', status: 'active' };
   let seededFor = '';
+  /** The entry whose drafts the fields hold: a save always targets it, even after the route moved on. */
+  let draftFor: JsonEntry | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
 
   createEffect(() => {
     const e = entry();
     if (!e || seededFor === e.id) return;
+    // Switching entries flushes the previous entry's pending edit before its drafts are replaced
+    // (save() snapshots the fields synchronously, so the reset below cannot leak into it).
+    if (timer && draftFor && draftFor.id !== e.id) void save();
     seededFor = e.id;
+    draftFor = e;
     clearTimeout(timer);
+    timer = undefined;
     setSummary(e.summary ?? '');
     setTags(visibleTags(e.tags, e));
     setStatus(normalizeEntryStatus(e.status));
@@ -435,37 +447,45 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
     setSaveErr(null);
   });
 
-  const dirty = () =>
-    summary().trim() !== saved.summary || tags().join(',') !== saved.tags || status() !== saved.status;
-
   async function save(): Promise<void> {
     clearTimeout(timer);
     timer = undefined;
-    const e = entry();
+    const e = draftFor ?? entry();
     if (!e || !props.canContribute) return;
-    if (saving) await saving;
-    if (!dirty()) return;
+    // Snapshot before any await: the fields may be reseeded for another entry meanwhile.
     const next = { summary: summary().trim(), tags: tags().join(','), status: status() };
-    setSaveState('saving');
-    setSaveErr(null);
+    const tagList = tags();
+    const base = saved;
+    if (saving) await saving;
+    const prev = seededFor === e.id ? saved : base;
+    if (next.summary === prev.summary && next.tags === prev.tags && next.status === prev.status) return;
+    const current = () => seededFor === e.id;
+    if (current()) {
+      setSaveState('saving');
+      setSaveErr(null);
+    }
     saving = (async () => {
       try {
         const out = await repoUpdateEntry({
           stackDir: repoStackDir(),
           id: e.id,
-          summary: next.summary !== saved.summary ? next.summary : null,
-          tags: next.tags !== saved.tags ? tags() : null,
+          summary: next.summary !== prev.summary ? next.summary : null,
+          tags: next.tags !== prev.tags ? tagList : null,
           // Only send a status the user changed: a legacy `stable` entry keeps its value on a summary/tag edit.
-          status: next.status !== saved.status ? next.status : null,
+          status: next.status !== prev.status ? next.status : null,
         });
         okOrThrow(out, 'Update');
-        saved = next;
+        if (current()) saved = next;
         noteRepoAction(entryDirOf(e), 'update');
-        setSaveState('saved');
+        if (current()) setSaveState('saved');
         await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
       } catch (err) {
-        setSaveState('error');
-        setSaveErr(errText(err));
+        if (current()) {
+          setSaveState('error');
+          setSaveErr(errText(err));
+        } else {
+          toastFailure(`Could not save ${e.name ?? e.id}`, err);
+        }
       } finally {
         saving = null;
       }
@@ -591,7 +611,7 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
   };
   const readOnlyReason = 'Editing needs push or pull-request access';
   const kindLabel = () => {
-    const k = entry()?.kind ?? props.id.split('/')[0];
+    const k = entry()?.kind ?? kindOf(props.id);
     const p = pluralOf(k);
     return p[0]?.toUpperCase() + p.slice(1);
   };
@@ -838,7 +858,8 @@ function RepoChanges(props: { scenario: string; canContribute: boolean; workflow
   // ⌘↩ / Ctrl+Enter submits from anywhere in the Changes view.
   onMount(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey) && !ev.defaultPrevented) {
+      if (ev.key !== 'Enter' || !(ev.metaKey || ev.ctrlKey) || ev.shiftKey || ev.altKey) return;
+      if (!ev.defaultPrevented && !modalOpen()) {
         ev.preventDefault();
         void publish();
       }

@@ -1,10 +1,10 @@
 // Marketplaces (`#/marketplaces`): external Claude Skills marketplaces and
 // shadcn/ui registries, as one calm list grouped by source. One toolbar row
-// (search, source, kind, refresh, Sources…). Every item carries the two
-// things you can do with it: Add to project (when a project is open) and
-// Add to stack repo (when you can push to or open pull requests on the stack
-// repo). Copy command and Docs sit in the row's ⋯. Sources are added,
-// toggled and removed in one dialog; the list is saved in the app config.
+// (search, source, kind, refresh, Sources…). Row actions appear on hover or
+// focus: Add to project (when a project is open) beside the row's ⋯, which
+// holds Add to stack repo (when you can push to or open pull requests on the
+// stack repo), Copy command and Docs. Sources are added, toggled and removed
+// in one dialog; the list is saved in the app config.
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { errText, marketplaceInstall, type MarketplaceSource } from '../bridge';
 import { authInfo, config, refreshLock, refreshReport, saveAppConfig } from '../store';
@@ -22,8 +22,9 @@ import {
 } from '../marketplace';
 import { canManageRepo } from '../repoAccess';
 import { Button, CliErr, OverflowMenu, Picker, type OverflowItem } from '../ui';
-import { EmptyState, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton } from '../layout';
-import { Icon } from '../icons';
+import { EmptyState, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton, StateWord } from '../layout';
+import { Icon, kindIcon } from '../icons';
+import { REFRESH_VIEW, useAction } from '../actions';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { readCollapsed, toggleKey, writeCollapsed } from '../remember';
@@ -82,6 +83,15 @@ export default function Marketplaces(props: { scenario: string }) {
     void loadAll(false);
   });
 
+  // A source filter naming a source that was removed or turned off would hide everything.
+  createEffect(() => {
+    const cur = source();
+    if (cur !== 'all' && !sources().some((s) => s.name === cur)) setSource('all');
+  });
+
+  // The shell's Refresh shortcut reloads every source, like the toolbar button.
+  useAction(REFRESH_VIEW, { run: () => loadAll(true) });
+
   const visible = createMemo(() => {
     const list = filterMarketplaceItems(items(), query(), kind());
     return source() === 'all' ? list : list.filter((i) => i.sourceName === source());
@@ -123,8 +133,14 @@ export default function Marketplaces(props: { scenario: string }) {
   }
 
   const rowMenu = (item: MarketplaceItem) => (): OverflowItem[] => {
-    const out: OverflowItem[] = [{ key: 'copy', label: 'Copy install command', title: marketplaceInstallCommand(item), onPick: () => void copyCommand(item) }];
-    if (item.homepage) out.push({ key: 'docs', label: 'Open docs', onPick: () => window.open(item.homepage, '_blank', 'noopener,noreferrer') });
+    const out: OverflowItem[] = [];
+    if (canCurate()) {
+      out.push({ key: 'curate', label: 'Add to stack repo…', title: 'Curate this item into the stack repo as a new catalog entry', onPick: () => setCurating(item) });
+    }
+    out.push({ key: 'copy', label: 'Copy install command', title: marketplaceInstallCommand(item), onPick: () => void copyCommand(item) });
+    // Only open web links: a registry could hand us any scheme.
+    const home = item.homepage;
+    if (home && /^https?:\/\//i.test(home)) out.push({ key: 'docs', label: 'Open docs', title: home, onPick: () => window.open(home, '_blank', 'noopener,noreferrer') });
     return out;
   };
 
@@ -213,12 +229,13 @@ export default function Marketplaces(props: { scenario: string }) {
                         <For each={g.items}>
                           {(item) => (
                             <ListRow
-                              icon={item.kind === 'skill' ? 'terminal' : 'layers'}
+                              icon={kindIcon(item.kind)}
                               name={item.title}
                               meta={item.description}
                               title={item.description}
-                              state={<span class="dimtxt">{item.version ? `${item.kind} · v${item.version}` : item.kind}</span>}
-                              action={
+                              state={item.version ? <span class="dimtxt">v{item.version}</span> : undefined}
+                              action={installingId() === item.id ? <StateWord tone="info">Adding…</StateWord> : undefined}
+                              menu={
                                 <span class="lrow__btns">
                                   <Show when={hasProject()}>
                                     <Button
@@ -227,12 +244,7 @@ export default function Marketplaces(props: { scenario: string }) {
                                       title={`Import ${item.title} into ${config()?.project ?? 'the open project'}`}
                                       onClick={() => void addToProject(item)}
                                     >
-                                      {installingId() === item.id ? 'Adding…' : 'Add to project'}
-                                    </Button>
-                                  </Show>
-                                  <Show when={canCurate()}>
-                                    <Button size="sm" title="Curate this item into the stack repo as a new catalog entry" onClick={() => setCurating(item)}>
-                                      Add to stack repo
+                                      Add to project
                                     </Button>
                                   </Show>
                                   <OverflowMenu label={`More for ${item.title}`} items={rowMenu(item)} />
@@ -328,7 +340,7 @@ function SourcesDialog(props: { initial: MarketplaceSource[]; onClose: () => voi
           <For each={list()}>
             {(m, i) => (
               <ListRow
-                icon={m.kind === 'shadcn' ? 'layers' : 'globe'}
+                icon="globe"
                 name={m.name}
                 meta={<span class="mono">{m.url}</span>}
                 dim={m.enabled === false}

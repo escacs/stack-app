@@ -64,7 +64,7 @@ export function Updates(props: { version?: string | null; tip?: string }) {
       setUpdate(u);
       pushToast(
         u
-          ? { tone: 'info', title: `Version ${u.version} is available`, description: 'Install it from the sidebar footer.' }
+          ? { tone: 'info', title: `Version ${u.version} is available`, description: 'Install it from Settings › General or the account menu.' }
           : { tone: 'success', title: 'You are up to date' },
       );
       if (!u) {
@@ -183,10 +183,9 @@ export function Updates(props: { version?: string | null; tip?: string }) {
             )}
           </Match>
           <Match when={true}>
-            <Icon name="check" size={14} />
-            <button class="linklike fadein" title={LABEL.checkAppUpdates} onClick={() => void check()}>
-              App updates
-            </button>
+            <Button size="sm" type="button" class="fadein" title={LABEL.checkAppUpdates} onClick={() => void check()}>
+              Check for updates
+            </Button>
           </Match>
         </Switch>
       </span>

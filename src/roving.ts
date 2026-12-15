@@ -39,5 +39,8 @@ export function rovingGroup(selector: string, axis: Axis = 'vertical') {
 
 /** Sidebar nav items: one stop, up/down. */
 export const roving = rovingGroup('a.sa-nav-item, button.sa-nav-item, .navgroup__sync', 'vertical');
-/** Toolbar buttons (Browse filter/sort/import): one stop, left/right. Pickers keep Up/Down for their menu. */
-export const rovingBar = rovingGroup('button:not(.skip-link)', 'horizontal');
+/**
+ * Toolbar buttons (Browse filter/sort/import): one stop, left/right. Pickers keep Up/Down for their menu,
+ * and the items of a menu opened inside the toolbar are the menu's own (it handles Home/End itself).
+ */
+export const rovingBar = rovingGroup('button:not(.skip-link):not([role^="menuitem"])', 'horizontal');

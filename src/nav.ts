@@ -1,7 +1,11 @@
 // Navigation the shell and the palette share: go to a view, and the `/`
 // catalog search (Browse owns the one search box; elsewhere it lands there
 // first, then focuses it).
+import { actionFor } from './actions';
 import { href, parseHash } from './router';
+
+/** Browse registers this while mounted: it closes its open entry, or reopens the last one. */
+export const BROWSE_TOGGLE_DETAILS = 'browse-toggle-details';
 
 export const currentScenario = (): string => parseHash(location.hash).scenario;
 
@@ -20,13 +24,19 @@ export function goMarketplaces(): void {
 }
 
 /**
- * Close the details pane of the current list (Project or Repo catalog), or
- * reopen the last one closed this way: the old sidebar shortcut's new job.
+ * Close the details pane of the current list (Project, Browse or Repo
+ * catalog), or reopen the last one closed this way: the old sidebar
+ * shortcut's new job. Browse owns its route shape (an entry id or a kind),
+ * so it handles the toggle itself.
  */
 let lastDetail: string | null = null;
 export function toggleDetails(): void {
   const { scenario, segs } = parseHash(location.hash);
   const head = segs[0];
+  if (head === 'browse') {
+    void actionFor(BROWSE_TOGGLE_DETAILS)?.run();
+    return;
+  }
   if (head === 'project' || head === 'installed') {
     if (segs.length > 1) {
       lastDetail = location.hash;

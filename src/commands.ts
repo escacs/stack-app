@@ -16,8 +16,8 @@ import { actionFor } from './actions';
 import { catalogEntries, ensureCatalog } from './catalog';
 import { go, goMarketplaces, goPresets, goSearch, toggleDetails } from './nav';
 import { openHelp } from './overlays';
-import { IMPORTS_GROUP, resultRows, type PaletteRow, type Rankable } from './palette';
-import type { IconName } from './icons';
+import { resultRows, type PaletteRow, type Rankable } from './palette';
+import { kindIcon, type IconName } from './icons';
 import { href, parseHash, resolveView } from './router';
 import { detectMac, isTyping, matchCombo, parseBinding, shortcuts, type Combo } from './shortcuts';
 import { config, lock, switchProject, switchTargetDir, switchWorker } from './store';
@@ -49,7 +49,8 @@ const nameOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1);
 function rowCommand(row: PaletteRow): Command {
   return {
     ...row,
-    icon: row.group === IMPORTS_GROUP ? 'box' : 'layers',
+    // The kind's own icon (icons.tsx KIND_ICON), the same glyph every list shows for it.
+    icon: kindIcon(kindOf(row.id.slice(row.id.indexOf(':') + 1))),
     disabled: null,
     run: () => {
       location.hash = row.route;
@@ -73,10 +74,10 @@ function build(): Command[] {
 
   add({ id: 'go-home', title: 'Go to Home', group: 'Navigate', icon: 'home', keywords: 'hub start projects overview', run: () => go('home') });
   add({ id: 'go-project', title: 'Go to Project', group: 'Navigate', icon: 'folder', shortcut: { mod: true, key: '1' }, keywords: 'imports drift', run: () => go('project'), disabled: hasProject ? null : NEED_PROJECT });
-  add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'layers', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
-  add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', shortcut: { mod: true, key: '3' }, keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
-  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces });
-  add({ id: 'go-repo', title: 'Manage stack repository', group: 'Navigate', icon: 'shield', keywords: 'admin catalog curate admins access stack repo', run: () => go('repo') });
+  add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'compass', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', shortcut: { mod: true, key: '3' }, keywords: 'external skills shadcn registry marketplace', run: goMarketplaces });
+  add({ id: 'go-repo', title: 'Manage stack repository', group: 'Navigate', icon: 'shield', shortcut: { mod: true, key: '4' }, keywords: 'admin catalog curate admins access stack repo', run: () => go('repo') });
   add({ id: 'go-settings', title: 'Open Settings', group: 'Navigate', icon: 'settings', shortcut: { mod: true, key: ',' }, keywords: 'preferences config stack repo scan roots marketplaces t3', run: () => go('settings') });
   add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: parseBinding(shortcuts().search) ?? { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
 

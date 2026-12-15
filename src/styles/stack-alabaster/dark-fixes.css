@@ -18,8 +18,6 @@
 :root[data-theme="dark"] .diff__srow[data-kind="upstream"] td:nth-child(4) { background: rgb(var(--success-rgb) / .12); }
 :root[data-theme="dark"] .diff__srow[data-kind="yours"] td:nth-child(4),
 :root[data-theme="dark"] .diff__srow[data-kind="upstream"] td:nth-child(2) { background: var(--surface-low); }
-:root[data-theme="dark"] .erow[data-selected] { background: rgb(var(--tertiary-rgb) / .14); }
-:root[data-theme="dark"] .erow:hover:not([data-selected]) { background: rgb(var(--on-surface-rgb) / .055); }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -40,6 +38,4 @@
   :root:not([data-theme="light"]) .diff__srow[data-kind="upstream"] td:nth-child(4) { background: rgb(var(--success-rgb) / .12); }
   :root:not([data-theme="light"]) .diff__srow[data-kind="yours"] td:nth-child(4),
   :root:not([data-theme="light"]) .diff__srow[data-kind="upstream"] td:nth-child(2) { background: var(--surface-low); }
-  :root:not([data-theme="light"]) .erow[data-selected] { background: rgb(var(--tertiary-rgb) / .14); }
-  :root:not([data-theme="light"]) .erow:hover:not([data-selected]) { background: rgb(var(--on-surface-rgb) / .055); }
 }

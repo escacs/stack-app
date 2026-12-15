@@ -6,7 +6,7 @@
 import { createMemo, untrack, type JSX } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { KINDS } from './parse';
-import { Icon, type IconName } from './icons';
+import { Icon, kindIcon } from './icons';
 import type { EntryLibrary, JsonEntry } from './json';
 
 // ------------------------------------------------------------------ glyphs
@@ -23,23 +23,12 @@ export const SPRITE: Record<string, [string, string]> = {
   worker: ['☻', '☺'], /* taste-skill-ignore: ascii sprite, font-variant-emoji text */
 };
 
-/** Outline icon per catalog kind (the alabaster look; SPRITE keeps the web's glyph table). */
-const KIND_ICON: Record<string, IconName> = {
-  skill: 'terminal',
-  style: 'palette',
-  system: 'box',
-  component: 'layers',
-  library: 'folder',
-  asset: 'box',
-  template: 'list',
-  worker: 'user',
-};
 
 /** Kind icon; imported (hollow in the web's glyph table) entries render quieter. */
 export function Sprite(props: { kind: string; origin?: string }) {
   return (
     <span class={`sp${props.origin === 'imported' ? ' imported' : ''}`} aria-hidden="true">
-      <Icon name={KIND_ICON[props.kind] ?? 'list'} size={15} />
+      <Icon name={kindIcon(props.kind)} size={15} />
     </span>
   );
 }
