@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-i18n-title="meta.homeTitle">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -46,6 +46,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="showcase.css">
   <link rel="stylesheet" href="effects.css">
+  <script src="i18n.js" defer></script>
   <script src="main.js" defer></script>
   <script src="showcase.js" defer></script>
   <script src="effects.js" defer></script>
@@ -129,7 +130,7 @@
     <symbol id="ic-check" viewBox="0 0 16 16"><path d="m3.25 8.5 3 3 6.5-7"/></symbol>
   </svg>
 
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
   <header class="site-header">
     <nav class="nav" aria-label="Primary">
@@ -138,7 +139,7 @@
         <span class="brand__word">stack</span>
       </a>
       <div class="nav__links" id="nav-links">
-        <a href="https://github.com/escacs/stack-app/wiki">Docs <span class="ext" aria-hidden="true">↗</span></a>
+        <a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="nav.docs">Docs</span> <span class="ext" aria-hidden="true">↗</span></a>
         <a href="https://github.com/escacs/stack-app">GitHub <span class="ext" aria-hidden="true">↗</span></a>
       </div>
       <div class="nav__end">
@@ -146,14 +147,14 @@
           <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/></svg>
           <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>
         </button>
-        <a class="nav__cta" href="download/" data-fx-magnet="4">Download</a>
-        <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
+        <a class="nav__cta" href="download/" data-fx-magnet="4" data-i18n="nav.download">Download</a>
+        <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet" data-i18n="nav.menu">Menu</button>
       </div>
     </nav>
     <div class="sheet" id="menu-sheet" hidden>
-      <a href="https://github.com/escacs/stack-app/wiki">Docs ↗</a>
+      <a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="nav.docs">Docs</span> ↗</a>
       <a href="https://github.com/escacs/stack-app">GitHub ↗</a>
-      <a href="download/">Download</a>
+      <a href="download/" data-i18n="nav.download">Download</a>
     </div>
   </header>
 
@@ -165,14 +166,14 @@
       <section class="hero" id="top" aria-labelledby="hero-h">
         <div class="wrap hero__inner">
           <h1 id="hero-h" data-fx-blur-text data-fx-blur-stagger="42">
-            <span class="line">A shared catalog for agent</span>
-            <span class="line">skills and UI components</span>
+            <span class="line" data-i18n="hero.line1">A shared catalog for agent</span>
+            <span class="line" data-i18n="hero.line2">skills and UI components</span>
           </h1>
-          <p class="hero__sub" data-rise style="--d:300ms">Stack by Escacs keeps your team's skills, components, and styles in one Git repo.</p>
+          <p class="hero__sub" data-rise style="--d:300ms" data-i18n="hero.sub">Stack by Escacs keeps your team's skills, components, and styles in one Git repo.</p>
 
           <div class="hero__actions" data-rise style="--d:380ms">
-            <a class="btn btn--primary" data-os-download data-fx-magnet="5" href="download/">Download desktop app</a>
-            <a class="link-arrow" href="https://github.com/escacs/stack-app/wiki">Docs &amp; Help <span class="arrow" aria-hidden="true">↗</span></a>
+            <a class="btn btn--primary" data-os-download data-fx-magnet="5" href="download/" data-i18n="hero.download">Download desktop app</a>
+            <a class="link-arrow" href="https://github.com/escacs/stack-app/wiki"><span data-i18n="hero.docs">Docs &amp; Help</span> <span class="arrow" aria-hidden="true">↗</span></a>
           </div>
 
           <div class="install install--pill" id="install" role="group" aria-label="Install the Stack CLI" data-fx-border-beam="fast" data-rise style="--d:460ms">
@@ -185,7 +186,7 @@
             </div>
             <div class="install__body" id="install-cmd" role="tabpanel" aria-labelledby="tab-curl" tabindex="0">
               <pre><code><span class="prompt" aria-hidden="true">$ </span><span id="install-text">curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh</span></code></pre>
-              <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button>
+              <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle" data-i18n="copy.idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true" data-i18n="copy.done">Copied</span></button>
             </div>
             <span class="sr-only" id="copy-status" aria-live="polite"></span>
           </div>
@@ -196,10 +197,10 @@
         <div class="wrap wrap--wide stage-wrap" data-fx-stage-settle data-fx-stage-tilt="6.5">
           <div class="stage" data-fx-border-beam="slow">
             <div class="stage__tabs" role="tablist" aria-label="Desktop app screens">
-              <button role="tab" type="button" id="st-home" aria-selected="true" aria-controls="sp-home">Home</button>
-              <button role="tab" type="button" id="st-browse" aria-selected="false" tabindex="-1" aria-controls="sp-browse">Catalog</button>
-              <button role="tab" type="button" id="st-detail" aria-selected="false" tabindex="-1" aria-controls="sp-detail">Entry detail</button>
-              <button role="tab" type="button" id="st-changes" aria-selected="false" tabindex="-1" aria-controls="sp-changes">Changes &amp; PRs</button>
+              <button role="tab" type="button" id="st-home" aria-selected="true" aria-controls="sp-home" data-i18n="stage.home">Home</button>
+              <button role="tab" type="button" id="st-browse" aria-selected="false" tabindex="-1" aria-controls="sp-browse" data-i18n="stage.catalog">Catalog</button>
+              <button role="tab" type="button" id="st-detail" aria-selected="false" tabindex="-1" aria-controls="sp-detail" data-i18n="stage.detail">Entry detail</button>
+              <button role="tab" type="button" id="st-changes" aria-selected="false" tabindex="-1" aria-controls="sp-changes" data-i18n="stage.changes">Changes &amp; PRs</button>
             </div>
             <div class="stage__frame">
               <div id="stack-showcase"></div>
@@ -214,8 +215,8 @@
     <section class="section harness" id="harnesses" aria-labelledby="harness-h">
       <div class="wrap">
         <header class="sec-head" data-fx-reveal="rise">
-          <h2 id="harness-h">Install Stack's skill into seven agent harnesses.</h2>
-          <p><code>stack skill install</code> writes one <code>SKILL.md</code> to every harness it detects. Add <code>--all</code> for every one.</p>
+          <h2 id="harness-h" data-i18n="harness.h">One skill, seven agent harnesses.</h2>
+          <p data-i18n-html="harness.sub"><code>stack skill install</code> writes <code>SKILL.md</code> to every detected harness. Pass <code>--all</code> for all seven.</p>
         </header>
 
         <div class="hub" data-fx-beam-stage data-fx-beam-layout="auto">
@@ -226,7 +227,7 @@
               <div class="hub__top">
                 <span class="hub__logo" aria-hidden="true"><svg class="hub__mark"><use href="#mark"/></svg></span>
                 <div class="hub__id">
-                  <p class="hub__name">Your stack repo</p>
+                  <p class="hub__name" data-i18n="harness.repoTitle">Your stack repo</p>
                   <code class="hub__slug">owner/my-stack</code>
                 </div>
               </div>
@@ -246,7 +247,7 @@
                 <svg class="i-check"><use href="#ic-check"/></svg>
               </span>
             </button>
-            <p class="hub__hint">Hover a harness to target it. Click to copy.</p>
+            <p class="hub__hint" data-i18n="harness.hint">Hover to target a harness. Click to copy.</p>
           </div>
 
           <ul class="hub__nodes" role="list" aria-label="Agent harnesses">
@@ -256,7 +257,7 @@
             <li><button class="hnode" type="button" data-fx-beam-node="opencode" data-harness="opencode" data-copy="stack skill install --harness opencode" aria-label="Copy command: stack skill install --harness opencode"><span class="hnode__name">OpenCode</span><code class="hnode__path" title="~/.config/opencode/skills" data-fx-decrypt>~/.config/opencode/skills</code><span class="hnode__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></button></li>
             <li><button class="hnode" type="button" data-fx-beam-node="gemini" data-harness="gemini" data-copy="stack skill install --harness gemini" aria-label="Copy command: stack skill install --harness gemini"><span class="hnode__name">Antigravity</span><code class="hnode__path" title="~/.gemini/antigravity/skills" data-fx-decrypt>~/.gemini/antigravity/skills</code><span class="hnode__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></button></li>
             <li><button class="hnode" type="button" data-fx-beam-node="windsurf" data-harness="windsurf" data-copy="stack skill install --harness windsurf" aria-label="Copy command: stack skill install --harness windsurf"><span class="hnode__name">Windsurf</span><code class="hnode__path" title="~/.codeium/windsurf/skills" data-fx-decrypt>~/.codeium/windsurf/skills</code><span class="hnode__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></button></li>
-            <li><button class="hnode" type="button" data-fx-beam-node="agents" data-harness="agents" data-copy="stack skill install --harness agents" aria-label="Copy command: stack skill install --harness agents"><span class="hnode__name">Universal Agents</span><code class="hnode__path" title="~/.agents/skills" data-fx-decrypt>~/.agents/skills</code><span class="hnode__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></button></li>
+            <li><button class="hnode" type="button" data-fx-beam-node="agents" data-harness="agents" data-copy="stack skill install --harness agents" aria-label="Copy command: stack skill install --harness agents"><span class="hnode__name" data-i18n="harness.universal">Universal Agents</span><code class="hnode__path" title="~/.agents/skills" data-fx-decrypt>~/.agents/skills</code><span class="hnode__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></button></li>
           </ul>
         </div>
       </div>
@@ -266,21 +267,21 @@
     <section class="section bento" id="features" aria-labelledby="bento-h">
       <div class="wrap">
         <header class="sec-head" data-fx-reveal="rise">
-          <h2 id="bento-h">Browse, import, review and publish from one catalog.</h2>
+          <h2 id="bento-h" data-i18n="bento.h">Browse, import, and publish from one catalog.</h2>
         </header>
 
         <div class="bento__grid" data-fx-stagger="60">
           <!-- 1 · CLI terminal -->
           <article class="bento__card bento__card--cli" id="cli" aria-labelledby="b-cli-h" data-fx-tilt data-fx-tilt-max="3.5" data-fx-spotlight data-fx-reveal>
             <header class="bento__head">
-              <h3 id="b-cli-h">Readable tables, parseable JSON</h3>
-              <p>Every command prints an aligned table for people, or structured output with <code>--json</code> for agents.</p>
+              <h3 id="b-cli-h" data-i18n="cli.h">Readable tables, parseable JSON</h3>
+              <p data-i18n-html="cli.sub">Aligned tables for people, <code>--json</code> for agents.</p>
             </header>
             <div class="bento__body">
               <div class="term" role="group" aria-label="stack list output in human and JSON form">
                 <div class="term__head">
                   <div class="seg" role="tablist" aria-label="Output format">
-                    <button role="tab" type="button" id="tt-human" aria-selected="true" aria-controls="tp-human">Human</button>
+                    <button role="tab" type="button" id="tt-human" aria-selected="true" aria-controls="tp-human" data-i18n="cli.tabHuman">Human</button>
                     <button role="tab" type="button" id="tt-json" aria-selected="false" tabindex="-1" aria-controls="tp-json"><code>--json</code></button>
                   </div>
                   <span class="term__title" id="term-title">$ stack list</span>
@@ -376,16 +377,16 @@
           <!-- 2 · Publish workflow -->
           <article class="bento__card bento__card--publish" id="workflow" aria-labelledby="b-pub-h" data-fx-tilt data-fx-tilt-max="3.5" data-fx-spotlight data-fx-reveal>
             <header class="bento__head">
-              <h3 id="b-pub-h">Opens a PR when main is protected</h3>
-              <p>Stack reads your GitHub role, branch protection and rulesets, then picks how to publish.</p>
+              <h3 id="b-pub-h" data-i18n="wf.h">Opens a PR when main is protected</h3>
+              <p data-i18n="wf.sub">Detects your GitHub role and branch rules, then picks push, PR, or fork.</p>
             </header>
             <div class="bento__body bento__body--stack">
               <div class="wf__bar">
                 <div class="pills" role="tablist" aria-label="Publish workflow">
-                  <button role="tab" type="button" id="wf-direct" aria-controls="wp-direct" aria-selected="false" tabindex="-1" data-wf="direct-push" data-note="Write access, unprotected branch"><code>direct-push</code></button>
-                  <button role="tab" type="button" id="wf-pr" aria-controls="wp-pr" aria-selected="true" data-wf="pull-request" data-note="Write access, protected branch"><code>pull-request</code></button>
-                  <button role="tab" type="button" id="wf-fork" aria-controls="wp-fork" aria-selected="false" tabindex="-1" data-wf="fork-pr" data-note="Read access, forking allowed"><code>fork-pr</code></button>
-                  <button role="tab" type="button" id="wf-ro" aria-controls="wp-ro" aria-selected="false" tabindex="-1" data-wf="read-only" data-note="Read-only or archived repository"><code>read-only</code></button>
+                  <button role="tab" type="button" id="wf-direct" aria-controls="wp-direct" aria-selected="false" tabindex="-1" data-wf="direct-push" data-note="Write access, unprotected branch" data-i18n-note="wf.direct.note"><code>direct-push</code></button>
+                  <button role="tab" type="button" id="wf-pr" aria-controls="wp-pr" aria-selected="true" data-wf="pull-request" data-note="Write access, protected branch" data-i18n-note="wf.pr.note"><code>pull-request</code></button>
+                  <button role="tab" type="button" id="wf-fork" aria-controls="wp-fork" aria-selected="false" tabindex="-1" data-wf="fork-pr" data-note="Read access, forking allowed" data-i18n-note="wf.fork.note"><code>fork-pr</code></button>
+                  <button role="tab" type="button" id="wf-ro" aria-controls="wp-ro" aria-selected="false" tabindex="-1" data-wf="read-only" data-note="Read-only or archived repository" data-i18n-note="wf.ro.note"><code>read-only</code></button>
                 </div>
                 <p class="pills__note" id="wf-note" aria-live="polite">Write access, protected branch</p>
               </div>
@@ -407,35 +408,35 @@
 
               <div class="wf__out">
                 <div class="wf__panel" role="tabpanel" id="wp-direct" aria-labelledby="wf-direct" hidden>
-                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt>Role</dt><dd>write</dd></div><div><dt>Protection</dt><dd>off</dd></div><div><dt>Result</dt><dd>push</dd></div></dl>
+                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt data-i18n="wf.fact.role">Role</dt><dd data-i18n="wf.val.write">write</dd></div><div><dt data-i18n="wf.fact.protection">Protection</dt><dd data-i18n="wf.val.off">off</dd></div><div><dt data-i18n="wf.fact.result">Result</dt><dd data-i18n="wf.val.push">push</dd></div></dl>
                   <div class="out-card">
                     <p class="out-card__title">chore(stack): update file-pr</p>
-                    <p class="out-card__meta">Commit to <code>main</code></p>
-                    <span class="out-card__btn" aria-hidden="true">Push to main</span>
+                    <p class="out-card__meta" data-i18n-html="wf.direct.meta">Commit to <code>main</code></p>
+                    <span class="out-card__btn" aria-hidden="true" data-i18n="wf.direct.btn">Push to main</span>
                   </div>
                 </div>
                 <div class="wf__panel" role="tabpanel" id="wp-pr" aria-labelledby="wf-pr">
-                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt>Role</dt><dd>write</dd></div><div><dt>Protection</dt><dd>on</dd></div><div><dt>Result</dt><dd>branch + PR</dd></div></dl>
+                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt data-i18n="wf.fact.role">Role</dt><dd data-i18n="wf.val.write">write</dd></div><div><dt data-i18n="wf.fact.protection">Protection</dt><dd data-i18n="wf.val.on">on</dd></div><div><dt data-i18n="wf.fact.result">Result</dt><dd data-i18n="wf.val.branchPr">branch + PR</dd></div></dl>
                   <div class="out-card">
                     <p class="out-card__title">chore(stack): update file-pr</p>
-                    <p class="out-card__meta"><code>stack/alex/update-file-pr</code> <span>into</span> <code>main</code></p>
-                    <span class="out-card__btn" aria-hidden="true">Create pull request</span>
+                    <p class="out-card__meta"><code>stack/alex/update-file-pr</code> <span data-i18n="wf.into">into</span> <code>main</code></p>
+                    <span class="out-card__btn" aria-hidden="true" data-i18n="wf.pr.btn">Create pull request</span>
                   </div>
                 </div>
                 <div class="wf__panel" role="tabpanel" id="wp-fork" aria-labelledby="wf-fork" hidden>
-                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt>Role</dt><dd>read</dd></div><div><dt>Forking</dt><dd>allowed</dd></div><div><dt>Result</dt><dd>fork + PR</dd></div></dl>
+                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt data-i18n="wf.fact.role">Role</dt><dd data-i18n="wf.val.read">read</dd></div><div><dt data-i18n="wf.fact.forking">Forking</dt><dd data-i18n="wf.val.allowed">allowed</dd></div><div><dt data-i18n="wf.fact.result">Result</dt><dd data-i18n="wf.val.forkPr">fork + PR</dd></div></dl>
                   <div class="out-card">
                     <p class="out-card__title">chore(stack): update file-pr</p>
-                    <p class="out-card__meta"><code>alex/my-stack:stack/alex/update-file-pr</code> <span>into</span> <code>owner/my-stack:main</code></p>
-                    <span class="out-card__btn" aria-hidden="true">Create pull request</span>
+                    <p class="out-card__meta"><code>alex/my-stack:stack/alex/update-file-pr</code> <span data-i18n="wf.into">into</span> <code>owner/my-stack:main</code></p>
+                    <span class="out-card__btn" aria-hidden="true" data-i18n="wf.pr.btn">Create pull request</span>
                   </div>
                 </div>
                 <div class="wf__panel" role="tabpanel" id="wp-ro" aria-labelledby="wf-ro" hidden>
-                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt>Role</dt><dd>read</dd></div><div><dt>Forking</dt><dd>off</dd></div><div><dt>Result</dt><dd>import only</dd></div></dl>
+                  <dl class="wf__facts" aria-label="What Stack checked"><div><dt data-i18n="wf.fact.role">Role</dt><dd data-i18n="wf.val.read">read</dd></div><div><dt data-i18n="wf.fact.forking">Forking</dt><dd data-i18n="wf.val.off">off</dd></div><div><dt data-i18n="wf.fact.result">Result</dt><dd data-i18n="wf.val.importOnly">import only</dd></div></dl>
                   <div class="out-card out-card--muted">
-                    <p class="out-card__title">Publishing is off. Import still works.</p>
-                    <p class="out-card__meta">You can browse and import from <code>owner/my-stack</code>.</p>
-                    <span class="out-card__btn is-disabled" aria-hidden="true">Publish</span>
+                    <p class="out-card__title" data-i18n="wf.ro.title">Read-only repo. Import still works.</p>
+                    <p class="out-card__meta" data-i18n-html="wf.ro.meta">Browse and import from <code>owner/my-stack</code>.</p>
+                    <span class="out-card__btn is-disabled" aria-hidden="true" data-i18n="wf.ro.btn">Publish</span>
                   </div>
                 </div>
               </div>
@@ -445,31 +446,31 @@
           <!-- 3 · Sources -->
           <article class="bento__card bento__card--sources" id="marketplaces" aria-labelledby="b-src-h" data-fx-tilt data-fx-spotlight data-fx-reveal>
             <header class="bento__head">
-              <h3 id="b-src-h">Your repo, Claude marketplaces, shadcn registries</h3>
-              <p>Connect a Git repo, then add catalogs and import items with provenance.</p>
+              <h3 id="b-src-h" data-i18n="src.h">Your repo, Claude Skills, and shadcn</h3>
+              <p data-i18n="src.sub">Connect a repo, add marketplaces, and import with provenance.</p>
             </header>
             <div class="bento__body bento__body--stack">
               <div class="pills" role="tablist" aria-label="Catalog source">
-                <button role="tab" type="button" id="src-git" aria-controls="sp-git" aria-selected="true">Git repo</button>
+                <button role="tab" type="button" id="src-git" aria-controls="sp-git" aria-selected="true" data-i18n="src.tabGit">Git repo</button>
                 <button role="tab" type="button" id="src-claude" aria-controls="sp-claude" aria-selected="false" tabindex="-1">Claude Skills</button>
                 <button role="tab" type="button" id="src-shadcn" aria-controls="sp-shadcn" aria-selected="false" tabindex="-1">shadcn/ui</button>
               </div>
               <div class="src__out">
                 <div class="src__panel" role="tabpanel" id="sp-git" aria-labelledby="src-git">
                   <button class="cmd-line" type="button" data-copy="stack repo init ~/my-stack" aria-label="Copy command: stack repo init ~/my-stack"><span class="cmd-line__p" aria-hidden="true">$</span><code>stack repo init ~/my-stack</code><span class="cmd-pill__icon" aria-hidden="true"><svg class="i-copy"><use href="#ic-copy"/></svg><svg class="i-check"><use href="#ic-check"/></svg></span></button>
-                  <p class="cmd-note">Create a new stack repo on disk</p>
+                  <p class="cmd-note" data-i18n="src.noteInit">Initialize a local stack repo</p>
                   <button class="cmd-line" type="button" data-copy="stack repo connect owner/my-stack" aria-label="Copy command: stack repo connect owner/my-stack"><span class="cmd-line__p" aria-hidden="true">$</span><code>stack repo connect owner/my-stack</code><span class="cmd-pill__icon" aria-hidden="true"><svg class="i-copy"><use href="#ic-copy"/></svg><svg class="i-check"><use href="#ic-check"/></svg></span></button>
-                  <p class="cmd-note">Use an existing GitHub repo</p>
+                  <p class="cmd-note" data-i18n="src.noteConnect">Connect an existing GitHub repo</p>
                 </div>
                 <div class="src__panel" role="tabpanel" id="sp-claude" aria-labelledby="src-claude" hidden>
                   <button class="cmd-line" type="button" data-copy="stack marketplace add anthropic anthropics/skills --type claude-skills" aria-label="Copy command: stack marketplace add anthropic anthropics/skills --type claude-skills"><span class="cmd-line__p" aria-hidden="true">$</span><code>stack marketplace add anthropic anthropics/skills --type claude-skills</code><span class="cmd-pill__icon" aria-hidden="true"><svg class="i-copy"><use href="#ic-copy"/></svg><svg class="i-check"><use href="#ic-check"/></svg></span></button>
-                  <p class="cmd-note">Add a Claude Skills marketplace</p>
+                  <p class="cmd-note" data-i18n="src.noteClaude">Add a Claude Skills marketplace</p>
                 </div>
                 <div class="src__panel" role="tabpanel" id="sp-shadcn" aria-labelledby="src-shadcn" hidden>
                   <button class="cmd-line" type="button" data-copy="stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn" aria-label="Copy command: stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn"><span class="cmd-line__p" aria-hidden="true">$</span><code>stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn</code><span class="cmd-pill__icon" aria-hidden="true"><svg class="i-copy"><use href="#ic-copy"/></svg><svg class="i-check"><use href="#ic-check"/></svg></span></button>
-                  <p class="cmd-note">Add a shadcn/ui registry</p>
+                  <p class="cmd-note" data-i18n="src.noteShadcn">Add a shadcn/ui registry</p>
                   <button class="cmd-line" type="button" data-copy="stack marketplace install shadcn:button" aria-label="Copy command: stack marketplace install shadcn:button"><span class="cmd-line__p" aria-hidden="true">$</span><code>stack marketplace install shadcn:button</code><span class="cmd-pill__icon" aria-hidden="true"><svg class="i-copy"><use href="#ic-copy"/></svg><svg class="i-check"><use href="#ic-check"/></svg></span></button>
-                  <p class="cmd-note">Import one item, with provenance</p>
+                  <p class="cmd-note" data-i18n="src.noteInstall">Import an item with provenance</p>
                 </div>
               </div>
             </div>
@@ -478,8 +479,8 @@
           <!-- 4 · T3 Code -->
           <article class="bento__card bento__card--t3" id="t3" aria-labelledby="b-t3-h" data-fx-tilt data-fx-spotlight data-fx-reveal>
             <header class="bento__head">
-              <h3 id="b-t3-h">Built for T3 Code</h3>
-              <p>Inject skills into threads and sync <code>stack.toml</code> across worktrees.</p>
+              <h3 id="b-t3-h" data-i18n="t3.h">Built for T3 Code</h3>
+              <p data-i18n-html="t3.sub">Inject skills into threads and sync <code>stack.toml</code> across worktrees.</p>
             </header>
             <div class="bento__body bento__body--stack">
               <ul class="cmd-stack" role="list">
@@ -489,8 +490,8 @@
               </ul>
               <div class="wt">
                 <div class="wt__head">
-                  <span class="wt__label">Worktrees</span>
-                  <button class="wt__sync" type="button" id="wt-sync" data-wt-trigger>Sync worktrees</button>
+                  <span class="wt__label" data-i18n="t3.worktrees">Worktrees</span>
+                  <button class="wt__sync" type="button" id="wt-sync" data-wt-trigger data-i18n="t3.syncBtn">Sync worktrees</button>
                 </div>
                 <ul class="wt__list" role="list" aria-label="Worktrees">
                   <li class="wt__row" data-state="ok"><code class="wt__branch">main</code><span class="wt__file">stack.toml</span><span class="wt__ok" aria-hidden="true"><svg><use href="#ic-check"/></svg></span></li>
@@ -507,10 +508,10 @@
 
     <section class="closer" aria-labelledby="closer-h">
       <div class="wrap">
-        <h2 id="closer-h">One repo. Every project.</h2>
+        <h2 id="closer-h" data-i18n="closer.h">One repo. Every project.</h2>
         <div class="btn-row btn-row--center">
-          <a class="btn btn--primary" data-os-download data-fx-magnet="5" href="download/">Download desktop app</a>
-          <a class="btn btn--ghost" href="#install" data-focus-install>Install the CLI</a>
+          <a class="btn btn--primary" data-os-download data-fx-magnet="5" href="download/" data-i18n="hero.download">Download desktop app</a>
+          <a class="btn btn--ghost" href="#install" data-focus-install data-i18n="closer.cli">Install the CLI</a>
         </div>
       </div>
     </section>
@@ -524,7 +525,7 @@
             <svg class="brand__mark" aria-hidden="true"><use href="#mark"/></svg>
             <span class="brand__word">stack</span>
           </a>
-          <p class="footer__desc">Stack by Escacs — shared catalog for agent skills and UI components.</p>
+          <p class="footer__desc" data-i18n="footer.desc">Stack by Escacs — shared catalog for agent skills and UI components.</p>
           <div class="footer__pills">
             <a class="fpill" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0" aria-label="Desktop app version 0.3.0, release notes" data-fx-decrypt>App v0.3.0</a>
             <a class="fpill" href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0" aria-label="CLI version 0.1.0, release notes" data-fx-decrypt>CLI 0.1.0</a>
@@ -540,33 +541,33 @@
         </div>
 
         <nav class="footer__col" aria-labelledby="fh-product">
-          <h2 class="footer__h" id="fh-product">Product</h2>
+          <h2 class="footer__h" id="fh-product" data-i18n="footer.col.product">Product</h2>
           <ul role="list">
-            <li><a href="download/">Download</a></li>
-            <li><a href="download/#cli">Install the CLI</a></li>
-            <li><a href="https://github.com/escacs/stack-app/wiki">Docs &amp; Help <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="#harnesses">Agent Harnesses</a></li>
+            <li><a href="download/" data-i18n="footer.link.download">Download</a></li>
+            <li><a href="download/#cli" data-i18n="footer.link.cli">Install the CLI</a></li>
+            <li><a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="footer.link.docs">Docs &amp; Help</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="#harnesses" data-i18n="footer.link.harnesses">Agent Harnesses</a></li>
           </ul>
         </nav>
 
         <nav class="footer__col" aria-labelledby="fh-eco">
-          <h2 class="footer__h" id="fh-eco">Ecosystem</h2>
+          <h2 class="footer__h" id="fh-eco" data-i18n="footer.col.ecosystem">Ecosystem</h2>
           <ul role="list">
             <li><a href="https://t3.codes">T3 Code <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://docs.claude.com/en/docs/claude-code/plugin-marketplaces">Claude Marketplaces <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://ui.shadcn.com/docs/registry">shadcn Registries <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://docs.claude.com/en/docs/claude-code/plugin-marketplaces"><span data-i18n="footer.link.claudeMarketplaces">Claude Marketplaces</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://ui.shadcn.com/docs/registry"><span data-i18n="footer.link.shadcnRegistries">shadcn Registries</span> <span class="ext" aria-hidden="true">↗</span></a></li>
             <li><a href="llms.txt"><code>llms.txt</code></a></li>
           </ul>
         </nav>
 
         <nav class="footer__col" aria-labelledby="fh-oss">
-          <h2 class="footer__h" id="fh-oss">Open Source</h2>
+          <h2 class="footer__h" id="fh-oss" data-i18n="footer.col.oss">Open Source</h2>
           <ul role="list">
             <li><a href="https://github.com/escacs/stack-app">GitHub <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/releases">Releases <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/releases"><span data-i18n="footer.link.releases">Releases</span> <span class="ext" aria-hidden="true">↗</span></a></li>
             <li><a href="https://www.npmjs.com/package/@escacs/stack-cli">npm <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/issues">Issues <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/blob/main/LICENSE">MIT License <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/issues"><span data-i18n="footer.link.issues">Issues</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/blob/main/LICENSE"><span data-i18n="footer.link.license">MIT License</span> <span class="ext" aria-hidden="true">↗</span></a></li>
           </ul>
         </nav>
       </div>
@@ -577,8 +578,18 @@
       </div>
 
       <div class="footer__meta">
-        <p>© <span id="year">2026</span> Escacs · MIT licensed</p>
-        <a class="escacs-emblem" href="https://escacs.net">by <strong>Escacs</strong> <span class="ext" aria-hidden="true">↗</span></a>
+        <p>© <span id="year">2026</span> Escacs · <span data-i18n="footer.mit">MIT licensed</span></p>
+        <div class="footer__meta-end">
+          <select class="lang-select" aria-label="Language" data-i18n-aria="footer.langLabel">
+            <option value="en">English</option>
+            <option value="es">Español</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
+            <option value="ja">日本語</option>
+            <option value="zh">中文</option>
+          </select>
+          <a class="escacs-emblem" href="https://escacs.net"><span data-i18n-html="footer.byEscacs">by <strong>Escacs</strong></span> <span class="ext" aria-hidden="true">↗</span></a>
+        </div>
       </div>
     </div>
   </footer>

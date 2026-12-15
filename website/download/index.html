@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-i18n-title="meta.downloadTitle">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,6 +41,7 @@
   <link rel="preload" href="../fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../styles.css">
   <link rel="stylesheet" href="../effects.css">
+  <script src="../i18n.js" defer></script>
   <script src="../main.js" defer></script>
   <script src="../effects.js" defer></script>
 
@@ -155,7 +156,7 @@
     </symbol>
   </svg>
 
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 
   <header class="site-header">
     <nav class="nav" aria-label="Primary">
@@ -164,8 +165,8 @@
         <span class="brand__word">stack</span>
       </a>
       <div class="nav__links" id="nav-links">
-        <a href="../">Overview</a>
-        <a href="https://github.com/escacs/stack-app/wiki">Docs <span class="ext" aria-hidden="true">↗</span></a>
+        <a href="../" data-i18n="nav.overview">Overview</a>
+        <a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="nav.docs">Docs</span> <span class="ext" aria-hidden="true">↗</span></a>
         <a href="https://github.com/escacs/stack-app">GitHub <span class="ext" aria-hidden="true">↗</span></a>
       </div>
       <div class="nav__end">
@@ -173,12 +174,12 @@
           <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/></svg>
           <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>
         </button>
-        <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
+        <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet" data-i18n="nav.menu">Menu</button>
       </div>
     </nav>
     <div class="sheet" id="menu-sheet" hidden>
-      <a href="../">Overview</a>
-      <a href="https://github.com/escacs/stack-app/wiki">Docs ↗</a>
+      <a href="../" data-i18n="nav.overview">Overview</a>
+      <a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="nav.docs">Docs</span> ↗</a>
       <a href="https://github.com/escacs/stack-app">GitHub ↗</a>
     </div>
   </header>
@@ -187,13 +188,13 @@
     <section class="page-hero" id="desktop" aria-labelledby="dl-h" data-fx-hero-shader="subtle" data-fx-reactive-grid data-fx-grid-size="48">
       <div class="hero__grid" aria-hidden="true"></div>
       <div class="wrap">
-        <h1 id="dl-h" data-fx-blur-text data-fx-blur-stagger="40">Download Stack</h1>
-        <p class="hero__sub">Stack by Escacs — free and MIT licensed.</p>
+        <h1 id="dl-h" data-fx-blur-text data-fx-blur-stagger="40" data-i18n="dl.h">Download Stack</h1>
+        <p class="hero__sub" data-i18n="dl.sub">Stack by Escacs — free and MIT licensed.</p>
 
         <div class="dl-grid">
           <div class="dl-card" data-fx-spotlight data-fx-border-beam="slow">
             <div class="dl-card__head">
-              <h2>Desktop app</h2>
+              <h2 data-i18n="dl.desktop">Desktop app</h2>
               <span class="dl-card__ver" data-fx-decrypt>v0.3.0</span>
             </div>
 
@@ -225,7 +226,7 @@
                 <div class="dl-panel is-hidden" role="tabpanel" id="dl-windows" aria-labelledby="dt-win" aria-hidden="true">
                   <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
                     <span class="dl-row__info">
-                      <span class="dl-row__title">Windows 64-bit <span class="dl-row__tag">Installer</span></span>
+                      <span class="dl-row__title">Windows 64-bit <span class="dl-row__tag" data-i18n="dl.installer">Installer</span></span>
                       <span class="dl-row__file">Stack_0.3.0_x64-setup.exe</span>
                     </span>
                     <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
@@ -235,7 +236,7 @@
                 <div class="dl-panel is-hidden" role="tabpanel" id="dl-linux" aria-labelledby="dt-linux" aria-hidden="true">
                   <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
                     <span class="dl-row__info">
-                      <span class="dl-row__title">AppImage <span class="dl-row__tag">Auto-updates</span></span>
+                      <span class="dl-row__title">AppImage <span class="dl-row__tag" data-i18n="dl.autoUpdates">Auto-updates</span></span>
                       <span class="dl-row__file">Stack_0.3.0_amd64.AppImage</span>
                     </span>
                     <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
@@ -261,7 +262,7 @@
 
           <div class="dl-card" id="cli" data-fx-spotlight>
             <div class="dl-card__head">
-              <h2>CLI</h2>
+              <h2 data-i18n="dl.cli">CLI</h2>
               <span class="dl-card__ver" data-fx-decrypt>0.1.0 · Node 22+</span>
             </div>
 
@@ -277,13 +278,13 @@
               </div>
               <div class="install__body" id="install-cmd" role="tabpanel" aria-labelledby="tab-curl" tabindex="0">
                 <pre><code><span class="prompt" aria-hidden="true">$ </span><span id="install-text">curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh</span></code></pre>
-                <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button>
+                <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle" data-i18n="copy.idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true" data-i18n="copy.done">Copied</span></button>
               </div>
             </div>
 
             <ul class="dl-notes" role="list">
-              <li>Auto-installs <code>SKILL.md</code> into detected harnesses (<code>STACK_NO_AUTO_SKILL=1</code> to skip).</li>
-              <li>Standalone package. Use <code>stack-cli</code> if <code>stack</code> is taken.</li>
+              <li data-i18n-html="dl.note1">Auto-installs <code>SKILL.md</code> into detected harnesses (<code>STACK_NO_AUTO_SKILL=1</code> to skip).</li>
+              <li data-i18n-html="dl.note2">Standalone package. Use <code>stack-cli</code> if <code>stack</code> is taken.</li>
             </ul>
           </div>
         </div>
@@ -299,7 +300,7 @@
             <svg class="brand__mark" aria-hidden="true"><use href="#mark"/></svg>
             <span class="brand__word">stack</span>
           </a>
-          <p class="footer__desc">Stack by Escacs — shared catalog for agent skills and UI components.</p>
+          <p class="footer__desc" data-i18n="footer.desc">Stack by Escacs — shared catalog for agent skills and UI components.</p>
           <div class="footer__pills">
             <a class="fpill" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0" aria-label="Desktop app version 0.3.0, release notes">App v0.3.0</a>
             <a class="fpill" href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0" aria-label="CLI version 0.1.0, release notes">CLI 0.1.0</a>
@@ -315,33 +316,33 @@
         </div>
 
         <nav class="footer__col" aria-labelledby="fh-product">
-          <h2 class="footer__h" id="fh-product">Product</h2>
+          <h2 class="footer__h" id="fh-product" data-i18n="footer.col.product">Product</h2>
           <ul role="list">
-            <li><a href="../download/">Download</a></li>
-            <li><a href="../download/#cli">Install the CLI</a></li>
-            <li><a href="https://github.com/escacs/stack-app/wiki">Docs &amp; Help <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="../#harnesses">Agent Harnesses</a></li>
+            <li><a href="../download/" data-i18n="footer.link.download">Download</a></li>
+            <li><a href="../download/#cli" data-i18n="footer.link.cli">Install the CLI</a></li>
+            <li><a href="https://github.com/escacs/stack-app/wiki"><span data-i18n="footer.link.docs">Docs &amp; Help</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="../#harnesses" data-i18n="footer.link.harnesses">Agent Harnesses</a></li>
           </ul>
         </nav>
 
         <nav class="footer__col" aria-labelledby="fh-eco">
-          <h2 class="footer__h" id="fh-eco">Ecosystem</h2>
+          <h2 class="footer__h" id="fh-eco" data-i18n="footer.col.ecosystem">Ecosystem</h2>
           <ul role="list">
             <li><a href="https://t3.codes">T3 Code <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://docs.claude.com/en/docs/claude-code/plugin-marketplaces">Claude Marketplaces <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://ui.shadcn.com/docs/registry">shadcn Registries <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://docs.claude.com/en/docs/claude-code/plugin-marketplaces"><span data-i18n="footer.link.claudeMarketplaces">Claude Marketplaces</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://ui.shadcn.com/docs/registry"><span data-i18n="footer.link.shadcnRegistries">shadcn Registries</span> <span class="ext" aria-hidden="true">↗</span></a></li>
             <li><a href="../llms.txt"><code>llms.txt</code></a></li>
           </ul>
         </nav>
 
         <nav class="footer__col" aria-labelledby="fh-oss">
-          <h2 class="footer__h" id="fh-oss">Open Source</h2>
+          <h2 class="footer__h" id="fh-oss" data-i18n="footer.col.oss">Open Source</h2>
           <ul role="list">
             <li><a href="https://github.com/escacs/stack-app">GitHub <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/releases">Releases <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/releases"><span data-i18n="footer.link.releases">Releases</span> <span class="ext" aria-hidden="true">↗</span></a></li>
             <li><a href="https://www.npmjs.com/package/@escacs/stack-cli">npm <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/issues">Issues <span class="ext" aria-hidden="true">↗</span></a></li>
-            <li><a href="https://github.com/escacs/stack-app/blob/main/LICENSE">MIT License <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/issues"><span data-i18n="footer.link.issues">Issues</span> <span class="ext" aria-hidden="true">↗</span></a></li>
+            <li><a href="https://github.com/escacs/stack-app/blob/main/LICENSE"><span data-i18n="footer.link.license">MIT License</span> <span class="ext" aria-hidden="true">↗</span></a></li>
           </ul>
         </nav>
       </div>
@@ -352,8 +353,18 @@
       </div>
 
       <div class="footer__meta">
-        <p>© <span id="year">2026</span> Escacs · MIT licensed</p>
-        <a class="escacs-emblem" href="https://escacs.net">by <strong>Escacs</strong> <span class="ext" aria-hidden="true">↗</span></a>
+        <p>© <span id="year">2026</span> Escacs · <span data-i18n="footer.mit">MIT licensed</span></p>
+        <div class="footer__meta-end">
+          <select class="lang-select" aria-label="Language" data-i18n-aria="footer.langLabel">
+            <option value="en">English</option>
+            <option value="es">Español</option>
+            <option value="fr">Français</option>
+            <option value="de">Deutsch</option>
+            <option value="ja">日本語</option>
+            <option value="zh">中文</option>
+          </select>
+          <a class="escacs-emblem" href="https://escacs.net"><span data-i18n-html="footer.byEscacs">by <strong>Escacs</strong></span> <span class="ext" aria-hidden="true">↗</span></a>
+        </div>
       </div>
     </div>
   </footer>

@@ -15,9 +15,21 @@
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   };
+  function i18n(key, fallback, vars) {
+    if (window.StackI18n && typeof window.StackI18n.t === 'function') {
+      var val = window.StackI18n.t(key, vars);
+      if (val) return val;
+    }
+    return fallback;
+  }
 
   /* ---------- Theme: instant swap, synced color-scheme + theme-color ---------- */
   var toggle = document.getElementById('theme-toggle');
+  function syncThemeLabel() {
+    if (!toggle) return;
+    var isLight = doc.getAttribute('data-theme') === 'light';
+    toggle.setAttribute('aria-label', isLight ? i18n('theme.toDark', 'Switch to dark theme') : i18n('theme.toLight', 'Switch to light theme'));
+  }
   function applyTheme(t) {
     doc.classList.add('theme-swap');
     doc.setAttribute('data-theme', t);
@@ -27,17 +39,18 @@
       metas[i].removeAttribute('media');
       metas[i].setAttribute('content', t === 'light' ? '#fafafa' : '#000000');
     }
-    toggle.setAttribute('aria-label', t === 'light' ? 'Switch to dark theme' : 'Switch to light theme');
+    syncThemeLabel();
     void getComputedStyle(document.body).opacity; // force reflow with transitions off
     requestAnimationFrame(function () { doc.classList.remove('theme-swap'); });
   }
   if (toggle) {
-    toggle.setAttribute('aria-label', doc.getAttribute('data-theme') === 'light' ? 'Switch to dark theme' : 'Switch to light theme');
+    syncThemeLabel();
     toggle.addEventListener('click', function () {
       var next = doc.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
       applyTheme(next);
       store.set('stack-theme', next);
     });
+    window.addEventListener('stack:lang', syncThemeLabel);
   }
 
   /* ---------- Sliding pill: one absolutely positioned indicator per tablist ----------
@@ -78,6 +91,7 @@
       window.addEventListener('resize', snap, { passive: true });
     }
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(snap);
+    window.addEventListener('stack:lang', snap);
     return { place: place };
   }
 
@@ -115,8 +129,16 @@
   var os = /mac/i.test(ua) ? 'macOS' : (/win/i.test(ua) ? 'Windows' : (/linux|x11/i.test(ua) ? 'Linux' : ''));
   if (/android|iphone|ipad/i.test(navigator.userAgent || '')) os = '';
   var osKey = os.toLowerCase();
+  function syncOsDownloadLabels() {
+    if (!os) return;
+    var label = (window.StackI18n && typeof window.StackI18n.formatOsDownload === 'function')
+      ? window.StackI18n.formatOsDownload(os)
+      : ('Download for ' + os);
+    document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = label; });
+  }
   if (os) {
-    document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = 'Download for ' + os; });
+    syncOsDownloadLabels();
+    window.addEventListener('stack:lang', syncOsDownloadLabels);
   }
   var dlTabs = document.querySelector('.dl-tabs');
   if (dlTabs) {
@@ -204,7 +226,7 @@
     if (!text) return;
     copyText(text).then(function () {
       btn.classList.add('is-done');
-      copyStatus.textContent = btn.getAttribute('data-copy-msg') || 'Command copied to clipboard';
+      copyStatus.textContent = btn.getAttribute('data-copy-msg') || i18n('copy.copied', 'Command copied to clipboard');
       if (copyTimers) clearTimeout(copyTimers.get(btn));
       var t = setTimeout(function () {
         btn.classList.remove('is-done');
@@ -212,7 +234,7 @@
       }, 1500);
       if (copyTimers) copyTimers.set(btn, t);
     }, function () {
-      copyStatus.textContent = 'Copy failed. Select the command and copy it manually.';
+      copyStatus.textContent = i18n('copy.failed', 'Copy failed. Select the command and copy it manually.');
     });
   });
 
@@ -221,14 +243,14 @@
     copyBtn.addEventListener('click', function () {
       copyText(installText.textContent).then(function () {
         copyBtn.classList.add('is-done');
-        copyStatus.textContent = 'Install command copied to clipboard';
+        copyStatus.textContent = i18n('copy.installCopied', 'Install command copied to clipboard');
         clearTimeout(copyTimer);
         copyTimer = setTimeout(function () {
           copyBtn.classList.remove('is-done');
           copyStatus.textContent = '';
         }, 1500);
       }, function () {
-        copyStatus.textContent = 'Copy failed. Select the command and copy it manually.';
+        copyStatus.textContent = i18n('copy.failed', 'Copy failed. Select the command and copy it manually.');
       });
     });
   }
@@ -397,7 +419,7 @@
   }
 
   /* ---------- Bento: publish workflow (direct-push | pull-request | fork-pr | read-only) ---------- */
-  var wfTabs = document.querySelector('.pills[aria-label="Publish workflow"]');
+  var wfTabs = document.querySelector('#workflow .pills') || document.querySelector('.pills[aria-label="Publish workflow"]');
   var wfNote = document.getElementById('wf-note');
   if (wfTabs) {
     panelTabs(wfTabs, function (tab) {
@@ -406,7 +428,7 @@
   }
 
   /* ---------- Bento: catalog sources (Git repo | Claude Skills | shadcn/ui) ---------- */
-  var srcTabs = document.querySelector('.pills[aria-label="Catalog source"]');
+  var srcTabs = document.querySelector('#marketplaces .pills') || document.querySelector('.pills[aria-label="Catalog source"]');
   if (srcTabs) panelTabs(srcTabs);
 
   /* ---------- Harness hub: hover/focus a harness to target it in the command ----------
@@ -452,8 +474,8 @@
     var wtDone = function () {
       wtBusy = false;
       wtBtn.removeAttribute('aria-busy');
-      wtBtn.textContent = 'Sync worktrees';
-      if (wtStatus) wtStatus.textContent = wtRows.length + ' worktrees synced';
+      wtBtn.textContent = i18n('t3.syncBtn', 'Sync worktrees');
+      if (wtStatus) wtStatus.textContent = i18n('t3.synced', wtRows.length + ' worktrees synced', { n: wtRows.length });
     };
     var runSync = function () {
       if (wtBusy) return;
@@ -461,7 +483,7 @@
       wtTimers.forEach(clearTimeout);
       wtTimers = [];
       wtBtn.setAttribute('aria-busy', 'true');
-      wtBtn.textContent = 'Syncing…';
+      wtBtn.textContent = i18n('t3.syncing', 'Syncing…');
       if (wtStatus) wtStatus.textContent = '';
       if (!motionOK()) {
         wtRows.forEach(function (r) { r.setAttribute('data-state', 'ok'); });
@@ -524,7 +546,7 @@
     var open = function () {
       sheet.hidden = false;
       menuBtn.setAttribute('aria-expanded', 'true');
-      menuBtn.textContent = 'Close';
+      menuBtn.textContent = i18n('nav.close', 'Close');
       document.addEventListener('keydown', onKey);
       document.addEventListener('click', onOutside, true);
       links()[0].focus();
@@ -533,11 +555,14 @@
       if (sheet.hidden) return;
       sheet.hidden = true;
       menuBtn.setAttribute('aria-expanded', 'false');
-      menuBtn.textContent = 'Menu';
+      menuBtn.textContent = i18n('nav.menu', 'Menu');
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('click', onOutside, true);
       if (restore) menuBtn.focus();
     };
+    window.addEventListener('stack:lang', function () {
+      menuBtn.textContent = sheet.hidden ? i18n('nav.menu', 'Menu') : i18n('nav.close', 'Close');
+    });
     var onKey = function (e) {
       if (e.key === 'Escape') { e.preventDefault(); close(true); return; }
       if (e.key !== 'Tab') return;
