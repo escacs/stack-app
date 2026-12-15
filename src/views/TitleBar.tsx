@@ -1,7 +1,9 @@
-// The Mac-style window titlebar (the OS frame is off, decorations: false):
-// traffic lights (real minimize / maximize / close), the stack wordmark, and
-// two slots the app fills once onboarding is done: the Project | Browse
-// switcher (center) and the search / project / theme cluster (right).
+// The one 48px window header (the OS frame is off, decorations: false):
+// traffic lights (real minimize / maximize / close), the brand mark (goes
+// Home), and three slots the app fills once onboarding is done: the
+// project / worktree scope switcher (after the brand), the destination tabs
+// (center) and the status / Settings / account cluster (right). No
+// breadcrumb: the scope switcher is the location.
 // Always rendered, even during onboarding: a frameless window needs its
 // close button. Under the mock bridge the window calls resolve to no-ops.
 import type { JSX } from 'solid-js';
@@ -21,7 +23,7 @@ function current() {
 
 export default function TitleBar(props: {
   homeHref?: string;
-  breadcrumb?: string | null;
+  scope?: JSX.Element;
   center?: JSX.Element;
   right?: JSX.Element;
 }) {
@@ -75,7 +77,7 @@ export default function TitleBar(props: {
             }
           >
             {(home) => (
-              <a class="sa-shell__brand-link" href={home()} title="Go to Home" aria-label="stack Home">
+              <a class="sa-shell__brand-link" href={home()} title="Home" aria-label="Stack, go to Home">
                 <BrandMark />
                 <span class="sa-shell__brand-title">stack</span>
               </a>
@@ -89,15 +91,10 @@ export default function TitleBar(props: {
               nightly
             </span>
           </Show>
-          <Show when={props.breadcrumb}>
-            {(crumb) => (
-              <span class="sa-shell__crumb-wrap" data-tauri-drag-region>
-                <span class="sa-shell__crumb-sep" aria-hidden="true">/</span>
-                <span class="sa-shell__crumb" title={crumb()}>{crumb()}</span>
-              </span>
-            )}
-          </Show>
         </div>
+        <Show when={props.scope}>
+          <div class="sa-shell__scope">{props.scope}</div>
+        </Show>
       </div>
       <div class="sa-shell__titlebar-center" data-tauri-drag-region>{props.center}</div>
       <div class="sa-shell__titlebar-right" data-tauri-drag-region>{props.right}</div>

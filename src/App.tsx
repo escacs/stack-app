@@ -1,21 +1,22 @@
 import { Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
 import { setActionRunner } from './humanize';
-import { actionError, addStackCommand, backgroundRefresh, project, refreshAuth, refreshLock, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
+import { actionError, addStackCommand, backgroundRefresh, refreshAuth, refreshLock, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
 import { mac, runShortcut } from './commands';
 import { clearCatalogs } from './browseData';
 import { ensureCatalog } from './catalog';
-import { goSearch } from './nav';
+import { goSearch, toggleDetails } from './nav';
 import { DialogHost } from './dialog';
-import { openPalette, paletteOpen, setPaletteOpen, sidebarCollapsed, toggleSidebar } from './overlays';
+import { openPalette, paletteOpen, setPaletteOpen } from './overlays';
 import { DEFAULT_SHORTCUTS, isTyping, matchSidebarToggle, matchesBinding, parseBinding, recordingShortcut, shortcuts } from './shortcuts';
 import { modalOpen } from './modal';
 import { ToastRegion } from './toast';
 import { Overlays } from './views/Palette';
 import TitleBar from './views/TitleBar';
-import { TitleTools, ViewSwitch } from './views/TopBar';
-import Sidebar from './views/Sidebar';
+import { Destinations, HeaderTools, ScopeSwitcher } from './views/TopBar';
+import BrowseKinds from './views/BrowseKinds';
+import Marketplaces from './views/Marketplaces';
 import Home from './views/Home';
 import Browse from './views/Browse';
 import Project from './views/Project';
@@ -38,13 +39,12 @@ export default function App() {
     setHash(parseHash(location.hash));
   };
   const onHash = settle;
-  const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
   const refreshActiveView = () => {
     const v = view();
     if (v === 'project') {
       void refreshLock();
-    } else if (v === 'browse' || v === 'repo') {
+    } else if (v === 'browse' || v === 'repo' || v === 'marketplaces') {
       clearCatalogs();
       void ensureCatalog(config());
     } else {
@@ -75,7 +75,7 @@ export default function App() {
       (sc.sidebar === DEFAULT_SHORTCUTS.sidebar && matchSidebarToggle(ev, mac))
     ) {
       ev.preventDefault();
-      toggleSidebar();
+      toggleDetails();
       return;
     }
     if (matchesBinding(ev, sc.search, mac) && (hasModOrAlt(sc.search) || !typing)) {
@@ -150,7 +150,7 @@ export default function App() {
     removeEventListener('keydown', onKey);
   });
 
-  // First Tab stop: jump past the titlebar and sidebar to the list (Browse) or the page.
+  // First Tab stop: jump past the header to the list (Browse) or the page.
   const skipToContent = () => {
     const list = document.getElementById('entry-list');
     if (list) list.focus();
@@ -168,19 +168,13 @@ export default function App() {
     const hasWorkers = workersLoaded() ? workers().length > 0 || !!workersError() : true;
     return onboardStep(c.worker, c.project, workerSkipped(), whoDone(), projectDone(), hasWorkers);
   };
-  // The sidebar and the titlebar tools only exist once first-run questions are answered.
+  // The header destinations and tools only exist once first-run questions are answered.
   const chrome = () => !step() && !!config();
-  const isHome = () => chrome() && !blocked() && view() === 'home';
-  const showSidebar = () => chrome() && !blocked() && view() !== 'home';
-  const titleBreadcrumb = (): string | null => {
-    if (!chrome() || blocked()) return null;
-    const v = view();
-    if (v === 'home') return null;
-    if (v === 'project' || v === 'browse') return project() ? leaf(project() as string) : 'Project';
-    if (v === 'repo') return 'Stack repo';
-    if (v === 'settings') return 'Settings';
-    return null;
-  };
+  const calm = () => chrome() && !blocked();
+  // Global notices: at most one at a time, as one strip above the panes.
+  // A boot or action failure wins over the info notes.
+  const notice = (): 'boot' | 'action' | 'config' | 'cli' | null =>
+    bootError() ? 'boot' : actionError() ? 'action' : configNotice() ? 'config' : cliNote() ? 'cli' : null;
   // Remember the route once the shell shows (not while onboarding).
   createEffect(() => {
     if (chrome() && !blocked()) saveRoute(segs());
@@ -194,59 +188,67 @@ export default function App() {
     <div
       id="shell"
       class="sa-shell"
-      data-nosidebar={showSidebar() || isHome() ? undefined : ''}
-      data-fullbleed={isHome() ? '' : undefined}
-      data-sidebar-collapsed={showSidebar() && sidebarCollapsed() ? '' : undefined}
+      data-nosidebar={calm() ? undefined : ''}
+      data-calm={calm() ? '' : undefined}
+      data-view={calm() ? view() : undefined}
     >
       <TitleBar
-        homeHref={chrome() && !blocked() ? href(hash().scenario, 'home') : undefined}
-        breadcrumb={titleBreadcrumb()}
+        homeHref={calm() ? href(hash().scenario, 'home') : undefined}
+        scope={
+          <Show when={calm()}>
+            <ScopeSwitcher />
+          </Show>
+        }
         center={
-          <Show when={chrome() && !blocked()}>
-            <ViewSwitch scenario={hash().scenario} segs={segs()} />
+          <Show when={calm()}>
+            <Destinations scenario={hash().scenario} segs={segs()} />
           </Show>
         }
         right={
           <Show when={chrome()}>
-            <TitleTools scenario={hash().scenario} segs={segs()} />
+            <HeaderTools scenario={hash().scenario} segs={segs()} />
           </Show>
         }
       />
       <div class="sa-shell__workspace">
-        <Show when={showSidebar()}>
-          <Sidebar scenario={hash().scenario} segs={segs()} collapsed={sidebarCollapsed()} onToggle={toggleSidebar} />
+        <Show when={calm() && view() === 'browse'}>
+          <BrowseKinds scenario={hash().scenario} segs={segs()} />
         </Show>
         <div class="sa-shell__sheet-wrap">
       <main id="app" class="sa-shell__sheet" tabindex="-1">
-        <Show when={bootError()}>
-          <CliErr text={bootError() ?? ''} />
-        </Show>
-        <Show when={actionError()}>
-          <CliErr text={actionError() ?? ''} />
-        </Show>
-        <Show when={configNotice()}>
-          <Alert tone="info" role="status">{configNotice()}</Alert>
-        </Show>
-        <Show when={cliNote()}>
-          {(n) => (
-            <Alert
-              tone="info"
-              role="status"
-              actions={
-                <>
-                  <Show when={n().offerLink}>
-                    <Button onClick={() => void addStackCommand()}>Add stack command</Button>
-                  </Show>
-                  <IconButton label="dismiss" variant="ghost" onClick={dismissCliNote}>
-                    <Icon name="x" size={14} />
-                  </IconButton>
-                </>
-              }
-            >
-              <Rich text={n().text} />
-            </Alert>
-          )}
-        </Show>
+        <Switch>
+          <Match when={notice() === 'boot'}>
+            <div class="appnotice"><CliErr text={bootError() ?? ''} /></div>
+          </Match>
+          <Match when={notice() === 'action'}>
+            <div class="appnotice"><CliErr text={actionError() ?? ''} /></div>
+          </Match>
+          <Match when={notice() === 'config'}>
+            <div class="appnotice"><Alert tone="info" role="status">{configNotice()}</Alert></div>
+          </Match>
+          <Match when={notice() === 'cli' && cliNote()}>
+            {(n) => (
+              <div class="appnotice">
+                <Alert
+                  tone="info"
+                  role="status"
+                  actions={
+                    <>
+                      <Show when={n().offerLink}>
+                        <Button onClick={() => void addStackCommand()}>Add stack command</Button>
+                      </Show>
+                      <IconButton label="dismiss" variant="ghost" onClick={dismissCliNote}>
+                        <Icon name="x" size={14} />
+                      </IconButton>
+                    </>
+                  }
+                >
+                  <Rich text={n().text} />
+                </Alert>
+              </div>
+            )}
+          </Match>
+        </Switch>
         <Show when={!config() && !bootError()}>
           <p class="empty">starting…</p>
         </Show>
@@ -270,11 +272,14 @@ export default function App() {
             <Match when={view() === 'browse'}>
               <Browse scenario={hash().scenario} segs={segs()} />
             </Match>
+            <Match when={view() === 'marketplaces'}>
+              <Marketplaces scenario={hash().scenario} />
+            </Match>
             <Match when={view() === 'repo'}>
               <RepoManage scenario={hash().scenario} segs={segs()} />
             </Match>
             <Match when={view() === 'settings'}>
-              <Settings scenario={hash().scenario} />
+              <Settings scenario={hash().scenario} segs={segs()} />
             </Match>
             <Match when={true}>
               <NotFound scenario={hash().scenario} segs={segs()} />

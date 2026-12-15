@@ -1,5 +1,5 @@
 // Shared bits: structured op results, state chips, git markers, errors.
-import { placePicker } from './menuPlace';
+import { placeFixed, placePicker } from './menuPlace';
 import { For, Show, createSignal, createUniqueId, onCleanup, splitProps, type JSX } from 'solid-js';
 import { Icon, type IconName } from './icons';
 import { rovingGroup } from './roving';
@@ -142,14 +142,20 @@ export function Empty(props: { children?: JSX.Element }) {
 // and data attributes as components/stack-alabaster/*, so the vendored CSS
 // (src/styles/stack-alabaster) styles them unchanged.
 
-export type ButtonVariant = 'raised' | 'obsidian' | 'ghost' | 'danger';
+/**
+ * `secondary` (the default) is a flat `--active` fill with no frame; `obsidian`
+ * is the one filled primary per screen; `ghost` is text only; `danger` lives in
+ * menus and confirm dialogs. `raised` (the old framed default) stays for
+ * callers that still ask for it by name.
+ */
+export type ButtonVariant = 'secondary' | 'raised' | 'obsidian' | 'ghost' | 'danger';
 
-/** Tactile button. `variant="obsidian"` is the one primary action per screen. */
+/** Flat button. `variant="obsidian"` is the one primary action per screen. */
 export function Button(
   props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: 'sm' | 'md' | 'lg'; loading?: boolean },
 ) {
   const [own, rest] = splitProps(props, ['variant', 'size', 'loading', 'class', 'children', 'type']);
-  const variant = () => own.variant ?? 'raised';
+  const variant = () => own.variant ?? 'secondary';
   const size = () => own.size ?? 'md';
   return (
     <button
@@ -171,7 +177,7 @@ export function LinkButton(
   props: JSX.AnchorHTMLAttributes<HTMLAnchorElement> & { variant?: ButtonVariant; size?: 'sm' | 'md' | 'lg' },
 ) {
   const [own, rest] = splitProps(props, ['variant', 'size', 'class', 'children']);
-  const variant = () => own.variant ?? 'raised';
+  const variant = () => own.variant ?? 'secondary';
   const size = () => own.size ?? 'md';
   return (
     <a
@@ -665,5 +671,126 @@ export function FilterMenu(props: {
         </div>
       </Show>
     </span>
+  );
+}
+
+// ---- overflow menu -------------------------------------------------------
+
+export type OverflowItem = {
+  key: string;
+  label: string;
+  title?: string;
+  danger?: boolean;
+  onPick: () => void;
+};
+
+/**
+ * The "⋯" trigger and its pill menu: Escape or an outside press closes it and
+ * focus goes back to the trigger. Only items that can run right now are
+ * passed in, so the menu never offers a disabled row.
+ */
+export function OverflowMenu(props: { disabled?: boolean; items: () => OverflowItem[]; label?: string }) {
+  const [open, setOpen] = createSignal(false);
+  const [pos, setPos] = createSignal({ top: 0, right: 0 });
+  let btn: HTMLButtonElement | undefined;
+  let menu: HTMLDivElement | undefined;
+  const label = () => props.label ?? 'More actions';
+  const outside = (t: Node) => !menu?.contains(t) && !btn?.contains(t);
+  const onDoc = (ev: PointerEvent) => {
+    if (outside(ev.target as Node)) close();
+  };
+  const onFocus = (ev: FocusEvent) => {
+    if (outside(ev.target as Node)) close();
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    if (open() && ev.key === 'Escape') {
+      ev.stopPropagation();
+      ev.preventDefault();
+      close();
+      btn?.focus();
+    }
+  };
+  function detach(): void {
+    document.removeEventListener('pointerdown', onDoc, true);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('focusin', onFocus, true);
+  }
+  function close(): void {
+    setOpen(false);
+    detach();
+  }
+  function show(): void {
+    if (props.disabled || !props.items().length) return;
+    const r = btn?.getBoundingClientRect();
+    if (!r) return;
+    setPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    setOpen(true);
+    queueMicrotask(() => {
+      if (menu) placeFixed(menu, r);
+      menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    });
+    document.addEventListener('pointerdown', onDoc, true);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('focusin', onFocus, true);
+  }
+  onCleanup(detach);
+  const onMenuKey = (ev: KeyboardEvent) => {
+    const list = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'ArrowDown') list[(i + 1) % list.length]?.focus();
+    else if (ev.key === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus();
+    else return;
+    ev.preventDefault();
+  };
+  return (
+    <>
+      <button
+        type="button"
+        class="sa-button sa-button--ghost sa-button--sm ovmenu__btn"
+        title={label()}
+        aria-label={label()}
+        aria-haspopup="menu"
+        aria-expanded={open()}
+        disabled={props.disabled || !props.items().length}
+        ref={btn}
+        onClick={(ev) => {
+          ev.stopPropagation();
+          if (open()) close();
+          else show();
+        }}
+      >
+        <span aria-hidden="true">⋯</span>
+      </button>
+      <Show when={open()}>
+        <div
+          ref={menu}
+          class="pillmenu"
+          role="menu"
+          aria-label={label()}
+          style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
+          onKeyDown={onMenuKey}
+        >
+          <For each={props.items()}>
+            {(it) => (
+              <button
+                type="button"
+                role="menuitem"
+                class="pillmenu__item"
+                data-danger={it.danger ? '' : undefined}
+                title={it.title}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  close();
+                  btn?.focus();
+                  it.onPick();
+                }}
+              >
+                <span class="pillmenu__label">{it.label}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
   );
 }

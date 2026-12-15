@@ -5,7 +5,7 @@ import { href, parseHash } from './router';
 
 export const currentScenario = (): string => parseHash(location.hash).scenario;
 
-export function go(view: 'home' | 'project' | 'browse' | 'repo' | 'settings'): void {
+export function go(view: 'home' | 'project' | 'browse' | 'marketplaces' | 'repo' | 'settings'): void {
   location.hash = href(currentScenario(), view);
 }
 
@@ -14,9 +14,32 @@ export function goPresets(): void {
   location.hash = href(currentScenario(), 'browse', 'presets');
 }
 
-/** Browse, scoped to external Marketplaces. */
+/** The Marketplaces destination (external skills and component registries). */
 export function goMarketplaces(): void {
-  location.hash = href(currentScenario(), 'browse', 'marketplaces');
+  location.hash = href(currentScenario(), 'marketplaces');
+}
+
+/**
+ * Close the details pane of the current list (Project or Repo catalog), or
+ * reopen the last one closed this way: the old sidebar shortcut's new job.
+ */
+let lastDetail: string | null = null;
+export function toggleDetails(): void {
+  const { scenario, segs } = parseHash(location.hash);
+  const head = segs[0];
+  if (head === 'project' || head === 'installed') {
+    if (segs.length > 1) {
+      lastDetail = location.hash;
+      location.hash = href(scenario, 'project');
+    } else if (lastDetail && parseHash(lastDetail).segs[0] === head) location.hash = lastDetail;
+    return;
+  }
+  if (head === 'repo' && (segs[1] ?? 'catalog') === 'catalog') {
+    if (segs.length > 2) {
+      lastDetail = location.hash;
+      location.hash = href(scenario, 'repo', 'catalog');
+    } else if (lastDetail && parseHash(lastDetail).segs[0] === 'repo') location.hash = lastDetail;
+  }
 }
 
 export function goSearch(): void {

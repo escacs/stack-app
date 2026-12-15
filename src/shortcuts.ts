@@ -125,7 +125,7 @@ export const DEFAULT_SHORTCUTS: Readonly<ShortcutMap> = {
 
 export const SHORTCUT_META: readonly { id: ShortcutId; label: string; description: string }[] = [
   { id: 'palette', label: 'Command palette', description: 'Open or close the command palette' },
-  { id: 'sidebar', label: 'Toggle sidebar', description: 'Collapse or expand the navigation sidebar' },
+  { id: 'sidebar', label: 'Toggle details pane', description: 'Close the open details pane, or reopen the last one' },
   { id: 'search', label: 'Focus catalog search', description: 'Jump straight to the catalog search field' },
   { id: 'refresh', label: 'Refresh view', description: 'Re-read the active view’s status and catalog' },
 ];

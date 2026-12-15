@@ -1,6 +1,9 @@
-/* Search Minimalism design tokens (light mode):
-   pure cool-paper canvas (#fafafa), clean white sheet (#ffffff),
-   1px hairlines (rgba(0,0,0,0.08)), deep ink (#111113), flat surfaces. */
+/* Stack design tokens (light mode). Calm shell: one --ground behind a fixed 48px
+   header, --panel panes one tone step up, --raised for overlays only. A pane
+   boundary is a tone step OR a hairline, never both. Three text sizes
+   (--text-meta / --text-body / --text-title) and three radii
+   (--radius-control / --radius-panel / --radius-pill). Colour lives on state
+   (status words, diffs, the focus ring), never on chrome. */
 
 :root {
   color-scheme: light;
@@ -111,12 +114,36 @@
   --radius-lg:                  9px;
   --radius-xl:                  10px;
   --radius-full:                9999px;
-  --radius-control:             var(--radius-md);
-  --radius-card:                var(--radius-lg);
-  --radius-panel:               var(--radius-xl);
+  --radius-control:             8px;   /* buttons, inputs, row fills, tabs */
+  --radius-panel:               12px;  /* panes, dialogs */
+  --radius-pill:                9999px;/* status pill, count badge */
+  --radius-card:                var(--radius-panel);
   --radius-chip:                var(--radius-sm);
   --border-width:               1px;
   --border-width-strong:        1.5px;
+
+  /* Calm semantic layer (the views use these; older names alias them). */
+  --ground:                     #f6f6f7;
+  --panel:                      #ffffff;
+  --raised:                     #ffffff;
+  --line:                       rgb(0 0 0 / 7%);
+  --active:                     rgb(0 0 0 / 5%);
+  --active-hover:               rgb(0 0 0 / 3%);
+  --ink:                        #111113;
+  --ink-2:                      #5c5c66;
+  --ink-3:                      #8e8e98;
+  --panel-edge-line:            0 0 0 1px var(--line);
+  --text-meta:                  12px;
+  --leading-meta:               16px;
+  --text-body:                  13px;
+  --leading-body:               20px;
+  --text-title:                 15px;
+  --leading-title:              22px;
+  --gutter:                     12px;
+  --pane-pad:                   16px;
+  --header-h:                   48px;
+  --row-h:                      40px;
+  --row-h-2:                    56px;
 
   /* Spacing and sizing */
   --space-unit:                 4px;

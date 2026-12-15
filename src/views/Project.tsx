@@ -1,18 +1,18 @@
-// Project page, as a list-detail: the sidebar owns the list of imports, and
-// `#/project` always lands on the Summary (counts by state, the imports that
-// need attention, the project-level actions) — never a redirect. A project
-// with no imports keeps one helpful empty state (adopt a folder, browse the
-// catalog, create stack.toml). The detail page owns its
-// actions; the quiet ones (adopt, the whole-project ops, remove) sit in a
-// "⋯" overflow in its header instead of a sticky footer. App-wide state
-// (app version, updater) lives in the footer line, not here. Every op
-// reports its outcome as a toast (with Undo where a real inverse exists, see
-// undo.ts); the detailed output panel stays only for what needs attention
-// (conflicts, kept files, failures). One op runs at a time; the lock is re-read after every op, failed or not, so
-// the rows never lag what the CLI last did. Update merges or leaves
-// <<<<<<< markers, remove keeps edited files, sync only restores missing
-// files, adopt never overwrites.
-import { For, Show, createEffect, createMemo, createSignal, on, onMount, untrack } from 'solid-js';
+// Project (`#/project`): "What's imported here, and what needs me?"
+// One full-width pane lists every tracked import, grouped by what it needs
+// (Updates waiting, Missing files, Edited here, No longer in the stack,
+// Found in this project, Up to date). Each group's bulk action sits on its
+// group header and nowhere else (Update all N, Restore N files). A row opens
+// the import in the details pane beside the list (`#/project/<kind>/<name>`),
+// whose header holds that import's one primary action; the list keeps its
+// place. Worktrees and T3 threads are tabs of the same pane. Adopt runs in a
+// dialog. Every op reports its outcome as a toast (with Undo where a real
+// inverse exists, see undo.ts); the output stays on screen only when it needs
+// a look (conflicts, kept files, failures). One op runs at a time; the lock
+// is re-read after every op, failed or not. Update merges or leaves <<<<<<<
+// markers, remove keeps edited files, restore only puts back missing files,
+// adopt never overwrites.
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onMount, untrack } from 'solid-js';
 import { errText, pickAdoptFolder, projectFolders, stackRun, t3OpenApp, t3RegisterProject, type StackOut } from '../bridge';
 import {
   adoptArgs,
@@ -46,17 +46,15 @@ import {
   type SyncJson,
   type UpdateJson,
 } from '../json';
-import { countUpdates, editedOf, hasMissing, kindOf, missingOf, rowFacts, rowState, rowTone, rowWord, type RowState, type StatusRow } from '../parse';
+import { countUpdates, editedOf, hasMissing, kindOf, missingOf, pluralOf, type StatusRow } from '../parse';
 import { href } from '../router';
-import { config, lock, lockError, refreshLock, refreshReport, report } from '../store';
-import { Button, CliErr, Empty, LinkButton, OpResult } from '../ui';
-import { humanizeCliError, nameIds, nameOf, oneSentence } from '../humanize';
-import { Alert } from '../ui';
-import { OverflowMenu } from './Sidebar';
-import { LABEL, hintOf, threadWord, toneOf, wordFor } from '../vocab';
-import { Icon } from '../icons';
-import { refreshT3Workspace, t3Info, t3Loading, worktreeLabel } from '../t3';
-import t3Logo from '../assets/t3-code.png';
+import { config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
+import { Alert, Button, CliErr, LinkButton, OpResult, OverflowMenu, type OverflowItem } from '../ui';
+import { DetailsPane, EmptyState, KeyValue, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton, StateWord, Tabs } from '../layout';
+import { nameIds, nameOf } from '../humanize';
+import { LABEL } from '../vocab';
+import { Icon, type IconName } from '../icons';
+import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
 import { lockedWorktrees, runSyncAllWorktrees, syncRes, syncing } from '../worktreeSync';
 import { runGuarded, useAction } from '../actions';
 import { confirmDialog } from '../dialog';
@@ -74,6 +72,24 @@ import {
   updateOutcome,
   type Outcome,
 } from '../undo';
+import { groupImports, importStateText, missingFileCount, type ImportGroupKey } from '../projectGroups';
+import { readCollapsed, readProjectTab, toggleKey, writeCollapsed, writeProjectTab, type ProjectTab } from '../remember';
+import { AdoptDialog } from './project/AdoptDialog';
+import { ThreadsTab, WorktreesTab } from './project/WorkspaceTabs';
+
+const KIND_ICON: Record<string, IconName> = {
+  skill: 'terminal',
+  style: 'palette',
+  component: 'layers',
+  system: 'server',
+  library: 'folder',
+  asset: 'image',
+  template: 'file',
+  worker: 'user',
+};
+
+/** The filter field appears once a list is longer than this. */
+const FILTER_AT = 12;
 
 // One stack command. `key` names the control that shows `working` while it
 // runs (every other control is disabled); `label` heads its output.
@@ -91,16 +107,6 @@ function decode<T>(describe: (j: T) => OpSection[]): (out: StackOut) => OpSectio
   return (out) => describe(fromStackOut<T>(out));
 }
 
-// The "⋯" overflow menu (shared pill-menu surface, Escape/outside-click
-// close, focus back to the trigger) lives in ./Sidebar.tsx and is reused by
-// the project page header and the detail headers here, and by the sidebar's
-// "Tracked imports" heading. Only items that can run right now are offered,
-// so restoring missing files is hidden, not disabled.
-type OverflowItem = import('./Sidebar').OverflowItem;
-
-/** The states the summary can count, in reading order (zero counts hide, except Up to date). */
-const SUMMARY_STATES: readonly RowState[] = ['imported', 'update', 'edited', 'missing', 'gone'];
-
 /**
  * Adopt dry-run hints outlive the page (one cold CLI call per candidate is too
  * much to repeat on every visit): keyed by project + stack checkout + the
@@ -108,40 +114,6 @@ const SUMMARY_STATES: readonly RowState[] = ['imported', 'update', 'edited', 'mi
  */
 const HINT_TTL_MS = 120_000;
 const hintCache = new Map<string, { at: number; found: Record<string, 'identical' | 'differs'> }>();
-
-/** One summary stat: the count big, the state word under it, in the state's tone. */
-function StatChip(props: { state: RowState; n: number; active?: boolean; onToggle?: () => void }) {
-  const body = (
-    <>
-      <span class="stat__n">{props.n}</span>
-      <span class="stat__label">{rowWord(props.state)}</span>
-    </>
-  );
-  return (
-    <li class="stat" data-tone={rowTone(props.state)} data-state={props.state}>
-      <Show when={props.onToggle} fallback={body}>
-        <button
-          type="button"
-          class="stat__btn"
-          aria-pressed={!!props.active}
-          title={props.active ? 'Show every entry that needs attention' : `Show only ${rowWord(props.state).toLowerCase()}`}
-          onClick={() => props.onToggle?.()}
-        >
-          {body}
-        </button>
-      </Show>
-    </li>
-  );
-}
-
-/** A row's state as a chip (the one word each state carries, in its one tone). */
-function RowChip(props: { state: RowState }) {
-  return (
-    <span class="chip" data-tone={rowTone(props.state)} data-state={props.state}>
-      {rowWord(props.state)}
-    </span>
-  );
-}
 
 export default function Project(props: { scenario: string; segs?: string[] }) {
   const [sections, setSections] = createSignal<OpSection[] | null>(null);
@@ -158,7 +130,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const [picked, setPicked] = createSignal<string | null>(null);
   const [pickError, setPickError] = createSignal<string | null>(null);
   const [manualId, setManualId] = createSignal('');
-  let manualRef: HTMLInputElement | undefined;
   // Adopt suggestions: the catalog plus the project's folders, matched by
   // name (see adopt.ts). Hints arrive later, one dry run per candidate.
   const [entries, setEntries] = createSignal<JsonEntry[]>([]);
@@ -197,24 +168,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const [lockSettled, setLockSettled] = createSignal(lock().rows.length > 0);
   onMount(() => void refreshLock({ maxAge: 10_000, silent: lock().rows.length > 0 }).finally(() => setLockSettled(true)));
 
-  // The rows that need attention, and why, for the summary.
-  const attentionRows = (): StatusRow[] => lock().rows.filter((r) => rowState(r) !== 'imported');
-  // A summary chip filters the list below it; clicking it again clears the filter.
-  const [stateFilter, setStateFilter] = createSignal<RowState | null>(null);
-  const shownRows = (): StatusRow[] => {
-    const f = stateFilter();
-    return f ? attentionRows().filter((r) => rowState(r) === f) : attentionRows();
-  };
-  const whyRow = (r: StatusRow): string => {
-    const bits: string[] = [];
-    const miss = missingOf(r);
-    const ed = editedOf(r);
-    if (r.gone) bits.push('no longer in the stack');
-    if (miss.length) bits.push(`missing here: ${miss.join(', ')}`);
-    if ((r.upstreamCount ?? 0) > 0 && !r.gone) bits.push(`${r.upstreamCount} file${r.upstreamCount === 1 ? '' : 's'} changed upstream`);
-    if (ed.length && !r.gone) bits.push(`edited here: ${ed.join(', ')}`);
-    return bits.join(' · ');
-  };
   const worktrees = () => t3Info()?.worktrees ?? [];
   async function registerInT3(): Promise<void> {
     const proj = config()?.project;
@@ -243,10 +196,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       setT3Busy(false);
     }
   }
-
-  const allMissing = (): number => lock().rows.reduce((n, x) => n + missingOf(x).length, 0);
-  // How many rows sit in one state (the summary badges).
-  const stateCount = (s: RowState): number => lock().rows.filter((r) => rowState(r) === s).length;
 
   // Output and adopt fields belong to the project they ran against.
   createEffect(
@@ -615,8 +564,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     const rows = lock().rows.filter((r) => !r.gone && (r.upstreamCount ?? 0) > 0);
     const unseen = rows.filter((r) => bothSides(r.upstream ?? [], editedOf(r)) && !isReviewed(r));
     if (unseen.length) {
-      // No list to open panels in anymore: the first unseen review's detail
-      // page is where reading happens; the toast says how many remain.
+      // The first unseen review opens in the details pane; the toast says how many remain.
       openReview(unseen[0].id);
       pushToast({
         tone: 'warning',
@@ -652,8 +600,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     guard: true,
     reason: () => (pending() ? 'Another operation is running' : lock().rows.length ? (syncable() ? null : NOTHING_TO_SYNC) : 'Nothing is imported yet'),
   });
-  // The project-level "⋯" next to the sidebar's Tracked imports heading
-  // dispatches these same actions (adopt opens the folder picker here).
+  // The Imports pane "⋯" and the palette dispatch these same actions.
   useAction('adopt-folder', {
     run: () => void pickFlow(),
     guard: true,
@@ -686,13 +633,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       setPickedHints({});
       pickedHintedKey = '';
       setPickOpen(true);
-      // The panel sits at the end of the page (it serves every branch), so
-      // bring it into view once it opens.
-      queueMicrotask(() => document.getElementById('adopt-panel')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-      // No match means the id field is the next step; focus it once shown.
-      if (!inferAdoptCandidates(rel, entries(), new Set(lock().rows.map((r) => r.id))).length) {
-        queueMicrotask(() => manualRef?.focus());
-      }
     } catch (err) {
       setPicked(null);
       setPickError(errText(err));
@@ -729,622 +669,202 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     void run(adoptOp(c.id, adoptArgs(c)));
   }
 
-  return (
-    <div class="project">
-      <Show when={report()?.errors?.[0]}>
-        {(e) => (
-          <Alert tone="error" icon="alert" role="alert">
-            {e()}
-          </Alert>
-        )}
-      </Show>
-      <Show when={config()?.project} fallback={<Empty>no project</Empty>}>
-        <Show when={!detailId()} fallback={
-        <Show when={detailRow()} fallback={<Show when={lockSettled()}><Empty>That import is not tracked in this project. <LinkButton variant="ghost" size="sm" href={href(props.scenario, 'project')}>Back to Project</LinkButton></Empty></Show>}>
-          {(r) => {
-            const upstream = () => r().upstreamCount ?? 0;
-            const canUpdate = () => !r().gone && upstream() > 0;
-            const miss = () => missingOf(r());
-            const edited = () => editedOf(r());
-            const both = () => canUpdate() && bothSides(r().upstream ?? [], edited());
-            const restoreLabel = () => `Restore ${miss().length === 1 ? '1 missing file' : `${miss().length} missing files`}`;
-            const needsReview = () => canUpdate() && bothSides(r().upstream ?? [], editedOf(r())) && !isReviewed(r());
-            const entry = () => entries().find((e) => e.id === r().id);
-            const name = () => r().id.split('/').slice(-1)[0];
-            // This entry's own action, behind the header's ellipsis: remove.
-            // The whole-project ops (update all, restore missing, adopt a
-            // folder) live in the sidebar's project-level ellipsis next to
-            // "Tracked imports" (and as buttons on the project summary), so
-            // the two scopes stay separate. Remove last (files edited here
-            // stay on disk).
-            const overflow = (): OverflowItem[] => {
-              const items: OverflowItem[] = [];
-              items.push({
-                key: `catalog ${r().id}`,
-                label: 'View in catalog',
-                title: 'Open this entry in Browse',
-                onPick: () => {
-                  location.hash = href(props.scenario, 'browse', ...r().id.split('/'));
-                },
-              });
-              items.push({
-                key: `remove ${r().id}`,
-                label: 'Remove import',
-                title: 'Unimports this entry; files edited here are kept on disk',
-                danger: true,
-                onPick: () => void requestRemove(r()),
-              });
-              return items;
-            };
-            return (
-              <div class="entry idetail">
-                <header class="doc-head">
-                  <div class="doc-head__main">
-                    <div class="doc-crumb">
-                      <a href={href(props.scenario, 'project')}>Summary</a>
-                      <span>·</span>
-                      <span>{cap(kindOf(r().id))}</span>
-                      <Show when={canUpdate()}>
-                        <span>·</span>
-                        <span>{upstream()} file{upstream() === 1 ? '' : 's'} changed upstream</span>
-                      </Show>
-                    </div>
-                    <h1 class="doc-title">{name()}</h1>
-                    <Show when={entry()?.summary}>
-                      {(t) => <p class="doc-lead">{t()}</p>}
-                    </Show>
-                  </div>
-                  <div class="doc-actions">
-                    <For each={rowFacts(r())}>{(st) => <RowChip state={st} />}</For>
-                    <Show when={miss().length}>
-                      <Button
-                        variant="obsidian"
-                        title="Puts back this import’s missing files from the stack; your edits are never touched"
-                        disabled={!!pending()}
-                        onClick={() => void runGuarded('restore-entry', async () => void (await run(restoreRow(r().id))))}
-                      >
-                        {busyText(`restore ${r().id}`, restoreLabel())}
-                      </Button>
-                    </Show>
-                    <Show when={canUpdate()}>
-                      <div class="doc-actions__col">
-                        <Button
-                          variant={miss().length || both() ? 'raised' : 'obsidian'}
-                          title={needsReview() ? 'You and upstream both changed files: read the changes below first' : 'Brings the stack\u2019s changes in; conflicts get <<<<<<< markers'}
-                          disabled={!!pending()}
-                          onClick={() => void requestUpdate(r())}
-                        >
-                          {busyText(`update ${r().id}`, needsReview() ? LABEL.reviewChanges : LABEL.update)}
-                        </Button>
-                        <Show when={both()}>
-                          <p class="doc-actions__note">{CONFLICT_NOTE}</p>
-                        </Show>
-                      </div>
-                    </Show>
-                    <OverflowMenu disabled={!!pending() || picking()} items={overflow} />
-                  </div>
-                </header>
-                <div class="facts">
-                  <div class="fact">
-                    <div class="fact__label">Target path</div>
-                    <div class="fact__value fact__value--path">{r().path}</div>
-                  </div>
-                  <div class="fact">
-                    <div class="fact__label">Upstream source</div>
-                    <div class="fact__value">stack · @{r().commit.slice(0, 7)}</div>
-                  </div>
-                  <Show when={edited().length}>
-                    <div class="fact">
-                      <div class="fact__label">Edited here</div>
-                      <div class="fact__value">{edited().join(', ')}</div>
-                    </div>
-                  </Show>
-                  <div class="fact">
-                    <div class="fact__label">Catalog</div>
-                    <div class="fact__value fact__value--link">
-                      <LinkButton variant="ghost" size="sm" href={href(props.scenario, 'browse', ...r().id.split('/'))}>View in catalog</LinkButton>
-                    </div>
-                  </div>
-                </div>
-                <Show when={miss().length}>
-                  <Alert tone="warning" icon="alert" role="status">
-                    <span class="sa-alert__title">{miss().length === 1 ? '1 imported file is missing' : `${miss().length} imported files are missing`}</span>
-                    <span class="sa-alert__description">
-                      {miss().join(', ')} {miss().length === 1 ? 'is' : 'are'} in the stack but no longer in this project. {restoreLabel()} puts {miss().length === 1 ? 'it' : 'them'} back; your edits are never touched.
-                    </span>
-                  </Alert>
-                </Show>
-                <Show
-                  when={hasChanges(r())}
-                  fallback={
-                    <Alert tone="neutral" role="status">
-                      Files match the lock: nothing changed upstream or here.
-                    </Alert>
-                  }
-                >
-                  <h2>Changes</h2>
-                  <ReviewChanges
-                    embedded
-                    row={r()}
-                    payload={payloadOf(r().id)}
-                    busy={!!pending()}
-                    updateLabel={bothSides(r().upstream ?? [], editedOf(r())) ? LABEL.reviewChanges : LABEL.update}
-                    onLoaded={(k) => setReviewed((s) => new Set<string>(s).add(k))}
-                    onUpdate={() => void requestUpdate(r())}
-                    onPreview={() => openPreview(r())}
-                    onClose={() => undefined}
-                  />
-                </Show>
-              </div>
-            );
-          }}
-        </Show>
-        }>
-        <header class="doc-head page-head">
-          <div class="doc-head__main">
-            <div class="doc-crumb">
-              <span>Project</span>
-              <Show when={lock().rows.length}>
-                <span>·</span>
-                <span>{lock().rows.length} import{lock().rows.length === 1 ? '' : 's'}</span>
-              </Show>
-              <Show when={lock().commit}>
-                <span>·</span>
-                <span class="mono" title="stack commit the lock was last synced to">stack @{(lock().commit ?? '').slice(0, 7)}</span>
-              </Show>
-            </div>
-            <h1 class="doc-title">{(config()?.project ?? '').split(/[\\/]+/).filter(Boolean).pop()}</h1>
-            <p class="doc-lead">{config()?.project}</p>
-          </div>
-        </header>
-        <Show when={lockError()}>
-          {(e) => <CliErr text={e()} />}
-        </Show>
-        {/*
-          Project summary: the landing for `#/project` when nothing needs
-          attention, and the page the sidebar's Summary item returns to.
-          State badges, the entries that need attention (each with a jump to
-          its review), and the project-level actions as buttons — the same
-          actions also sit in the sidebar's "⋯" next to Tracked imports.
-        */}
-        <Show when={lock().rows.length && !lockError()}>
-          <section class="proj-summary" aria-label="Project summary">
-            <Show
-              when={attentionRows().length}
-              fallback={
-                <p class="proj-summary__ok" role="status">
-                  <Icon name="check" size={16} />
-                  <span>Everything is up to date</span>
-                  <Show when={lock().commit}>
-                    <span class="dimtxt">· stack @{(lock().commit ?? '').slice(0, 7)}</span>
-                  </Show>
-                </p>
-              }
-            >
-              <ul class="stats" aria-label="Imports by state">
-                <For each={SUMMARY_STATES}>
-                  {(st) => (
-                    <Show when={st === 'imported' || stateCount(st) > 0}>
-                      <StatChip
-                        state={st}
-                        n={stateCount(st)}
-                        active={stateFilter() === st}
-                        onToggle={st === 'imported' ? undefined : () => setStateFilter((f) => (f === st ? null : st))}
-                      />
-                    </Show>
-                  )}
-                </For>
-              </ul>
-              <h2 class="proj-summary__head">Needs attention</h2>
-              <ul class="proj-summary__list">
-                <For each={shownRows()}>
-                  {(r) => (
-                    <li class="proj-summary__row">
-                      <span class="proj-summary__name" title={r.id}>{nameOf(r.id)}</span>
-                      <RowChip state={rowState(r)} />
-                      <span class="proj-summary__why">{whyRow(r)}</span>
-                      <Button size="sm" onClick={() => openReview(r.id)}>
-                        Review
-                      </Button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-            <div class="proj-summary__actions">
-              <Show when={countUpdates(lock().rows) > 0}>
-                <Button
-                  variant="obsidian"
-                  disabled={!!pending()}
-                  title="Brings the stack’s changes into every import that has an update waiting"
-                  onClick={() => void runGuarded('update-all', requestUpdateAll)}
-                >
-                  {busyText('update all', LABEL.updateAll)}
-                </Button>
-              </Show>
-              <Show when={syncable()}>
-                <Button
-                  disabled={!!pending()}
-                  title="Restores imported files that are missing, from the stack; edits are never touched"
-                  onClick={() => void runGuarded('sync-missing', async () => void (await run(sync)))}
-                >
-                  {busyText('sync', `Restore ${allMissing()} missing ${allMissing() === 1 ? 'file' : 'files'}`)}
-                </Button>
-              </Show>
-            </div>
-          </section>
-        </Show>
+  // ---- workspace tabs, filter, collapsed groups -------------------------------------
+  const [tab, setTabSignal] = createSignal<ProjectTab>(readProjectTab(config()?.project ?? null));
+  createEffect(on(() => config()?.project ?? null, (p) => setTabSignal(readProjectTab(p)), { defer: true }));
+  const showWorktrees = () => worktrees().length > 1;
+  const showThreads = () => !!t3Info()?.t3Available || (t3Info()?.t3Version != null && !!t3Info()?.t3Error);
+  const activeTab = (): ProjectTab => {
+    const t = tab();
+    if (t === 'worktrees' && !showWorktrees()) return 'imports';
+    if (t === 'threads' && !showThreads()) return 'imports';
+    return t;
+  };
+  const setTab = (t: ProjectTab) => {
+    setTabSignal(t);
+    writeProjectTab(config()?.project ?? null, t);
+  };
+  const [filter, setFilter] = createSignal('');
+  const groups = createMemo(() => groupImports(lock().rows, filter()));
+  const shownCandidates = createMemo(() => {
+    const q = filter().trim().toLowerCase();
+    return q ? candidates().filter((c) => c.id.toLowerCase().includes(q) || c.folder.toLowerCase().includes(q)) : candidates();
+  });
+  const [collapsed, setCollapsed] = createSignal(readCollapsed('project'));
+  const upToDateCount = () => groups().find((g) => g.key === 'uptodate')?.rows.length ?? 0;
+  // Up to date is open by default while short; an explicit choice sticks.
+  const isCollapsed = (k: ImportGroupKey | 'found'): boolean => {
+    if (filter().trim()) return false;
+    if (collapsed().has(k)) return true;
+    return k === 'uptodate' && !collapsed().has(`${k}:open`) && upToDateCount() > FILTER_AT;
+  };
+  const toggleGroup = (k: ImportGroupKey | 'found') => {
+    let next = new Set(collapsed());
+    if (isCollapsed(k)) {
+      next.delete(k);
+      next.add(`${k}:open`);
+    } else {
+      next = toggleKey(next, k);
+      next.delete(`${k}:open`);
+      next.add(k);
+    }
+    setCollapsed(next);
+    writeCollapsed('project', next);
+  };
+  const totalRows = () => lock().rows.length + candidates().length;
+
+  const restoreRowLabel = (r: StatusRow) => `Restore ${missingOf(r).length === 1 ? '1 file' : `${missingOf(r).length} files`}`;
+  const needsReview = (r: StatusRow) => !r.gone && (r.upstreamCount ?? 0) > 0 && bothSides(r.upstream ?? [], editedOf(r)) && !isReviewed(r);
+  const rowAction = (r: StatusRow, group: ImportGroupKey) => {
+    if (group === 'updates')
+      return (
+        <Button size="sm" disabled={!!pending()} onClick={() => void requestUpdate(r)}>
+          {busyText(`update ${r.id}`, needsReview(r) ? 'Review' : LABEL.update)}
+        </Button>
+      );
+    if (group === 'missing')
+      return (
+        <Button size="sm" disabled={!!pending()} onClick={() => void runGuarded('restore-entry', async () => void (await run(restoreRow(r.id))))}>
+          {busyText(`restore ${r.id}`, 'Restore')}
+        </Button>
+      );
+    return undefined;
+  };
+  const rowMenu = (r: StatusRow) => (): OverflowItem[] => [
+    {
+      key: `catalog ${r.id}`,
+      label: 'View in catalog',
+      title: 'Open this entry in Browse',
+      onPick: () => {
+        location.hash = href(props.scenario, 'browse', ...r.id.split('/'));
+      },
+    },
+    {
+      key: `remove ${r.id}`,
+      label: 'Remove import',
+      title: 'Unimports this entry; files edited here are kept on disk',
+      danger: true,
+      onPick: () => void requestRemove(r),
+    },
+  ];
+
+  const groupAction = (k: ImportGroupKey) => {
+    if (k === 'updates')
+      return (
+        <Button
+          size="sm"
+          variant={detailId() ? 'secondary' : 'obsidian'}
+          disabled={!!pending()}
+          title="Brings the stack’s changes into every import that has an update waiting"
+          onClick={() => void runGuarded('update-all', requestUpdateAll)}
+        >
+          {busyText('update all', `Update all ${countUpdates(lock().rows)}`)}
+        </Button>
+      );
+    if (k === 'missing')
+      return (
+        <Button
+          size="sm"
+          disabled={!!pending()}
+          title="Restores imported files that are missing, from the stack; edits are never touched"
+          onClick={() => void runGuarded('sync-missing', async () => void (await run(sync)))}
+        >
+          {busyText('sync', `Restore ${missingFileCount(lock().rows)} ${missingFileCount(lock().rows) === 1 ? 'file' : 'files'}`)}
+        </Button>
+      );
+    return undefined;
+  };
+
+  const paneMenu = (): OverflowItem[] => {
+    const items: OverflowItem[] = [
+      { key: 'adopt', label: 'Adopt a folder…', title: 'Pick a folder in this project to adopt: the entry is inferred from the folder name', onPick: () => void pickFlow() },
+    ];
+    if (needsInit())
+      items.push({
+        key: 'init',
+        label: 'Create stack.toml',
+        title: 'No stack.toml here yet: init creates it so imports have somewhere to live',
+        onPick: () => void run(init),
+      });
+    items.push({
+      key: 'refresh',
+      label: 'Refresh',
+      title: 'Re-read the lock, the worktrees and the T3 threads',
+      onPick: () => {
+        void refreshLock();
+        void refreshT3Workspace(config()?.project ?? null);
+      },
+    });
+    return items;
+  };
+
+  const paneMeta = () => {
+    const bits: string[] = [];
+    const n = lock().rows.length;
+    if (n) bits.push(`${n} ${n === 1 ? 'import' : 'imports'}`);
+    if (lock().commit) bits.push(`stack @${(lock().commit ?? '').slice(0, 7)}`);
+    return bits.join(' · ');
+  };
+
+  const headerAction = () => {
+    if (activeTab() === 'worktrees')
+      return (
         <>
-        {/*
-          Empty project: one helpful empty state. Adopt a folder… is the
-          call to action (files already here that look like stack entries
-          get recorded without being changed); Browse the catalog is the
-          other way in. Until per-worker setup lands (part B of #1, waiting
-          on escacs/stack#14 worker preselect and #15 `init --worker`), a
-          project without stack.toml also gets the plain init action; its
-          explanation lives in the tooltip.
-        */}
-        <Show when={!lock().rows.length} fallback={<Show when={lockError()}><Empty>Nothing imported.</Empty></Show>}>
-          <section class="firstrun" aria-labelledby="firstrun-title">
-            <h2 id="firstrun-title" class="firstrun__title">Nothing imported here yet</h2>
-            <Show
-              when={needsInit()}
-              fallback={
-                <p class="firstrun__text">
-                  <code class="mono">stack.toml</code> is here; once an entry lands, the sidebar lists it and this page opens its detail.
-                </p>
-              }
-            >
-              <p class="firstrun__text">
-                The <b>stack</b> is a shared catalog of skills, styles and components. Importing an entry copies its files into this
-                project. <code class="mono">stack.toml</code> is the small file in this project that remembers what you imported and from where.
-              </p>
-            </Show>
-            <p class="firstrun__cta">Already have skills in this repo?</p>
-            <div class="firstrun__actions">
-              <Button
-                variant="obsidian"
-                title="pick a folder in this project to adopt: the entry is inferred from the folder name"
-                disabled={!!pending() || picking()}
-                onClick={() => void pickFlow()}
-              >
-                {picking() ? 'Picking…' : 'Adopt a folder…'}
-              </Button>
-              <LinkButton href={href(props.scenario, 'browse')}>Browse the catalog</LinkButton>
-              <Show when={needsInit()}>
-                <Button
-                  size="sm"
-                  title="no stack.toml here yet: init creates it so imports have somewhere to live. Also adds the managed .gitignore block and migrates a legacy stack.lock.json"
-                  disabled={!!pending()}
-                  onClick={() => void run(init)}
-                >
-                  {busyText('init', 'Create stack.toml')}
-                </Button>
-              </Show>
-            </div>
-          </section>
-        </Show>
-        {/* Worktrees & T3 Code threads: shown for both populated and empty projects. */}
-        <Show when={worktrees().length > 1 || t3Info()?.t3Available || (t3Info()?.t3Version != null && !!t3Info()?.t3Error)}>
-          <section class="proj-summary proj-workspace" aria-label="Workspace and T3 Code">
-            <Show when={worktrees().length > 1}>
-              <div class="proj-summary__head-row">
-                <h2 class="proj-summary__head">Worktrees</h2>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={t3Loading()}
-                  title="Refresh git worktrees and T3 threads"
-                  onClick={() => void refreshT3Workspace(config()?.project ?? null)}
-                >
-                  <Icon name="refresh" size={13} /> {t3Loading() ? 'Refreshing…' : 'Refresh'}
-                </Button>
-              </div>
-              <ul class="proj-summary__list wtlist" aria-label="Worktrees">
-                <For each={worktrees()}>
-                  {(w) => {
-                    const word = () => wordFor(w.hasLock ? 'Tracked' : 'No lock');
-                    return (
-                      <li class="proj-summary__row">
-                        <Icon name="branch" size={14} />
-                        <span class="proj-summary__name">{w.branch ?? (w.detached ? 'detached' : worktreeLabel(w))}</span>
-                        <Show when={w.isCurrent}>
-                          <span class="dimtxt">{LABEL.importingHere}</span>
-                        </Show>
-                        <span class="chip proj-summary__state" data-tone={toneOf(word())} title={hintOf(word())}>{word()}</span>
-                      </li>
-                    );
-                  }}
-                </For>
-              </ul>
-              <Show when={lockedWorktrees() > 0}>
-                <div class="proj-summary__actions">
-                  <Button
-                    disabled={syncing()}
-                    title="Sync missing imports across every worktree that holds a lock entry"
-                    onClick={() => void runSyncAllWorktrees()}
-                  >
-                    {syncing() ? 'Syncing…' : 'Sync all worktrees'}
-                  </Button>
-                  <Show when={syncRes()}>
-                    {(r) => (
-                      <span class="dimtxt" role="status" title={r().rows.map((x) => `${nameOf(x.label)}: ${x.status === 'error' ? oneSentence(humanizeCliError(x.detail)) : x.detail}`).join('\n')}>
-                        Synced {r().synced}
-                        {r().skipped ? ` · ${r().skipped} not set up` : ''}
-                        {r().failed ? ` · ${r().failed} failed` : ''}
-                      </span>
-                    )}
-                  </Show>
-                </div>
-              </Show>
-            </Show>
-            <Show
-              when={t3Info()?.t3Available}
-              fallback={
-                <Show when={t3Info()?.t3Version != null ? t3Info()?.t3Error : null}>
-                  {(errMsg) => (
-                    <Alert
-                      tone="neutral"
-                      icon="info"
-                      role="status"
-                      actions={
-                        <Button size="sm" variant="ghost" disabled={t3Loading()} onClick={() => void refreshT3Workspace(config()?.project ?? null)}>
-                          Retry
-                        </Button>
-                      }
-                    >
-                      <span class="sa-alert__title">T3 Code unavailable</span>
-                      <span class="sa-alert__description">{errMsg()}</span>
-                    </Alert>
-                  )}
-                </Show>
-              }
-            >
-              <div class="proj-summary__head-row">
-                <h2 class="proj-summary__head">
-                  <img class="navgroup__logo" src={t3Logo} alt="" width="14" height="14" aria-hidden="true" />
-                  T3 threads
-                </h2>
-                <div class="proj-summary__head-actions">
-                  <Show
-                    when={t3Info()?.registered}
-                    fallback={
-                      <Button size="sm" variant="obsidian" disabled={t3Busy()} onClick={() => void registerInT3()}>
-                        {t3Busy() ? 'Registering…' : 'Register in T3 Code'}
-                      </Button>
-                    }
-                  >
-                    <Button size="sm" variant="ghost" disabled={t3Busy()} onClick={() => void openInT3()}>
-                      Open in T3 Code <Icon name="arrowUpRight" size={13} />
-                    </Button>
-                  </Show>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={t3Loading()}
-                    title="Refresh T3 threads and worktrees"
-                    onClick={() => void refreshT3Workspace(config()?.project ?? null)}
-                  >
-                    <Icon name="refresh" size={13} /> {t3Loading() ? 'Refreshing…' : 'Refresh'}
-                  </Button>
-                </div>
-              </div>
-              <Show
-                when={(t3Info()?.threads ?? []).length}
-                fallback={
-                  <p class="dimtxt">
-                    {t3Info()?.registered
-                      ? 'No threads for this project yet.'
-                      : 'This project is not registered in T3 Code yet. Register it above to list and inject into its threads.'}
-                  </p>
-                }
-              >
-                <ul class="proj-summary__list wtlist" aria-label="T3 threads">
-                  <For each={t3Info()?.threads ?? []}>
-                    {(t) => {
-                      const word = () => threadWord(t.status);
-                      const tip = () => [t.branch ?? (t.worktreePath ? 'worktree' : 'main'), t.model, t.provider].filter(Boolean).join(' · ');
-                      return (
-                        <li class="proj-summary__row">
-                          <Icon name="terminal" size={14} />
-                          <Show when={t.link} fallback={<span class="proj-summary__name" title={tip()}>{t.title}</span>}>
-                            {(l) => (
-                              <a class="proj-summary__name" href={l()} target="_blank" rel="noopener noreferrer" title={`${tip()} · opens the thread in T3 Code`}>
-                                {t.title}
-                              </a>
-                            )}
-                          </Show>
-                          <Show when={t.pendingRequestCount && t.pendingRequestCount > 0}>
-                            <span class="chip" data-tone="warning">{t.pendingRequestCount} pending</span>
-                          </Show>
-                          <span class="chip proj-summary__state" data-tone={toneOf(word())}>{word()}</span>
-                        </li>
-                      );
-                    }}
-                  </For>
-                </ul>
-              </Show>
-            </Show>
-          </section>
-        </Show>
-        {/*
-          Adopt candidates: folders that look like stack entries this project
-          never imported — one line each with its adopt button. The picker
-          resolves the entry from the folder name, so no id is typed; the
-          plain `Adopt a folder…` trigger lives in the header's "⋯" and the
-          empty state above.
-        */}
-        <div class="adopt-block">
-          <Show when={candidates().length}>
-            <p
-              class="dimtxt found"
-              title="these folders look like stack entries that were never imported: adopting records identical files in stack.toml, and lists differing files without writing anything"
-            >
-              found in project: {adoptCountText(candidates().length)}
-            </p>
-            <div class="adopt-list">
-              <For each={candidates()}>
-                {(c) => (
-                  <div class="adopt-row">
-                    <span title={c.to ? `adopts into ${c.to}` : 'adopts into its default place'}>
-                      {c.folder} → {c.id}
-                    </span>
-                    <Show when={hints()[c.id]}>
-                      <span class="dimtxt">({hints()[c.id]})</span>
-                    </Show>
-                    <Button size="sm"
-                      
-                      title={
-                        hints()[c.id] === 'differs'
-                          ? 'the files differ, so this lists them and writes nothing'
-                          : 'records these files in stack.toml without changing them'
-                      }
-                      disabled={!!pending()}
-                      onClick={() => adoptCandidate(c)}
-                    >
-                      {busyText(`adopt ${c.id}`, 'Adopt')}
-                    </Button>
-                  </div>
-                )}
-              </For>
-            </div>
+          <Show when={syncRes()}>
+            {(r) => (
+              <span class="dimtxt" role="status">
+                Synced {r().synced}
+                {r().skipped ? ` · ${r().skipped} not set up` : ''}
+                {r().failed ? ` · ${r().failed} failed` : ''}
+              </span>
+            )}
           </Show>
-        </div>
-
-
+          <Show when={lockedWorktrees() > 0}>
+            <Button size="sm" disabled={syncing()} title="Sync missing imports across every worktree that holds a lock entry" onClick={() => void runSyncAllWorktrees()}>
+              {syncing() ? 'Syncing…' : 'Sync all worktrees'}
+            </Button>
+          </Show>
         </>
-
-        </Show>
-        {/*
-          Adopt picker panel: it belongs to the whole page, so adopting from
-          the empty state's call to action and from a detail header's "⋯"
-          both land here. The folder is resolved to an entry after picking;
-          the header "⋯" and the empty state own the trigger.
-        */}
-        <>
-            <Show when={pickOpen()}>
-              <div class="adopt-picked" id="adopt-panel">
-              <Show when={pickError()}>
-                {(e) => (
-                  <Alert tone="error" icon="alert" role="alert">
-                    {e()}
-                  </Alert>
-                )}
-              </Show>
-              <Show when={picked() && !pickError()}>
-                <Show when={pickedCands().length === 1 ? pickedCands()[0] : undefined}>
-                  {(cand) => {
-                    const hint = () => pickedHints()[pickedHintKey(cand())];
-                    return (
-                      <div class="adopt-row">
-                        <span
-                          title={
-                            cand().to ? `adopts into ${cand().to}` : 'adopts into its default place'
-                          }
-                        >
-                          {cand().folder} → {cand().id}
-                        </span>
-                        <Show when={hint()}>
-                          <span class="dimtxt">({hint()})</span>
-                        </Show>
-                        <Button size="sm"
-                        
-                          title={
-                            hint() === 'differs'
-                              ? 'the files differ, so this lists them and writes nothing'
-                              : 'records these files in stack.toml without changing them'
-                          }
-                          disabled={!!pending()}
-                          onClick={() => adoptPicked(cand())}
-                        >
-                          {busyText(`adopt ${cand().id}`, 'Adopt')}
-                        </Button>
-                      </div>
-                    );
-                  }}
-                </Show>
-                <Show when={pickedCands().length > 1}>
-                  <p class="dimtxt">{picked()} — several entries match this folder:</p>
-                  <div class="adopt-list">
-                    <For each={pickedCands()}>
-                      {(cand) => {
-                        const hint = () => pickedHints()[pickedHintKey(cand)];
-                        return (
-                          <div class="adopt-row">
-                            <span title={cand.to ? `adopts into ${cand.to}` : 'adopts into its default place'}>
-                              {cand.folder} → {cand.id}
-                            </span>
-                            <Show when={hint()}>
-                              <span class="dimtxt">({hint()})</span>
-                            </Show>
-                            <Button size="sm"
-                            
-                              title={
-                                hint() === 'differs'
-                                  ? 'the files differ, so this lists them and writes nothing'
-                                  : 'records these files in stack.toml without changing them'
-                              }
-                              disabled={!!pending()}
-                              onClick={() => adoptPicked(cand)}
-                            >
-                              {busyText(`adopt ${cand.id}`, 'Adopt')}
-                            </Button>
-                          </div>
-                        );
-                      }}
-                    </For>
-                  </div>
-                </Show>
-                <Show when={picked() && pickedCands().length === 0}>
-                  <p class="dimtxt">{picked()} — no stack entry matches this folder</p>
-                  <form
-                    class="adopt"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      submitManual();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      ref={(el) => (manualRef = el)}
-                      value={manualId()}
-                      onInput={(e) => setManualId(e.currentTarget.value)}
-                      placeholder="entry id, e.g. skills/file-pr"
-                      aria-label="entry id to adopt"
-                      list="adopt-id-list"
-                      size={30}
-                    />
-                    <datalist id="adopt-id-list">
-                      <For each={suggestIds()}>{(id) => <option value={id} />}</For>
-                    </datalist>
-                    <Button size="sm"
-                      type="submit"
-                    
-                      disabled={!!pending() || !manualId().trim()}
-                    >
-                      {busyText('adopt', 'Adopt')}
-                    </Button>
-                  </form>
-                </Show>
-              </Show>
-              <Button size="sm"  title="dismiss this pick" onClick={closePick}>
-                close
-              </Button>
-              </div>
-            </Show>
-        </>
-
-        <Show when={failed()}>
-          <h2>{nameIds(logLabel())}</h2>
+      );
+    if (activeTab() === 'threads')
+      return (
+        <Show when={t3Info()?.t3Available}>
           <Show
-            when={lookalikes().length}
-            fallback={<CliErr text={failed() as string} />}
+            when={t3Info()?.registered}
+            fallback={
+              <Button size="sm" variant="obsidian" disabled={t3Busy()} onClick={() => void registerInT3()}>
+                {t3Busy() ? 'Registering…' : 'Register in T3 Code'}
+              </Button>
+            }
           >
+            <Button size="sm" disabled={t3Busy()} onClick={() => void openInT3()}>
+              Open in T3 Code <Icon name="arrowUpRight" size={13} />
+            </Button>
+          </Show>
+        </Show>
+      );
+    return (
+      <Show when={totalRows() > FILTER_AT}>
+        <SearchField value={filter()} onInput={setFilter} placeholder="Filter imports" />
+      </Show>
+    );
+  };
+
+  // The op output that needs a look: in the details pane when one is open, else above the list.
+  const opOutput = () => (
+    <Show when={failed() || sections()}>
+      <div class="opout">
+        <div class="opout__head">
+          <span class="opout__title">{nameIds(logLabel()) || 'Result'}</span>
+          <Button size="sm" variant="ghost" onClick={clearOutput}>
+            Dismiss
+          </Button>
+        </div>
+        <Show when={failed()}>
+          <Show when={lookalikes().length} fallback={<CliErr text={failed() as string} />}>
             <Alert tone="warning" icon="alert" role="alert">
               <span class="sa-alert__title">Files already exist with different content</span>
-              <span class="sa-alert__description">
-                Move or reconcile these files before importing or adopting: {lookalikes().join(', ')}
-              </span>
+              <span class="sa-alert__description">Move or reconcile these files before importing or adopting: {lookalikes().join(', ')}</span>
             </Alert>
             <CliErr text={failed() as string} />
           </Show>
@@ -1352,7 +872,317 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
         <Show when={sections()}>
           <OpResult sections={sections() as OpSection[]} label={sectionsHeading()} />
         </Show>
+      </div>
+    </Show>
+  );
 
+  const importsList = () => (
+    <>
+      <Show when={!detailId()}>{opOutput()}</Show>
+      <For each={groups()}>
+        {(g) => (
+          <div class="group">
+            <SectionHeader
+              label={g.label}
+              count={g.rows.length}
+              tone={g.tone}
+              action={groupAction(g.key)}
+              collapsed={isCollapsed(g.key)}
+              onToggle={g.key === 'uptodate' ? () => toggleGroup(g.key) : undefined}
+            />
+            <Show when={!isCollapsed(g.key)}>
+              <div class="list" role="list" aria-label={g.label}>
+                <For each={g.rows}>
+                  {(r) => (
+                    <ListRow
+                      icon={KIND_ICON[kindOf(r.id)] ?? 'list'}
+                      name={nameOf(r.id)}
+                      meta={<span class="mono">{r.path}</span>}
+                      title={r.id}
+                      href={detailHref(r.id)}
+                      selected={detailId() === r.id}
+                      state={<StateWord tone={g.key === 'uptodate' ? 'muted' : g.tone}>{importStateText(r)}</StateWord>}
+                      action={rowAction(r, g.key)}
+                      menu={<OverflowMenu label={`More for ${r.id}`} disabled={!!pending()} items={rowMenu(r)} />}
+                    />
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </For>
+      <Show when={shownCandidates().length}>
+        <div class="group">
+          <SectionHeader
+            label="Found in this project"
+            count={shownCandidates().length}
+            note={<span title={`${adoptCountText(candidates().length)}: adopting records identical files in stack.toml, and lists differing files without writing anything`}>adopting never changes files</span>}
+          />
+          <div class="list" role="list" aria-label="Found in this project">
+            <For each={shownCandidates()}>
+              {(c) => (
+                <ListRow
+                  icon="folder"
+                  name={c.id}
+                  meta={<span class="mono">{c.folder}</span>}
+                  title={c.to ? `Adopts into ${c.to}` : 'Adopts into its default place'}
+                  state={
+                    <Show when={hints()[c.id]}>
+                      {(h) => <StateWord tone={h() === 'identical' ? 'success' : 'warning'}>{h()}</StateWord>}
+                    </Show>
+                  }
+                  action={
+                    <Button
+                      size="sm"
+                      title={hints()[c.id] === 'differs' ? 'The files differ, so this lists them and writes nothing' : 'Records these files in stack.toml without changing them'}
+                      disabled={!!pending()}
+                      onClick={() => adoptCandidate(c)}
+                    >
+                      {busyText(`adopt ${c.id}`, 'Adopt')}
+                    </Button>
+                  }
+                />
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+      <Show when={filter().trim() && !groups().length && !shownCandidates().length}>
+        <EmptyState title={`Nothing matches “${filter().trim()}”`} body="The filter matches import ids and paths." />
+      </Show>
+    </>
+  );
+
+  const emptyProject = () => (
+    <>
+      <EmptyState
+        icon="box"
+        title="Nothing imported yet"
+        body="Import from the catalog, or adopt folders that are already here."
+        actions={
+          <>
+            <LinkButton variant="obsidian" href={href(props.scenario, 'browse')}>
+              Browse the catalog
+            </LinkButton>
+            <Button disabled={!!pending() || picking()} onClick={() => void pickFlow()}>
+              {picking() ? 'Picking…' : 'Adopt a folder…'}
+            </Button>
+            <Show when={needsInit()}>
+              <button
+                type="button"
+                class="textlink"
+                title="No stack.toml here yet: init creates it so imports have somewhere to live. Also adds the managed .gitignore block and migrates a legacy stack.lock.json"
+                disabled={!!pending()}
+                onClick={() => void run(init)}
+              >
+                {busyText('init', 'Create stack.toml')}
+              </button>
+            </Show>
+          </>
+        }
+      />
+      {opOutput()}
+      <Show when={shownCandidates().length}>{importsList()}</Show>
+    </>
+  );
+
+  const details = (r: StatusRow) => {
+    const upstream = () => r.upstreamCount ?? 0;
+    const canUpdate = () => !r.gone && upstream() > 0;
+    const miss = () => missingOf(r);
+    const edited = () => editedOf(r);
+    const both = () => canUpdate() && bothSides(r.upstream ?? [], edited());
+    const entry = () => entries().find((e) => e.id === r.id);
+    const restore = () => void runGuarded('restore-entry', async () => void (await run(restoreRow(r.id))));
+    const menu = (): OverflowItem[] => {
+      const items: OverflowItem[] = [];
+      // The second applicable action goes in ⋯, never a second filled button.
+      if (miss().length && canUpdate())
+        items.push({ key: `update ${r.id}`, label: needsReview(r) ? LABEL.reviewChanges : LABEL.update, onPick: () => void requestUpdate(r) });
+      return [...items, ...rowMenu(r)()];
+    };
+    return (
+      <DetailsPane
+        label={`Import ${r.id}`}
+        crumb={cap(pluralOf(kindOf(r.id)))}
+        title={nameOf(r.id)}
+        summary={entry()?.summary}
+        onClose={() => {
+          location.hash = href(props.scenario, 'project');
+        }}
+        notice={opOutput()}
+        actions={
+          <>
+            <Switch>
+              <Match when={miss().length}>
+                <Button variant="obsidian" size="sm" title="Puts back this import’s missing files from the stack; your edits are never touched" disabled={!!pending()} onClick={restore}>
+                  {busyText(`restore ${r.id}`, restoreRowLabel(r))}
+                </Button>
+              </Match>
+              <Match when={canUpdate()}>
+                <Button
+                  variant="obsidian"
+                  size="sm"
+                  title={needsReview(r) ? 'You and upstream both changed files: read the changes below first' : 'Brings the stack’s changes in; conflicts get <<<<<<< markers'}
+                  disabled={!!pending()}
+                  onClick={() => void requestUpdate(r)}
+                >
+                  {busyText(`update ${r.id}`, needsReview(r) ? LABEL.reviewChanges : LABEL.update)}
+                </Button>
+              </Match>
+            </Switch>
+            <OverflowMenu label="Import actions" disabled={!!pending() || picking()} items={menu} />
+          </>
+        }
+      >
+        <KeyValue
+          rows={[
+            { label: 'Path', value: <span class="mono">{r.path}</span> },
+            { label: 'Source', value: <span class="mono">stack @{r.commit.slice(0, 7)}</span> },
+            { label: 'State', value: <StateWord tone={r.gone ? 'error' : miss().length || canUpdate() || edited().length ? 'warning' : 'success'}>{importStateText(r)}</StateWord> },
+            { label: 'Missing', value: miss().join(', '), when: miss().length > 0 },
+            { label: 'Edited', value: edited().join(', '), when: edited().length > 0 && !r.gone },
+            {
+              label: 'Upstream',
+              when: canUpdate(),
+              value: (
+                <>
+                  <span>{`${upstream()} ${upstream() === 1 ? 'file' : 'files'} changed`}</span>
+                  <Show when={both()}>
+                    <span class="kv__note">{CONFLICT_NOTE}</span>
+                  </Show>
+                </>
+              ),
+            },
+          ]}
+        />
+        <Show when={hasChanges(r)} fallback={<p class="details__note dimtxt">Files match the lock: nothing changed upstream or here.</p>}>
+          <h3 class="details__section">Changes</h3>
+          <ReviewChanges
+            embedded
+            row={r}
+            payload={payloadOf(r.id)}
+            busy={!!pending()}
+            updateLabel={bothSides(r.upstream ?? [], editedOf(r)) ? LABEL.reviewChanges : LABEL.update}
+            onLoaded={(k) => setReviewed((s) => new Set<string>(s).add(k))}
+            onUpdate={() => void requestUpdate(r)}
+            onPreview={() => openPreview(r)}
+            onClose={() => undefined}
+          />
+        </Show>
+      </DetailsPane>
+    );
+  };
+
+  const pickedHintOf = (c: AdoptCandidate) => pickedHints()[pickedHintKey(c)];
+
+  return (
+    <Show
+      when={config()?.project}
+      fallback={
+        <div class="workspace">
+          <Pane class="pane--list" label="Project">
+            <EmptyState
+              icon="folder"
+              title="No project open"
+              body="Open a project folder to see what it imports from the stack."
+              actions={
+                <Button variant="obsidian" onClick={switchProject}>
+                  Open project…
+                </Button>
+              }
+            />
+          </Pane>
+        </div>
+      }
+    >
+      <div class="workspace" data-detail={detailId() ? '' : undefined}>
+        <Pane
+          class="pane--list"
+          label="Project"
+          header={
+            <PaneHeader
+              title={showWorktrees() || showThreads() ? undefined : 'Imports'}
+              tabs={
+                <Show when={showWorktrees() || showThreads()}>
+                  <Tabs
+                    label="Project"
+                    value={activeTab()}
+                    onChange={setTab}
+                    items={[
+                      { key: 'imports' as ProjectTab, label: 'Imports', count: lock().rows.length || null },
+                      ...(showWorktrees() ? [{ key: 'worktrees' as ProjectTab, label: 'Worktrees', count: worktrees().length }] : []),
+                      ...(showThreads() ? [{ key: 'threads' as ProjectTab, label: 'Threads', count: t3Info()?.threads.length || null }] : []),
+                    ]}
+                  />
+                </Show>
+              }
+              meta={activeTab() === 'imports' ? paneMeta() : undefined}
+              controls={
+                <>
+                  {headerAction()}
+                  <OverflowMenu label="Project actions" disabled={!!pending() || picking() || t3Loading()} items={paneMenu} />
+                </>
+              }
+            />
+          }
+          notice={
+            <Show when={report()?.errors?.[0] ?? lockError()}>
+              {(e) => <NoticeStrip tone="error" role="alert">{e()}</NoticeStrip>}
+            </Show>
+          }
+        >
+          <Switch>
+            <Match when={activeTab() === 'worktrees'}>
+              <WorktreesTab />
+            </Match>
+            <Match when={activeTab() === 'threads'}>
+              <ThreadsTab />
+            </Match>
+            <Match when={!lockSettled() && !lock().rows.length}>
+              <Skeleton rows={6} label="Reading the lock" />
+            </Match>
+            <Match when={!lock().rows.length}>{emptyProject()}</Match>
+            <Match when={true}>{importsList()}</Match>
+          </Switch>
+        </Pane>
+        <Show when={detailId()}>
+          <Show
+            when={detailRow()}
+            fallback={
+              <Show when={lockSettled()}>
+                <DetailsPane
+                  title="Not tracked"
+                  onClose={() => {
+                    location.hash = href(props.scenario, 'project');
+                  }}
+                >
+                  <EmptyState title="That import is not tracked here" body={`${detailId()} is not in this project's stack.toml.`} />
+                </DetailsPane>
+              </Show>
+            }
+          >
+            {(r) => details(r())}
+          </Show>
+        </Show>
+      </div>
+      <Show when={pickOpen()}>
+        <AdoptDialog
+          folder={picked()}
+          error={pickError()}
+          candidates={pickedCands()}
+          hint={pickedHintOf}
+          manualId={manualId()}
+          suggestIds={suggestIds()}
+          busyKey={pending()}
+          picking={picking()}
+          onManualId={setManualId}
+          onAdopt={adoptPicked}
+          onAdoptManual={submitManual}
+          onPickAgain={() => void pickFlow()}
+          onClose={closePick}
+        />
       </Show>
       <Show when={preview()}>
         {(p) => (
@@ -1368,6 +1198,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           />
         )}
       </Show>
-    </div>
+    </Show>
   );
 }

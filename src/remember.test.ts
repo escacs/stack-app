@@ -1,7 +1,7 @@
 // Tests for the remembered route (src/remember.ts): what is worth saving and
 // when a saved route is restored at launch.
 import { describe, expect, it } from 'vitest';
-import { restoreRoute, routeToRemember } from './remember';
+import { parseCollapsed, restoreRoute, routeToRemember, toggleKey } from './remember';
 
 describe('routeToRemember', () => {
   it('remembers the real views and their deep paths', () => {
@@ -45,5 +45,26 @@ describe('parseImportedAt', () => {
     expect(parseImportedAt('nope')).toEqual({});
     expect(parseImportedAt('[1]')).toEqual({});
     expect(parseImportedAt('{"p\\nskills/a":5,"p\\nb":"x"}')).toEqual({ 'p\nskills/a': 5 });
+  });
+});
+
+describe('collapsed sections', () => {
+  it('parses the stored map defensively', () => {
+    expect(parseCollapsed(null)).toEqual({});
+    expect(parseCollapsed('not json')).toEqual({});
+    expect(parseCollapsed('[1,2]')).toEqual({});
+    expect(parseCollapsed('{"repo-catalog":["skill",3,"other"],"x":"y"}')).toEqual({ 'repo-catalog': ['skill', 'other'] });
+  });
+
+  it('toggles a key without touching the original set', () => {
+    const a = new Set(['skill']);
+    const b = toggleKey(a, 'other');
+    expect([...b]).toEqual(['skill', 'other']);
+    expect([...toggleKey(b, 'skill')]).toEqual(['other']);
+    expect([...a]).toEqual(['skill']);
+  });
+
+  it('remembers the new marketplaces destination', () => {
+    expect(routeToRemember(['marketplaces'])).toBe('marketplaces');
   });
 });
