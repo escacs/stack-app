@@ -19,10 +19,10 @@ import {
   type ShowJson,
 } from '../json';
 import { createAnswerCache, previewCache, previewKey, type CatalogIndex } from '../browseData';
-import { config, lock, switchTargetDir } from '../store';
+import { config, lock } from '../store';
 import { fileCountLabel } from '../plan';
-import { t3Info, worktreeLabel } from '../t3';
-import { Alert, Badge, Button, CliErr, Empty, LinkButton, Picker } from '../ui';
+import { visibleTags } from '../tags';
+import { Alert, Button, CliErr, Empty, LinkButton } from '../ui';
 import { LABEL } from '../vocab';
 import { Icon } from '../icons';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
@@ -76,12 +76,13 @@ export function EntryPreview(props: {
   /** Another operation is running. */
   busy: boolean;
   narrow: boolean;
-  /** Narrow: the detail fills the sheet and this returns to the list. */
+  /** Returns to the full-width list. */
   onBack: () => void;
-  /** Close the detail (the list goes full width again). */
+  /** Close the detail (returns to the list). */
   onClose: () => void;
   onPlan: (e: JsonEntry) => void;
   onImported: () => void;
+  onTagClick?: (tag: string) => void;
   /** The open plan for this entry, shown under the header. */
   entryPlan: JSX.Element | null;
 }) {
@@ -122,23 +123,7 @@ export function EntryPreview(props: {
     const u = upstream()?.['url'];
     return typeof u === 'string' ? u : null;
   };
-  const targetBranch = (): string => t3Info()?.worktrees.find((w) => w.isCurrent)?.branch ?? 'project';
-  const worktrees = () => t3Info()?.worktrees ?? [];
-  /** Where an import lands: a plain text with one worktree, a ghost picker with several. */
-  const installInto = (): JSX.Element => (
-    <Show when={worktrees().length > 1} fallback={<span>{LABEL.importInto(targetBranch())}</span>}>
-      <Picker
-        variant="ghost"
-        placement="down"
-        label="Import target"
-        prefix="Import into"
-        title="Choose the worktree this import lands in"
-        value={worktrees().find((w) => w.isCurrent)?.path ?? ''}
-        options={worktrees().map((w) => ({ value: w.path, label: w.branch ?? worktreeLabel(w), title: w.path }))}
-        onChange={(p) => void switchTargetDir(p)}
-      />
-    </Show>
-  );
+  const tags = createMemo(() => visibleTags(e()?.tags, e()));
   const showFiles = () => tab() === 'files' || props.file !== null;
   /** The link names a file the entry does not have (the doc has loaded and does not list it). */
   const fileMissing = (): string | null => {
@@ -232,20 +217,10 @@ export function EntryPreview(props: {
   return (
     <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details">
       <div class="epv__scroll">
-        <Show
-          when={props.narrow}
-          fallback={
-            <div class="epv__bar">
-              <Button size="sm" variant="ghost" class="epv__close" title="Close the details (Esc)" onClick={() => props.onClose()}>
-                <Icon name="x" size={14} /> Close
-              </Button>
-            </div>
-          }
-        >
-          <button type="button" class="epv__back" onClick={() => props.onBack()}>
+        <div class="epv__inner">
+          <button type="button" class="epv__back" title="Back to list (Esc)" onClick={() => props.onBack()}>
             <Icon name="chevronDown" size={14} class="epv__back-icon" /> Back to list
           </button>
-        </Show>
         <Show when={e()}>
           <Show when={true}>
             <Show when={error()}>{(msg) => <CliErr text={msg()} />}</Show>
@@ -266,12 +241,6 @@ export function EntryPreview(props: {
                       <div class="doc-head__main">
                         <div class="doc-crumb">
                           <a href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>{pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}</a>
-                          <span>·</span>
-                          <span>{fileCountLabel(d().files.length)}</span>
-                          <Show when={!locked()}>
-                            <span>·</span>
-                            {installInto()}
-                          </Show>
                         </div>
                         <h1 class="doc-title" id="stack-entry">
                           <Sprite kind={e()?.kind ?? ''} origin={e()?.origin ?? ''} />
@@ -289,22 +258,24 @@ export function EntryPreview(props: {
                               fallback={
                                 <Show when={locked()}>
                                   {(l) => (
-                                    <>
-                                      <Badge tone="success" title={`Already imported in this project at ${destLabel(l().path)}`}>
-                                        Imported ✓
-                                      </Badge>
-                                      <LinkButton class="epv__inproject" href={href(props.scenario, 'project', ...id().split('/'))}>
-                                        {rowState(l()) === 'update' ? 'Update available · View in Project' : 'View in Project'}
-                                      </LinkButton>
-                                    </>
+                                    <LinkButton
+                                      class="epv__inproject"
+                                      href={href(props.scenario, 'project', ...id().split('/'))}
+                                      title={`Imported at ${destLabel(l().path)}`}
+                                    >
+                                      <Icon name="check" size={14} />
+                                      {rowState(l()) === 'update' ? 'Update available · Open in project' : 'Open in project'}
+                                    </LinkButton>
                                   )}
                                 </Show>
                               }
                             >
-                              <Button disabled={props.busy} onClick={() => props.onPlan(e() as JsonEntry)} title="See the files this import would write, without writing anything">
-                                {LABEL.previewPlan}
-                              </Button>
-                              <Button variant="obsidian" disabled={props.busy} onClick={() => props.onPlan(e() as JsonEntry)}>
+                              <Button
+                                variant="obsidian"
+                                disabled={props.busy}
+                                title="Preview the import plan and choose where files land"
+                                onClick={() => props.onPlan(e() as JsonEntry)}
+                              >
                                 {props.busy ? 'Working…' : LABEL.importAction}
                               </Button>
                             </Show>
@@ -340,9 +311,24 @@ export function EntryPreview(props: {
                           >
                             {factsRow('Destination', <span class="fact__dest" title="the import plan lets you pick another folder">{e() ? resolveDestination(e() as JsonEntry).label : ''}</span>, true)}
                           </Show>
-                          <Show when={e()?.targets?.length}>{factsRow('Targets', (e()?.targets ?? []).join(' · '))}</Show>
-                          <Show when={e()?.tags?.length}>
-                            {factsRow('Tags', <div class="chips"><For each={e()?.tags ?? []}>{(t) => <span>{t}</span>}</For></div>)}
+                          <Show when={tags().length}>
+                            {factsRow(
+                              'Tags',
+                              <div class="chips">
+                                <For each={tags()}>
+                                  {(t) => (
+                                    <button
+                                      type="button"
+                                      class="chip-btn"
+                                      title={`Filter Browse by “${t}”`}
+                                      onClick={() => props.onTagClick?.(t)}
+                                    >
+                                      {t}
+                                    </button>
+                                  )}
+                                </For>
+                              </div>,
+                            )}
                           </Show>
                           <Show when={linked(e()?.requires).length}>
                             {factsRow('Requires', <div class="rlinks"><For each={linked(e()?.requires)}>{(r) => <a href={props.entryHref(r)}>{props.index.byId.get(r)?.name ?? r}</a>}</For></div>)}
@@ -389,7 +375,7 @@ export function EntryPreview(props: {
                       <Show when={showFiles()}>
                         <Show when={previews().length}>
                           <div>
-                            <h2>preview</h2>
+                            <h2>Preview</h2>
                             <div class="previews">
                               <For each={previews()}>
                                 {(p) => (
@@ -402,39 +388,44 @@ export function EntryPreview(props: {
                           </div>
                         </Show>
                         <p class="epv__filemeta">{fileCountLabel(d().files.length)} · {fmtBytes(size)}<Show when={d().usage}> · {d().usage}</Show></p>
-                        <h2>files</h2>
-                        <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
-                          <FileTree
-                            files={d().files}
-                            name={e()?.name ?? id()}
-                            cur={bodyPath()}
-                            sel={-1}
-                            selBase={0}
-                            fileHref={(p) => props.fileHref(id(), p)}
-                            fmtSize={fmtBytes}
-                          />
-                        </Show>
-                        <Show
-                          when={fileMissing()}
-                          fallback={
-                            <Show when={bodyPath()}>
-                              {(p) => (
-                                <>
-                                  <h2>{p()}</h2>
-                                  <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
-                                  <Show when={fileBody()}>{(b) => fileView(b())}</Show>
-                                </>
+                        <div class="epv__files-split">
+                          <aside class="epv__files-tree" aria-label="Entry files">
+                            <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
+                              <FileTree
+                                files={d().files}
+                                name={e()?.name ?? id()}
+                                cur={bodyPath()}
+                                sel={-1}
+                                selBase={0}
+                                fileHref={(p) => props.fileHref(id(), p)}
+                                fmtSize={fmtBytes}
+                              />
+                            </Show>
+                          </aside>
+                          <div class="epv__files-body">
+                            <Show
+                              when={fileMissing()}
+                              fallback={
+                                <Show when={bodyPath()}>
+                                  {(p) => (
+                                    <>
+                                      <p class="doc-preview__file">{p()}</p>
+                                      <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
+                                      <Show when={fileBody()}>{(b) => fileView(b())}</Show>
+                                    </>
+                                  )}
+                                </Show>
+                              }
+                            >
+                              {(f) => (
+                                <Alert tone="info">
+                                  <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list, or{' '}
+                                  <a href={props.entryHref(id())}>open the overview</a>.
+                                </Alert>
                               )}
                             </Show>
-                          }
-                        >
-                          {(f) => (
-                            <Alert tone="info">
-                              <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list above, or{' '}
-                              <a href={props.entryHref(id())}>open the overview</a>.
-                            </Alert>
-                          )}
-                        </Show>
+                          </div>
+                        </div>
                       </Show>
                     </Show>
                   </>
@@ -443,6 +434,7 @@ export function EntryPreview(props: {
             </Show>
           </Show>
         </Show>
+        </div>
       </div>
       {/* The T3 tray needs an importable entry: one that is in the stack. */}
       <Show when={e() && doc()?.committed}>

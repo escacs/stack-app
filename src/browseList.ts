@@ -1,7 +1,7 @@
 // Browse list logic (no DOM): filter chips, sort, match highlighting, and
 // what a route selects. Tested in browseList.test.ts.
 import type { JsonEntry } from './json';
-import { libraryOf, type Route } from './browseData';
+import { byKindOrder, libraryOf, type Route } from './browseData';
 import { toneOf } from './vocab';
 
 export type ChipKey = 'stable' | 'experimental' | 'custom';
@@ -11,12 +11,19 @@ export const CHIPS: { key: ChipKey; label: string }[] = [
   { key: 'custom', label: 'Custom' },
 ];
 
-export type SortKey = 'name' | 'size' | 'status' | 'recent';
+export type SortKey = 'name' | 'kind' | 'installed' | 'size' | 'status' | 'recent';
 export const SORTS: { key: SortKey; label: string }[] = [
   { key: 'name', label: 'Name' },
+  { key: 'kind', label: 'Kind' },
+  { key: 'installed', label: 'Installed' },
   { key: 'size', label: 'Size' },
   { key: 'status', label: 'Status' },
   { key: 'recent', label: 'Recently imported' },
+];
+export const BROWSE_SORTS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'kind', label: 'Kind' },
+  { key: 'installed', label: 'Installed' },
 ];
 
 const STATUS_GROUP: ChipKey[] = ['stable', 'experimental'];
@@ -63,9 +70,18 @@ const byName = (a: JsonEntry, b: JsonEntry): number => a.name.localeCompare(b.na
  * first (`importedAt`: id → ms), then the rest by name; size is largest
  * first; status is stable, experimental, deprecated, then others.
  */
-export function sortEntries(entries: readonly JsonEntry[], key: SortKey, importedAt: ReadonlyMap<string, number> = new Map()): JsonEntry[] {
+export function sortEntries(
+  entries: readonly JsonEntry[],
+  key: SortKey,
+  importedAt: ReadonlyMap<string, number> = new Map(),
+  importedIds: ReadonlySet<string> = new Set(),
+): JsonEntry[] {
   const list = [...entries];
   switch (key) {
+    case 'kind':
+      return list.sort((a, b) => byKindOrder(a, b) || byName(a, b));
+    case 'installed':
+      return list.sort((a, b) => Number(importedIds.has(b.id)) - Number(importedIds.has(a.id)) || byName(a, b));
     case 'size':
       return list.sort((a, b) => b.bytes - a.bytes || byName(a, b));
     case 'status':

@@ -12,7 +12,7 @@ import { Modal } from '../dialog';
 import { Icon } from '../icons';
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen } from '../overlays';
 import { groupRanked, isListed, rankCommands, segments, step, type Ranked } from '../palette';
-import { formatCombo } from '../shortcuts';
+import { formatCombo, matchesBinding, shortcuts } from '../shortcuts';
 import { Kbd } from '../ui';
 
 export function Keys(props: { combo: Parameters<typeof formatCombo>[0] }) {
@@ -56,7 +56,7 @@ function PaletteSheet() {
 
   const onKey = (ev: KeyboardEvent) => {
     const k = ev.key;
-    if ((ev.metaKey || ev.ctrlKey) && k.toLowerCase() === 'k') {
+    if (matchesBinding(ev, shortcuts().palette, mac)) {
       ev.preventDefault();
       // Closing unmounts the modal (and its keydown stopper) mid-dispatch; without
       // this the same keystroke reaches App's window handler and reopens the palette.

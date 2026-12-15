@@ -1,3 +1,5 @@
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
 import '../web-vendor/style.css';
 // stack-alabaster: tokens first, then the dark values, then component CSS,
 // then the app's own sheet (see src/styles/stack-alabaster/README.md).
@@ -5,7 +7,6 @@ import './styles/stack-alabaster/tokens.css';
 import './styles/stack-alabaster/tokens-dark.css';
 import './styles/stack-alabaster/button.css';
 import './styles/stack-alabaster/icon-button.css';
-import './styles/stack-alabaster/badge.css';
 import './styles/stack-alabaster/kbd.css';
 import './styles/stack-alabaster/nav-item.css';
 import './styles/stack-alabaster/split-pill.css';

@@ -18,6 +18,16 @@ static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 /// Distinguishes temp files within one process (the pid covers the rest).
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceSource {
+    pub name: String,
+    pub url: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -25,6 +35,14 @@ pub struct AppConfig {
     pub recent_projects: Vec<String>,
     #[serde(default)]
     pub stack_path: Option<String>,
+    /// Custom git repo URL or `owner/repo` slug for provisioning a non-default stack.
+    #[serde(default)]
+    pub stack_repo: Option<String>,
+    /// Optional external marketplaces (e.g. claude-skills, shadcn, github).
+    /// `None` means use built-in defaults; `Some(vec![])` means the user
+    /// explicitly removed every marketplace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marketplaces: Option<Vec<MarketplaceSource>>,
     #[serde(default)]
     pub scan_root: Option<String>,
     /// Extra scan roots beyond `scan_root` (settings UI). Frontends must
@@ -201,6 +219,13 @@ mod tests {
         assert!(config.recent_projects.is_empty());
         let mut saved = AppConfig {
             recent_projects: vec!["/tmp/p".to_string()],
+            stack_repo: Some("myorg/my-stack".to_string()),
+            marketplaces: Some(vec![MarketplaceSource {
+                name: "skills".to_string(),
+                url: "https://example.com/skills".to_string(),
+                kind: "claude-skills".to_string(),
+                enabled: None,
+            }]),
             ..AppConfig::default()
         };
         // A notice in memory (from an earlier recovery) is never persisted.
@@ -217,7 +242,20 @@ mod tests {
         assert!(!raw.contains("notice"), "stored config stays clean: {raw}");
         let back = load_config_from(&path).unwrap();
         assert_eq!(back.recent_projects, vec!["/tmp/p".to_string()]);
+        assert_eq!(back.stack_repo.as_deref(), Some("myorg/my-stack"));
+        let mkts = back.marketplaces.as_ref().expect("marketplaces saved");
+        assert_eq!(mkts.len(), 1);
+        assert_eq!(mkts[0].kind, "claude-skills");
         assert!(back.notice.is_none());
+
+        // Explicit empty marketplaces vec round-trips as Some([]) rather than None.
+        let empty_mkts = AppConfig {
+            marketplaces: Some(vec![]),
+            ..AppConfig::default()
+        };
+        write_config_to(&path, &empty_mkts).unwrap();
+        let back_empty = load_config_from(&path).unwrap();
+        assert_eq!(back_empty.marketplaces, Some(vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

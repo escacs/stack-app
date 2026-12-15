@@ -617,7 +617,7 @@ export function describeImport(r: ImportJson): OpSection[] {
   }
   if (r.already.length) secs.push({ title: 'already here', lines: [...r.already], tone: 'dim' });
   if (r.gitignore === 'updated') {
-    secs.push({ title: '.gitignore', lines: ['managed escacs block updated'], tone: 'dim' });
+    secs.push({ title: '.gitignore', lines: ['managed stack block updated'], tone: 'dim' });
   }
   if (!secs.length) secs.push({ title: 'nothing to do', lines: [], tone: 'dim' });
   return secs;
@@ -826,7 +826,7 @@ export function describePresetPreview(r: PresetApplyJson): PreviewLine[] {
     lines.push({ kind: 'here', id, tag: '✓ here', title: 'already imported' });
   }
   if (r.gitignore === 'updated') {
-    lines.push({ kind: 'note', id: '.gitignore', path: 'managed escacs block updates' });
+    lines.push({ kind: 'note', id: '.gitignore', path: 'managed stack block updates' });
   }
   if (!lines.length) {
     lines.push({ kind: 'note', id: 'nothing new: everything already here' });
@@ -846,7 +846,7 @@ export function describeRemove(r: RemoveJson): OpSection[] {
   }
   if (r.kept.length) secs.push({ title: 'kept (edited here)', lines: [...r.kept], tone: 'dim' });
   if (r.gitignore === 'updated') {
-    secs.push({ title: '.gitignore', lines: ['managed escacs block updated'], tone: 'dim' });
+    secs.push({ title: '.gitignore', lines: ['managed stack block updated'], tone: 'dim' });
   }
   return secs;
 }
@@ -862,7 +862,7 @@ export function describeInit(r: InitJson): OpSection[] {
     },
   ];
   if (r.gitignore === 'updated') {
-    secs.push({ title: '.gitignore', lines: ['managed escacs block updated'], tone: 'dim' });
+    secs.push({ title: '.gitignore', lines: ['managed stack block updated'], tone: 'dim' });
   }
   return secs;
 }

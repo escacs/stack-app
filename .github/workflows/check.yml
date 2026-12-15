@@ -17,6 +17,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: npm run test:cli
       - run: npm run check
       - run: npm run test:ui
       - uses: dtolnay/rust-toolchain@stable

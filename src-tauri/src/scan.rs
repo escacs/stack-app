@@ -20,6 +20,7 @@ pub const MAX_SCAN_ROOTS: usize = 16;
 const SCAN_MARKERS: &[&str] = &[
     ".git",
     "stack.toml",
+    "stack.lock.json",
     ".agents/skills",
     ".claude/skills",
     ".stack",
@@ -108,6 +109,9 @@ fn scan_one_root(root: &Path, out: &mut Vec<ScanRepo>) -> Result<(), String> {
             Err(_) => continue, // unreadable entry: skip, keep scanning
         };
         let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
         let file_type = match entry.file_type() {
             Ok(t) => t,
             Err(_) => continue,
@@ -141,7 +145,9 @@ fn scan_one_root(root: &Path, out: &mut Vec<ScanRepo>) -> Result<(), String> {
         out.push(ScanRepo {
             path: dir_path.display().to_string(),
             name,
-            has_lock: markers.iter().any(|m| m == "stack.toml"),
+            has_lock: markers
+                .iter()
+                .any(|m| m == "stack.toml" || m == "stack.lock.json"),
             markers,
         });
     }

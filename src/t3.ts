@@ -4,6 +4,8 @@
 import { createSignal } from 'solid-js';
 import {
   errText,
+  t3OpenApp,
+  t3RegisterProject,
   t3Workspace,
   type StackOut,
   type T3ThreadInfo,
@@ -50,6 +52,26 @@ export async function refreshT3Workspace(projectDir: string | null): Promise<voi
   }
 }
 
+/** Register the project with T3 Code and refresh workspace state. */
+export async function registerT3Project(
+  projectDir: string,
+  title?: string | null,
+): Promise<string> {
+  const out = await t3RegisterProject(projectDir, title);
+  await refreshT3Workspace(projectDir);
+  return out;
+}
+
+/** Open the project in the T3 Code app. */
+export async function openT3App(projectDir: string): Promise<void> {
+  await t3OpenApp(projectDir);
+}
+
+/** True when a T3 thread is active (not archived or settled). */
+export function isActiveThread(t: T3ThreadInfo): boolean {
+  return !t.archived && !t.settled;
+}
+
 /** Short label for a worktree option in TopBar and Project. */
 export function worktreeLabel(w: WorktreeInfo): string {
   const leaf = w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.path;
@@ -80,8 +102,10 @@ export function buildInjectionPrompt(opts: {
   mode: InjectMode;
   dest?: string | null;
   docBody?: string | null;
+  note?: string | null;
 }): string {
-  const { entry, mode, dest, docBody } = opts;
+  const { entry, mode, dest, docBody, note } = opts;
+  const trimmedNote = note?.trim() ?? '';
   const lines: string[] = [];
   if (mode === 'workspace') {
     const mention = entry.kind === 'skill' && entry.name ? `$${entry.name}` : null;
@@ -91,11 +115,13 @@ export function buildInjectionPrompt(opts: {
     const where = dest ? ` imported at \`${dest}\`` : '';
     lines.push(`${head}${where}.`);
     if (entry.summary) lines.push('', entry.summary);
+    if (trimmedNote) lines.push('', trimmedNote);
     return lines.join('\n');
   }
 
   lines.push(`Apply stack entry \`${entry.id}\` (${entry.kind}, usage: ${entry.usage}).`);
   if (entry.summary) lines.push('', entry.summary);
+  if (trimmedNote) lines.push('', trimmedNote);
   const body = docBody?.trim();
   if (body) {
     const clipped =

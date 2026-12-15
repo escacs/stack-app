@@ -7,13 +7,109 @@
 // CLI surface; this one stays minimal but must match the same wire types.)
 (() => {
   "use strict";
-  const scenario = (location.hash || "#populated").slice(1).split(",")[0];
+  const rawScenario = (location.hash || "#populated").slice(1).split(",")[0];
+  const [scenario, ...flags] = rawScenario.split("+");
+  const authState = flags.includes("offline")
+    ? {
+        signedIn: false,
+        login: null,
+        name: "Vikas",
+        avatarUrl: null,
+        role: "local-owner",
+        publishMode: "push",
+        source: "local-owner",
+        repoSlug: null,
+        defaultBranch: "main",
+        defaultBranchProtected: false,
+        requiresPullRequest: false,
+        requiredApprovals: 0,
+        enforceAdmins: false,
+        allowForking: false,
+        archived: false,
+        canPushDirect: true,
+        canOpenPr: false,
+        canMerge: true,
+        canManageSettings: true,
+        recommendedWorkflow: "direct-push",
+      }
+    : flags.includes("readonly")
+      ? {
+          signedIn: true,
+          login: "guest",
+          name: "Guest",
+          avatarUrl: "https://avatars.githubusercontent.com/u/3?v=4",
+          role: "reader",
+          publishMode: "pr",
+          source: "github",
+          repoSlug: "escacs/stack",
+          defaultBranch: "main",
+          defaultBranchProtected: true,
+          requiresPullRequest: true,
+          requiredApprovals: 1,
+          enforceAdmins: false,
+          allowForking: false,
+          archived: false,
+          canPushDirect: false,
+          canOpenPr: false,
+          canMerge: false,
+          canManageSettings: false,
+          recommendedWorkflow: "read-only",
+        }
+      : flags.includes("member")
+        ? {
+            signedIn: true,
+            login: "alex",
+            name: "Alex",
+            avatarUrl: "https://avatars.githubusercontent.com/u/2?v=4",
+            role: "contributor",
+            publishMode: "pr",
+            source: "github",
+            repoSlug: "escacs/stack",
+            defaultBranch: "main",
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: false,
+            canOpenPr: true,
+            canMerge: false,
+            canManageSettings: false,
+            recommendedWorkflow: "pull-request",
+          }
+        : {
+            signedIn: true,
+            login: "vikas",
+            name: "Vikas",
+            avatarUrl: "https://avatars.githubusercontent.com/u/1?v=4",
+            role: "admin",
+            publishMode: "pr",
+            source: "github",
+            repoSlug: "escacs/stack",
+            defaultBranch: "main",
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: true,
+            canOpenPr: true,
+            canMerge: true,
+            canManageSettings: true,
+            recommendedWorkflow: "pull-request",
+          };
+
+  const canContribute = () =>
+    (authState.canPushDirect || authState.canOpenPr) && authState.recommendedWorkflow !== "read-only";
 
   const FULL = "b51359bfffffffffffffffffffffffffffffffff";
 
   const baseConfig = {
     recentProjects: [],
     stackPath: "/home/dev/escacs/stack",
+    stackRepo: null,
     scanRoot: "/home/dev/projects",
     scanRoots: [],
     worker: "mel",
@@ -146,7 +242,17 @@
       : { path: null, source: "missing" },
     validate_stack: async () => structuredClone(fx.stack),
     // Provisioning fixtures stay settled: the old mock has no setup screen.
-    provision_stack: async () => ({ status: "kept", path: "/home/dev/escacs/stack", message: "already at ~/escacs/stack" }),
+    provision_stack: async ({ repo, dest } = {}) => ({
+      status: "kept",
+      path: dest || "/home/dev/escacs/stack",
+      message: repo ? `cloned ${repo} to ${dest || "~/stack"}` : "already at ~/escacs/stack",
+    }),
+    init_stack_repo: async ({ destDir } = {}) => {
+      const target = destDir || "/home/dev/stack";
+      fx.config.stackPath = target;
+      return { status: "initialized", path: target, message: `initialized stack repository at ${target}` };
+    },
+    pull_stack: async () => "Already up to date.",
     stack_cli_status: async () => ({ status: "linked-ok", link: "~/.local/bin/stack", expected: "~/escacs/stack/bin/stack", actual: "~/escacs/stack/bin/stack", onPath: true, message: "the stack command is linked." }),
     link_stack_cli: async () => ({ status: "linked-ok", link: "~/.local/bin/stack", expected: "~/escacs/stack/bin/stack", actual: "~/escacs/stack/bin/stack", onPath: true, message: "the stack command is linked." }),
     t3_status: async () => ({ available: false, version: null, error: null }),
@@ -163,6 +269,92 @@
     }),
     t3_send_thread: async ({ threadId }) => ({ threadId, title: "Fixture thread", link: `t3://thread/${threadId}`, status: "running" }),
     t3_start_thread: async ({ title }) => ({ threadId: "t3-mock-new", title: title ?? "Fixture thread", link: "t3://thread/t3-mock-new", status: "running" }),
+    t3_register_project: async ({ projectDir } = {}) => projectDir || "/home/dev/projects/folio",
+    t3_open_app: async () => null,
+    marketplace_fetch: async () => JSON.stringify({ items: [] }),
+    marketplace_install: async ({ source, to, dryRun } = {}) =>
+      json({
+        command: "marketplace",
+        action: "install",
+        dryRun: Boolean(dryRun),
+        id: `skill/${String(source || "item").split("/").pop()}`,
+        kind: "skill",
+        name: String(source || "item").split("/").pop(),
+        path: to || ".agents/skills/item",
+        source: String(source || ""),
+        files: ["SKILL.md"],
+        gitignore: "unchanged",
+      }),
+    auth_status: async () => structuredClone(authState),
+    repo_manage_admins: async () => {
+      if (!authState.canManageSettings) throw "Forbidden: admin or maintainer role required";
+      throw "Permissions are managed by GitHub repository settings and branch protection rules.";
+    },
+    repo_curate_entry: async ({ source, kind, name, summary, tags } = {}) => {
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
+      const resolvedKind = kind || "skill";
+      const resolvedName = name || String(source || "entry").split("/").pop();
+      return json({
+        command: "repo",
+        action: "curate",
+        id: `${resolvedKind}s/${resolvedName}`,
+        kind: resolvedKind,
+        name: resolvedName,
+        source: String(source || ""),
+        summary: summary || "",
+        tags: Array.isArray(tags) ? tags : [],
+      });
+    },
+    repo_update_entry: async ({ id, summary, tags, status } = {}) => {
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
+      return json({
+        command: "repo",
+        action: "update-entry",
+        id: String(id || ""),
+        summary: summary ?? null,
+        tags: Array.isArray(tags) ? tags : [],
+        status: status ?? "stable",
+      });
+    },
+    repo_remove_entry: async ({ id } = {}) => {
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
+      return json({
+        command: "repo",
+        action: "remove-entry",
+        id: String(id || ""),
+        removed: true,
+      });
+    },
+    repo_sync_status: async () => ({
+      branch: "main",
+      defaultBranch: "main",
+      dirtyCount: 0,
+      changedFiles: [],
+      ahead: 0,
+      behind: 0,
+      currentPr: null,
+      openPrs: [],
+    }),
+    repo_diff: async () => "",
+    repo_publish: async ({ message, branch } = {}) => {
+      if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
+      return json({
+        command: "repo",
+        action: "publish",
+        nothingToPublish: false,
+        mode: "pr",
+        workflow: "pull-request",
+        path: "/home/dev/escacs/stack",
+        branch: branch || "stack/vikas/curated-update",
+        commit: "b2c3d4e",
+        message: message || "chore(stack): publish curated updates",
+        filesChanged: 2,
+        pushed: true,
+        updatedExistingPr: false,
+        prUrl: "https://github.com/escacs/stack/pull/42",
+        prNumber: 42,
+      });
+    },
   };
 
   // Deterministic reloads per scenario.

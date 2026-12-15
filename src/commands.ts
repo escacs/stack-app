@@ -14,12 +14,12 @@
 // run whatever command the cursor happened to sit on.
 import { actionFor } from './actions';
 import { catalogEntries, ensureCatalog } from './catalog';
-import { go, goPresets, goSearch } from './nav';
-import { openHelp } from './overlays';
+import { go, goMarketplaces, goPresets, goSearch } from './nav';
+import { openHelp, sidebarCollapsed, toggleSidebar } from './overlays';
 import { IMPORTS_GROUP, resultRows, type PaletteRow, type Rankable } from './palette';
 import type { IconName } from './icons';
 import { href, parseHash, resolveView } from './router';
-import { detectMac, isTyping, matchCombo, type Combo } from './shortcuts';
+import { detectMac, isTyping, matchCombo, parseBinding, shortcuts, type Combo } from './shortcuts';
 import { config, lock, switchProject, switchTargetDir, switchWorker } from './store';
 import { t3Info, worktreeLabel } from './t3';
 import { toggleTheme, theme } from './theme';
@@ -71,10 +71,14 @@ function build(): Command[] {
   const list: Command[] = [];
   const add = (cmd: Omit<Command, 'disabled'> & { disabled?: string | null }) => list.push({ disabled: null, ...cmd });
 
+  add({ id: 'go-home', title: 'Go to Home', group: 'Navigate', icon: 'home', keywords: 'hub start projects overview', run: () => go('home') });
   add({ id: 'go-project', title: 'Go to Project', group: 'Navigate', icon: 'folder', shortcut: { mod: true, key: '1' }, keywords: 'imports drift', run: () => go('project'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'layers', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', shortcut: { mod: true, key: '3' }, keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
-  add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-repo', title: 'Manage stack repository', group: 'Navigate', icon: 'shield', keywords: 'admin catalog curate admins access stack repo', run: () => go('repo') });
+  add({ id: 'go-settings', title: 'Open Settings', group: 'Navigate', icon: 'settings', shortcut: { mod: true, key: ',' }, keywords: 'preferences config stack repo scan roots marketplaces t3', run: () => go('settings') });
+  add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: parseBinding(shortcuts().search) ?? { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
 
   // What the entry or page in front of the user offers, before the app-level switches.
   const imp = viaView('import-selected', 'Open Browse and select an entry first');
@@ -128,6 +132,7 @@ function build(): Command[] {
     });
   }
 
+  add({ id: 'toggle-sidebar', title: sidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar', group: 'App', icon: 'sidebar', shortcut: parseBinding(shortcuts().sidebar) ?? { mod: true, key: '\\' }, keywords: 'sidebar rail collapse expand navigation', run: toggleSidebar });
   add({ id: 'toggle-theme', title: theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', group: 'App', icon: theme() === 'dark' ? 'sun' : 'moon', keywords: 'appearance dark light mode', run: toggleTheme });
   const chk = viaView('check-updates', 'Updates are not available here');
   add({ id: 'check-updates', title: LABEL.checkAppUpdates, group: 'App', icon: 'download', keywords: 'upgrade app version release desktop', ...chk });

@@ -1,0 +1,201 @@
+// Unit tests for external Marketplace parsers, filters, commands, and fetching (src/marketplace.ts).
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MarketplaceSource } from './bridge';
+import {
+  clearMarketplaceCache,
+  DEFAULT_MARKETPLACES,
+  effectiveMarketplaces,
+  fetchMarketplaceSource,
+  filterMarketplaceItems,
+  marketplaceInstallCommand,
+  marketplaceInstallSource,
+  parseClaudeMarketplaceJson,
+  parseGitHubRepo,
+  parseGitHubSkillsList,
+  parseShadcnRegistryJson,
+} from './marketplace';
+
+const claudeSrc: MarketplaceSource = {
+  name: 'Anthropic Skills',
+  url: 'https://github.com/anthropics/skills',
+  kind: 'claude-skills',
+  enabled: true,
+};
+
+const shadcnSrc: MarketplaceSource = {
+  name: 'shadcn/ui',
+  url: 'https://ui.shadcn.com/r/registry.json',
+  kind: 'shadcn',
+  enabled: true,
+};
+
+describe('effectiveMarketplaces and parseGitHubRepo', () => {
+  it('returns curated defaults when none are configured', () => {
+    const list = effectiveMarketplaces(undefined);
+    expect(list.length).toBe(DEFAULT_MARKETPLACES.length);
+    expect(list.some((m) => m.url.includes('anthropics/skills'))).toBe(true);
+    expect(list.some((m) => m.kind === 'shadcn')).toBe(true);
+  });
+
+  it('preserves configured marketplaces and defaults enabled to true', () => {
+    const list = effectiveMarketplaces([{ name: 'Custom', url: 'org/repo', kind: 'github' }]);
+    expect(list).toEqual([{ name: 'Custom', url: 'org/repo', kind: 'github', enabled: true }]);
+  });
+
+  it('respects an explicit empty array when the user removes all marketplaces', () => {
+    expect(effectiveMarketplaces([])).toEqual([]);
+  });
+
+  it('parses GitHub URLs and owner/repo shorthands', () => {
+    expect(parseGitHubRepo('anthropics/skills')).toEqual({ owner: 'anthropics', repo: 'skills' });
+    expect(parseGitHubRepo('https://github.com/anthropics/skills.git')).toEqual({ owner: 'anthropics', repo: 'skills' });
+    expect(parseGitHubRepo('https://github.com/anthropics/skills/tree/main')).toEqual({ owner: 'anthropics', repo: 'skills' });
+    expect(parseGitHubRepo('https://ui.shadcn.com/r/registry.json')).toBeNull();
+  });
+});
+
+describe('parseClaudeMarketplaceJson', () => {
+  it('parses plugins with nested skills paths and flat plugins', () => {
+    const raw = {
+      plugins: [
+        {
+          name: 'document-skills',
+          description: 'Document authoring tools',
+          skills: ['./skills/pdf', './skills/docx'],
+          version: '1.2.0',
+          category: 'docs',
+        },
+        {
+          name: 'commit-helper',
+          description: 'Write clean commits',
+          source: './plugins/commit-helper',
+          tags: ['git'],
+        },
+      ],
+    };
+    const items = parseClaudeMarketplaceJson(raw, claudeSrc);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      name: 'pdf',
+      kind: 'skill',
+      installRef: 'skills/pdf',
+      sourceName: 'Anthropic Skills',
+      version: '1.2.0',
+      tags: ['docs'],
+    });
+    expect(items[1]).toMatchObject({
+      name: 'docx',
+      kind: 'skill',
+      installRef: 'skills/docx',
+    });
+    expect(items[2]).toMatchObject({
+      name: 'commit-helper',
+      kind: 'skill',
+      installRef: 'plugins/commit-helper',
+      tags: ['git'],
+    });
+  });
+
+  it('parses flat skills array format', () => {
+    const items = parseClaudeMarketplaceJson(
+      { skills: [{ name: 'triage', description: 'Triage issues', path: 'skills/triage', tags: ['ops'] }] },
+      claudeSrc,
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ name: 'triage', kind: 'skill', installRef: 'skills/triage', tags: ['ops'] });
+  });
+});
+
+describe('parseGitHubSkillsList', () => {
+  it('extracts non-hidden directories as skills', () => {
+    const raw = [
+      { name: 'frontend-design', type: 'dir', path: 'skills/frontend-design', html_url: 'https://github.com/anthropics/skills/tree/main/skills/frontend-design' },
+      { name: '.internal', type: 'dir', path: 'skills/.internal' },
+      { name: 'README.md', type: 'file', path: 'skills/README.md' },
+    ];
+    const items = parseGitHubSkillsList(raw, claudeSrc);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      name: 'frontend-design',
+      kind: 'skill',
+      installRef: 'skills/frontend-design',
+      homepage: 'https://github.com/anthropics/skills/tree/main/skills/frontend-design',
+    });
+  });
+});
+
+describe('parseShadcnRegistryJson', () => {
+  it('parses registry.json items into component entries', () => {
+    const raw = {
+      name: 'shadcn/ui',
+      homepage: 'https://ui.shadcn.com',
+      items: [
+        { name: 'button', type: 'registry:ui', title: 'Button', description: 'Displays a button.', categories: ['inputs'] },
+        { name: 'dialog', type: 'registry:ui', description: 'Modal dialog.' },
+      ],
+    };
+    const items = parseShadcnRegistryJson(raw, shadcnSrc);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      name: 'button',
+      title: 'Button',
+      kind: 'component',
+      installRef: 'button',
+      tags: ['ui', 'inputs'],
+      homepage: 'https://ui.shadcn.com',
+    });
+    expect(items[1]).toMatchObject({ name: 'dialog', title: 'dialog', kind: 'component' });
+  });
+});
+
+describe('marketplaceInstallCommand and filterMarketplaceItems', () => {
+  const items = [
+    ...parseClaudeMarketplaceJson({ skills: [{ name: 'pdf', description: 'Edit PDFs', path: 'skills/pdf', tags: ['docs'] }] }, claudeSrc),
+    ...parseShadcnRegistryJson({ items: [{ name: 'button', type: 'registry:ui', description: 'Clickable button' }] }, shadcnSrc),
+  ];
+
+  it('builds stack marketplace install commands and install sources', () => {
+    expect(marketplaceInstallCommand(items[0])).toBe('stack marketplace install anthropics/skills skills/pdf');
+    expect(marketplaceInstallCommand(items[1])).toBe('stack marketplace install https://ui.shadcn.com/r/registry.json button');
+    expect(marketplaceInstallSource(items[0])).toBe('anthropics/skills/pdf');
+    expect(marketplaceInstallSource(items[1])).toBe('https://ui.shadcn.com/r/button.json');
+  });
+
+  it('filters by kind and search query', () => {
+    expect(filterMarketplaceItems(items, '', 'skill')).toHaveLength(1);
+    expect(filterMarketplaceItems(items, '', 'component')).toHaveLength(1);
+    expect(filterMarketplaceItems(items, 'pdf', 'all')).toHaveLength(1);
+    expect(filterMarketplaceItems(items, 'shadcn button', 'all')).toHaveLength(1);
+    expect(filterMarketplaceItems(items, 'nonexistent', 'all')).toHaveLength(0);
+  });
+});
+
+describe('fetchMarketplaceSource', () => {
+  beforeEach(() => clearMarketplaceCache());
+
+  it('fetches shadcn registry.json and caches the result', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ items: [{ name: 'card', type: 'registry:ui', description: 'Card' }] }), { status: 200 }),
+    );
+    const first = await fetchMarketplaceSource(shadcnSrc, { fetchImpl: fetchMock as unknown as typeof fetch });
+    const second = await fetchMarketplaceSource(shadcnSrc, { fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to GitHub contents/skills when .claude-plugin/marketplace.json is missing', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('.claude-plugin/marketplace.json')) {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (url.includes('api.github.com/repos/anthropics/skills/contents/skills')) {
+        return new Response(JSON.stringify([{ name: 'webapp-testing', type: 'dir', path: 'skills/webapp-testing' }]), { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+    const items = await fetchMarketplaceSource(claudeSrc, { fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(items).toHaveLength(1);
+    expect(items[0].name).toBe('webapp-testing');
+  });
+});

@@ -47,8 +47,7 @@ export function initTheme(): void {
   }
 }
 
-export function toggleTheme(): void {
-  const next: Theme = theme() === 'dark' ? 'light' : 'dark';
+export function setTheme(next: Theme): void {
   setThemeSignal(next);
   apply(next);
   try {
@@ -56,4 +55,8 @@ export function toggleTheme(): void {
   } catch {
     /* not persisted */
   }
+}
+
+export function toggleTheme(): void {
+  setTheme(theme() === 'dark' ? 'light' : 'dark');
 }

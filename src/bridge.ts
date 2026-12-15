@@ -4,14 +4,25 @@
 import { invoke } from '@tauri-apps/api/core';
 import { withOffline } from './stackArgs';
 
+export type MarketplaceSource = {
+  name: string;
+  url: string;
+  kind: 'claude-skills' | 'shadcn' | 'github';
+  enabled?: boolean;
+};
+
 export type AppConfig = {
   recentProjects: string[];
   stackPath: string | null;
+  /** Custom git repo URL or owner/repo slug for provisioning a non-default stack. */
+  stackRepo?: string | null;
   scanRoot: string | null;
   /** Extra scan roots beyond scanRoot; round-tripped verbatim by save_config. */
   scanRoots: string[];
   worker: string | null;
   project: string | null;
+  /** Optional external marketplaces (claude-skills, shadcn, github). */
+  marketplaces?: MarketplaceSource[];
   /** One-line notice when get_config recovered from a corrupt file, else null. Never persisted. */
   notice: string | null;
 };
@@ -54,9 +65,9 @@ export type StackReport = {
   error: string | null;
 };
 
-/** Outcome of in-app provisioning: kept / cloned-gh / cloned-ssh, or manual with the one actionable error. */
+/** Outcome of in-app provisioning: kept / cloned-gh / cloned-ssh / initialized, or manual with the one actionable error. */
 export type ProvisionReport = {
-  status: 'kept' | 'cloned-gh' | 'cloned-ssh' | 'manual';
+  status: 'kept' | 'cloned-gh' | 'cloned-ssh' | 'initialized' | 'manual';
   path: string | null;
   message: string;
 };
@@ -152,11 +163,28 @@ export function validateStack(stackDir?: string | null): Promise<StackReport> {
 }
 
 /**
- * Provision the stack checkout from the app (same steps as
- * scripts/provision-stack.sh): keep an existing checkout, else gh clone,
- * else batch-mode ssh clone. Never throws: failure is status manual.
+ * Provision the stack checkout from the app: keep an existing checkout, else
+ * gh clone, else batch-mode git/ssh clone. Accepts optional custom repo and
+ * destination overrides. Never throws: failure is status manual.
  */
-export const provisionStack = (): Promise<ProvisionReport> => invoke('provision_stack');
+export function provisionStack(opts?: {
+  repo?: string | null;
+  dest?: string | null;
+}): Promise<ProvisionReport> {
+  return invoke('provision_stack', {
+    ...(opts?.repo ? { repo: opts.repo } : {}),
+    ...(opts?.dest ? { dest: opts.dest } : {}),
+  });
+}
+
+/** Scaffold a new local stack repository at destDir and pin stackPath. */
+export const initStackRepo = (destDir: string): Promise<ProvisionReport> =>
+  invoke('init_stack_repo', { destDir });
+
+/** Fast-forward pull the stack repository (`git -C <stackDir> pull --ff-only`). */
+export function pullStack(stackDir?: string | null): Promise<string> {
+  return invoke('pull_stack', { ...(stackDir ? { stackDir } : {}) });
+}
 
 /** Where the stack command link stands (never changes anything). */
 export function stackCliStatus(stackDir?: string | null): Promise<CliStatus> {
@@ -197,6 +225,10 @@ export type T3ThreadInfo = {
   worktreePath: string | null;
   link: string | null;
   updatedAt: string | null;
+  settled?: boolean;
+  archived?: boolean;
+  pinned?: boolean;
+  pendingRequestCount?: number;
 };
 
 export type T3WorkspaceReport = {
@@ -228,6 +260,8 @@ export function t3StartThread(opts: {
   title?: string | null;
   worktree?: string | null;
   branch?: string | null;
+  provider?: string | null;
+  model?: string | null;
 }): Promise<T3ThreadActionResult> {
   return invoke('t3_start_thread', {
     projectDir: opts.projectDir,
@@ -235,6 +269,206 @@ export function t3StartThread(opts: {
     ...(opts.title ? { title: opts.title } : {}),
     ...(opts.worktree ? { worktree: opts.worktree } : {}),
     ...(opts.branch ? { branch: opts.branch } : {}),
+    ...(opts.provider ? { provider: opts.provider } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
+  });
+}
+
+export function t3RegisterProject(projectDir: string, title?: string | null): Promise<string> {
+  return invoke('t3_register_project', {
+    projectDir,
+    ...(title ? { title } : {}),
+  });
+}
+
+export const t3OpenApp = (projectDir: string): Promise<void> =>
+  invoke('t3_open_app', { projectDir });
+
+/** Fetch an external HTTPS marketplace catalog via the Rust shell (avoids loosening webview CSP). */
+export const marketplaceFetch = (url: string): Promise<string> =>
+  invoke('marketplace_fetch', { url });
+
+/** Install a marketplace skill or component into projectDir via @escacs/stack-cli. */
+export function marketplaceInstall(opts: {
+  source: string;
+  projectDir: string;
+  to?: string | null;
+  dryRun?: boolean;
+}): Promise<StackOut> {
+  return invoke('marketplace_install', {
+    source: opts.source,
+    projectDir: opts.projectDir,
+    ...(opts.to ? { to: opts.to } : {}),
+    ...(opts.dryRun ? { dryRun: true } : {}),
+  });
+}
+
+export type AuthReport = {
+  signedIn: boolean;
+  login: string | null;
+  name: string | null;
+  avatarUrl: string | null;
+  role: 'admin' | 'maintainer' | 'contributor' | 'reader' | 'member' | 'local-owner';
+  publishMode: 'pr' | 'push';
+  source: 'github' | 'local-owner' | 'offline';
+  repoSlug: string | null;
+  defaultBranch: string | null;
+  defaultBranchProtected: boolean;
+  requiresPullRequest: boolean;
+  requiredApprovals: number;
+  enforceAdmins: boolean;
+  allowForking: boolean;
+  archived: boolean;
+  canPushDirect: boolean;
+  canOpenPr: boolean;
+  canMerge: boolean;
+  canManageSettings: boolean;
+  recommendedWorkflow: 'direct-push' | 'pull-request' | 'fork-pr' | 'read-only';
+};
+
+/** Probe GitHub / local auth status, repository permissions, and branch protection / rulesets. */
+export function authStatus(stackDir?: string | null): Promise<AuthReport> {
+  return invoke('auth_status', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/** Update stack-admins.json (add/remove admin or set publish mode). Admin/local-owner only. */
+export function repoManageAdmins(opts: {
+  stackDir?: string | null;
+  action: 'add' | 'remove' | 'set-publish';
+  target?: string | null;
+  publishMode?: 'pr' | 'push' | null;
+}): Promise<AuthReport> {
+  return invoke('repo_manage_admins', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    action: opts.action,
+    ...(opts.target ? { target: opts.target } : {}),
+    ...(opts.publishMode ? { publishMode: opts.publishMode } : {}),
+  });
+}
+
+/** Curate a new entry into the stack repository. Admin/local-owner only. */
+export function repoCurateEntry(opts: {
+  stackDir?: string | null;
+  source: string;
+  kind?: string | null;
+  name?: string | null;
+  summary?: string | null;
+  tags?: string[] | null;
+}): Promise<StackOut> {
+  return invoke('repo_curate_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    source: opts.source,
+    ...(opts.kind ? { kind: opts.kind } : {}),
+    ...(opts.name ? { name: opts.name } : {}),
+    ...(opts.summary ? { summary: opts.summary } : {}),
+    ...(opts.tags?.length ? { tags: opts.tags } : {}),
+  });
+}
+
+/** Update metadata (summary, tags, status) of a stack catalog entry. Admin/local-owner only. */
+export function repoUpdateEntry(opts: {
+  stackDir?: string | null;
+  id: string;
+  summary?: string | null;
+  tags?: string[] | null;
+  status?: string | null;
+}): Promise<StackOut> {
+  return invoke('repo_update_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    id: opts.id,
+    ...(opts.summary ? { summary: opts.summary } : {}),
+    ...(opts.tags ? { tags: opts.tags } : {}),
+    ...(opts.status ? { status: opts.status } : {}),
+  });
+}
+
+/** Remove an entry from the stack repository. Admin/local-owner only. */
+export function repoRemoveEntry(opts: {
+  stackDir?: string | null;
+  id: string;
+}): Promise<StackOut> {
+  return invoke('repo_remove_entry', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    id: opts.id,
+  });
+}
+
+export type RepoPrInfo = {
+  number: number;
+  title: string;
+  url: string;
+  branch: string;
+  state: string;
+  isDraft: boolean;
+  reviewDecision: string | null;
+  mergeable: string | null;
+  checksState: 'passing' | 'failing' | 'pending' | 'none';
+};
+
+export type RepoSyncStatus = {
+  branch: string;
+  defaultBranch: string;
+  dirtyCount: number;
+  changedFiles: string[];
+  ahead: number;
+  behind: number;
+  currentPr: RepoPrInfo | null;
+  openPrs: RepoPrInfo[];
+};
+
+export type RepoPublishResult = {
+  command: 'repo';
+  action: 'publish';
+  nothingToPublish: boolean;
+  mode: 'pr' | 'push';
+  workflow: 'direct-push' | 'pull-request' | 'fork-pr' | 'read-only';
+  path: string;
+  branch: string;
+  commit: string;
+  message?: string;
+  filesChanged?: number;
+  pushed: boolean;
+  updatedExistingPr?: boolean;
+  prUrl?: string | null;
+  prNumber?: number | null;
+  prCommand?: string;
+};
+
+/** Live git + GitHub PR synchronization status for the stack checkout. */
+export function repoSyncStatus(stackDir?: string | null): Promise<RepoSyncStatus> {
+  return invoke('repo_sync_status', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/**
+ * Unified diff of uncommitted changes in the stack checkout; with `filePath`
+ * (as `RepoSyncStatus.changedFiles` lists it) only that file. Empty string
+ * when the file is unchanged.
+ */
+export function repoDiff(stackDir?: string | null, filePath?: string | null): Promise<string> {
+  return invoke('repo_diff', {
+    ...(stackDir ? { stackDir } : {}),
+    ...(filePath ? { path: filePath } : {}),
+  });
+}
+
+/** Commit and publish curated stack repo changes (direct push or streamlined PR). */
+export function repoPublish(opts: {
+  stackDir?: string | null;
+  message?: string | null;
+  /** Pull request description (multi-line). */
+  body?: string | null;
+  /** Branch to create when publishing from the default branch (`stack/<login>/...`). */
+  branch?: string | null;
+  pr?: boolean;
+  draft?: boolean;
+}): Promise<StackOut> {
+  return invoke('repo_publish', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    ...(opts.message ? { message: opts.message } : {}),
+    ...(opts.body?.trim() ? { body: opts.body } : {}),
+    ...(opts.branch?.trim() ? { branch: opts.branch.trim() } : {}),
+    ...(opts.pr !== undefined ? { pr: opts.pr } : {}),
+    ...(opts.draft !== undefined ? { draft: opts.draft } : {}),
   });
 }
 

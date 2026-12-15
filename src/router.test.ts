@@ -40,14 +40,20 @@ describe('href', () => {
 });
 
 describe('resolveView', () => {
-  it('defaults an empty route to the project page', () => {
-    expect(resolveView([])).toBe('project');
+  it('defaults an empty route and /home to the home hub', () => {
+    expect(resolveView([])).toBe('home');
+    expect(resolveView(['home'])).toBe('home');
   });
 
-  it('maps project and browse routes', () => {
+  it('maps project, browse, repo, and settings routes', () => {
     expect(resolveView(['project'])).toBe('project');
     expect(resolveView(['browse'])).toBe('browse');
     expect(resolveView(['browse', 'skills', 'file-pr'])).toBe('browse');
+    expect(resolveView(['repo'])).toBe('repo');
+    expect(resolveView(['repo', 'catalog'])).toBe('repo');
+    expect(resolveView(['repo', 'marketplaces'])).toBe('repo');
+    expect(resolveView(['repo', 'access'])).toBe('repo');
+    expect(resolveView(['settings'])).toBe('settings');
   });
 
   it('redirects the old presets route into Browse', () => {

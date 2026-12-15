@@ -50,7 +50,7 @@ import {
 import { config, lock, refreshLock, refreshReport } from '../store';
 import { t3Info } from '../t3';
 import { LABEL } from '../vocab';
-import { Alert, Button, CliErr, FilterMenu, IconButton, LinkButton, TechDetails } from '../ui';
+import { Alert, Button, CliErr, FilterMenu, IconButton, LinkButton, Picker, TechDetails } from '../ui';
 import { Icon } from '../icons';
 import { rovingBar } from '../roving';
 import { useAction } from '../actions';
@@ -79,6 +79,7 @@ import {
   upRoute,
 } from '../browseData';
 import {
+  BROWSE_SORTS,
   CHIPS,
   chipCounts,
   filterEntries,
@@ -92,6 +93,7 @@ import {
   sortEntries,
   toggleChip,
   type ChipKey,
+  type SortKey,
 } from '../browseList';
 import { collidingTargets, mergePlans, runnable, type Plan } from '../plan';
 import { humanizeCliError, nameOf, oneSentence } from '../humanize';
@@ -106,6 +108,7 @@ import { expandFolder, folderChecked, folderImport, folderKey, foldersTouched, l
 import { EntryPreview, clearEntryCache } from './EntryPreview';
 import { ImportPlan, type PlanView } from './ImportPlan';
 import { PresetList } from './PresetList';
+import { MarketplaceView } from './Marketplace';
 import { ensurePresets } from '../presets';
 
 /** One planned batch import: '' dest means the CLI default. */
@@ -170,13 +173,13 @@ const endOp = (): void => {
 
 const NARROW = '(max-width: 899.98px)';
 const SINGLE_DEBOUNCE_MS = 350;
-const QUERY_DEBOUNCE_MS = 60;
 
 export default function Browse(props: { scenario: string; segs: string[] }) {
   const [entries, setEntries] = createSignal<JsonEntry[]>([]);
   const [note, setNote] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
   const [q, setQ] = createSignal('');
+  const [sort, setSort] = createSignal<SortKey>('name');
   const [chips, setChips] = createSignal<ReadonlySet<ChipKey>>(new Set<ChipKey>());
   // The cursor is an entry id, so filters and sorts that move rows keep it on the same entry.
   const [curId, setCurId] = createSignal<string | null>(null);
@@ -236,6 +239,9 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const route = createMemo<Route>(() => resolveRoute(props.segs, entries()), { kind: 'home' }, { equals: sameRoute });
   /** The Presets kind: bundles of entries, listed in the same full-width list. */
   const presetsMode = createMemo(() => route().kind === 'presets');
+  /** External marketplaces: Claude Skills & shadcn/ui component registries. */
+  const marketplacesMode = createMemo(() => route().kind === 'marketplaces');
+  const specialMode = () => presetsMode() || marketplacesMode();
   const routeSel = createMemo(() => routeSelection(route(), entries()));
   const routeKey = createMemo(() => `${routeSel().kind ?? ''}|${routeSel().library ?? ''}|${routeSel().entryId ?? ''}`);
   const index = createMemo<CatalogIndex>(() => buildIndex(entries()));
@@ -256,7 +262,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   createEffect(() => publishCatalog(entries()));
   createEffect(() => publishQuery(q()));
   onCleanup(() => publishQuery(''));
-  createEffect(() => publishScope(presetsMode() ? 'presets' : listKind() === undefined ? undefined : listKind() ? pluralOf(listKind() as string) : ''));
+  createEffect(() => publishScope(marketplacesMode() ? 'marketplaces' : presetsMode() ? 'presets' : listKind() === undefined ? undefined : listKind() ? pluralOf(listKind() as string) : ''));
   createEffect(() => void ensurePresets(config()));
   onCleanup(() => publishScope(undefined));
   const searching = createMemo(() => q().trim().length > 0);
@@ -264,17 +270,17 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const isImported = (id: string): boolean => importedIds().has(id) || landed().has(id);
 
   /** The catalog narrowed by the sidebar's kind, before chips, search and sort. */
-  const scoped = createMemo(() => (presetsMode() ? [] : inLibrary(inKind(entries(), kind()), library())));
+  const scoped = createMemo(() => (specialMode() ? [] : inLibrary(inKind(entries(), kind()), library())));
   // One scored pass over the whole catalog per query: the scoped list, the
   // matches elsewhere and the sidebar's per-kind counts all read it.
   const allMatches = createMemo(() => (searching() ? scoreEntries(entries(), q()) : []));
   const elsewhere = createMemo(() => matchesOutsideScope(allMatches(), kind(), library()));
   const base = createMemo(() =>
     searching()
-      ? presetsMode()
+      ? specialMode()
         ? []
         : inLibrary(inKind(allMatches(), kind()), library())
-      : sortEntries(scoped(), 'name', importedAt()),
+      : sortEntries(scoped(), sort(), importedAt(), importedIds()),
   );
   const visible = createMemo(() => filterEntries(base(), chips()));
   const counts = createMemo(() => chipCounts(base()));
@@ -283,7 +289,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
    * folders; everything else (a library's members, search results, All
    * entries, other kinds) is a flat list of entries.
    */
-  const folderMode = createMemo(() => !presetsMode() && kind() === 'component' && !library() && !searching());
+  const folderMode = createMemo(() => !specialMode() && kind() === 'component' && !library() && !searching());
   const rows = createMemo<ListRow[]>((prev) => stableRows(prev, listRows(visible(), folderMode())), []);
   const folderRows = createMemo<Folder[]>(() => rows().flatMap((r) => (r.kind === 'folder' ? [r.folder] : [])));
   const selIdx = createMemo(() => {
@@ -307,6 +313,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const openImport = createMemo(() => folderImport(visible(), isImported));
   /** What the single-entry actions (palette, `i`) act on: the open entry, else the cursor row. */
   const targetEntry = (): JsonEntry | null => openEntry() ?? cursorEntry();
+  /** What the detail view displays: only the explicitly opened route entry. */
+  const inspectedEntry = openEntry;
   const routeFile = (): string | null => {
     const r = route();
     return r.kind === 'entry' && r.id === openEntry()?.id ? r.file : null;
@@ -467,7 +475,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     beginOp();
     try {
       const out = await stackRun('import', importArgs(s.id, s.dest), c.project, c.stackPath);
-      if (!previewFresh(gen, qiGen)) return endOp();
+      if (!previewFresh(gen, qiGen)) return;
       const r = fromStackOut<ImportJson>(out);
       toastOutcome(importOutcome(r, s.id), { project: c.project, stackPath: c.stackPath });
       recordImported(c.project, r.imported.map((p) => p.id));
@@ -482,17 +490,17 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       // Import creates stack.toml implicitly: the project page's set-up slot must re-check.
       await refreshReport();
       setLanded(new Set<string>());
-      if (!previewFresh(gen, qiGen)) return endOp();
+      if (!previewFresh(gen, qiGen)) return;
       void load();
-      endOp();
       focusList();
     } catch (err) {
       toastFailure(`Could not import ${s.id}`, err);
-      endOp();
       if (!previewFresh(gen, qiGen)) return;
       setSingle((cur) => (cur && cur.id === s.id ? { ...cur, running: false, failure: errText(err) } : cur));
       // A collision refusal: re-read the plan so the colliding files show.
       void loadSinglePlan();
+    } finally {
+      endOp();
     }
   }
 
@@ -610,8 +618,20 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     setCurId(key);
     focusList();
   };
-  const onRowPick = (e: JsonEntry, ev: MouseEvent): void => pickRow(e.id, ev);
-  const onFolderPick = (f: Folder, ev: MouseEvent): void => pickRow(folderKey(f.name), ev);
+  const onRowPick = (e: JsonEntry, ev: MouseEvent): void => {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !batchSelected()) {
+      openDetail(e);
+      return;
+    }
+    pickRow(e.id, ev);
+  };
+  const onFolderPick = (f: Folder, ev: MouseEvent): void => {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !batchSelected()) {
+      openFolder(f);
+      return;
+    }
+    pickRow(folderKey(f.name), ev);
+  };
   const selectionText = (): string => selectionLabel(selected().size, folderMode() ? foldersTouched(folderRows(), selected()) : 0);
 
   // ------------------------------------------------------------------ folders
@@ -779,101 +799,99 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     planGen++;
     const gen = qiGen;
     beginOp();
-    const counts: BatchCounts = {
-      imported: 0,
-      already: b.plan.already.length,
-      refused: 0,
-      skipped: confirmSkipped(b.plan, b.base) - b.plan.already.length + (b.targets.length - targets.length),
-      stopped: false,
-    };
-    const refusals: BatchRefusal[] = [];
-    const landedIds: string[] = [];
-    const batchCtx = { project: c.project, stackPath: c.stackPath };
-    /** One toast for the whole run, with an Undo that removes what landed. */
-    const toastBatch = (): void => {
-      if (landedIds.length || counts.refused || counts.stopped) {
-        toastOutcome(batchOutcome({ imported: landedIds, already: counts.already, refused: counts.refused, stopped: counts.stopped }), batchCtx);
+    try {
+      const counts: BatchCounts = {
+        imported: 0,
+        already: b.plan.already.length,
+        refused: 0,
+        skipped: confirmSkipped(b.plan, b.base) - b.plan.already.length + (b.targets.length - targets.length),
+        stopped: false,
+      };
+      const refusals: BatchRefusal[] = [];
+      const landedIds: string[] = [];
+      const batchCtx = { project: c.project, stackPath: c.stackPath };
+      /** One toast for the whole run, with an Undo that removes what landed. */
+      const toastBatch = (): void => {
+        if (landedIds.length || counts.refused || counts.stopped) {
+          toastOutcome(batchOutcome({ imported: landedIds, already: counts.already, refused: counts.refused, stopped: counts.stopped }), batchCtx);
+        }
+        if (landedIds.length) {
+          recordImported(c.project, landedIds);
+          setImportedAt(readImportedAt(c.project));
+        }
+      };
+      // Imports attempted so far: a route change or unmount mid-run still
+      // lands the lock/report refresh, so the project page shows the imports.
+      let attempted = 0;
+      const refreshAfterStale = async (): Promise<void> => {
+        if (!attempted) return;
+        toastBatch();
+        await refreshLock();
+        await refreshReport();
+      };
+      setBatch({ phase: 'running', label: b.label, targets, at: 0, counts, cancel: false });
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const cur = batchRunning(batch());
+        if (!cur) {
+          await refreshAfterStale();
+          return;
+        }
+        if (cur.cancel) {
+          counts.stopped = true;
+          break;
+        }
+        setBatch({ ...cur, at: i });
+        attempted++;
+        try {
+          const out = await stackRun('import', importArgs(t.id, t.dest), c.project, c.stackPath);
+          if (!previewFresh(gen, qiGen)) {
+            await refreshAfterStale();
+            return;
+          }
+          const r = fromStackOut<ImportJson>(out);
+          // Dependencies pulled in with a member land too (and are undone with it).
+          for (const p of r.imported) if (!landedIds.includes(p.id)) landedIds.push(p.id);
+          if (r.imported.some((p) => p.id === t.id)) {
+            counts.imported++;
+            setLanded((prev) => new Set<string>(prev).add(t.id));
+          } else if (r.already.includes(t.id)) {
+            counts.already++;
+          } else {
+            counts.imported++;
+            if (entryOf(t.id)) setLanded((prev) => new Set<string>(prev).add(t.id));
+          }
+        } catch (err) {
+          if (!previewFresh(gen, qiGen)) {
+            await refreshAfterStale();
+            return;
+          }
+          counts.refused++;
+          refusals.push({ id: t.id, line: oneSentence(humanizeCliError(errText(err), { subject: t.id })), err: errText(err) });
+        }
       }
-      if (landedIds.length) {
-        recordImported(c.project, landedIds);
-        setImportedAt(readImportedAt(c.project));
-      }
-    };
-    // Imports attempted so far: a route change or unmount mid-run still
-    // lands the lock/report refresh, so the project page shows the imports.
-    let attempted = 0;
-    const refreshAfterStale = async (): Promise<void> => {
-      endOp();
-      if (!attempted) return;
-      toastBatch();
-      await refreshLock();
-      await refreshReport();
-    };
-    setBatch({ phase: 'running', label: b.label, targets, at: 0, counts, cancel: false });
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      const cur = batchRunning(batch());
-      if (!cur) {
+      if (!previewFresh(gen, qiGen)) {
         await refreshAfterStale();
         return;
       }
-      if (cur.cancel) {
-        counts.stopped = true;
-        break;
+      await refreshLock();
+      if (!previewFresh(gen, qiGen)) {
+        await refreshReport();
+        return;
       }
-      setBatch({ ...cur, at: i });
-      attempted++;
-      try {
-        const out = await stackRun('import', importArgs(t.id, t.dest), c.project, c.stackPath);
-        if (!previewFresh(gen, qiGen)) {
-          await refreshAfterStale();
-          return;
-        }
-        const r = fromStackOut<ImportJson>(out);
-        // Dependencies pulled in with a member land too (and are undone with it).
-        for (const p of r.imported) if (!landedIds.includes(p.id)) landedIds.push(p.id);
-        if (r.imported.some((p) => p.id === t.id)) {
-          counts.imported++;
-          setLanded((prev) => new Set<string>(prev).add(t.id));
-        } else if (r.already.includes(t.id)) {
-          counts.already++;
-        } else {
-          counts.imported++;
-          if (entryOf(t.id)) setLanded((prev) => new Set<string>(prev).add(t.id));
-        }
-      } catch (err) {
-        if (!previewFresh(gen, qiGen)) {
-          await refreshAfterStale();
-          return;
-        }
-        counts.refused++;
-        refusals.push({ id: t.id, line: oneSentence(humanizeCliError(errText(err), { subject: t.id })), err: errText(err) });
-      }
-    }
-    if (!previewFresh(gen, qiGen)) {
-      await refreshAfterStale();
-      return;
-    }
-    await refreshLock();
-    if (!previewFresh(gen, qiGen)) {
-      endOp();
+      setLanded(new Set<string>());
       await refreshReport();
-      return;
-    }
-    setLanded(new Set<string>());
-    await refreshReport();
-    if (!previewFresh(gen, qiGen)) {
+      if (!previewFresh(gen, qiGen)) return;
+      void load();
+      setSelected(new Set<string>());
+      anchor = null;
+      toastBatch();
+      // The plan is cleared; the summary replaces it.
+      setBatch({ phase: 'done', label: b.label, counts, refusals, expanded: false });
+      focusList();
+    } finally {
       endOp();
-      return;
     }
-    void load();
-    setSelected(new Set<string>());
-    anchor = null;
-    endOp();
-    toastBatch();
-    // The plan is cleared; the summary replaces it.
-    setBatch({ phase: 'done', label: b.label, counts, refusals, expanded: false });
-    focusList();
   }
 
   /** Selection imports run in list order; stray ids follow in catalog order. */
@@ -898,38 +916,16 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   /** Shared base a multi-entry batch starts with (component batches use the source-tree convention). */
   const batchBase = (plan: BatchPlan): string =>
     plan.needDest.length && plan.needDest.every((e) => e.kind === 'component') ? 'src/components' : '';
-  /** The plural kind word the list is scoped to (`skills`, `presets`), or null for everything. */
-  const scopeWord = (): string | null => (presetsMode() ? 'presets' : kind() ? pluralOf(kind() as string) : null);
+  /** The plural kind word the list is scoped to (`skills`, `presets`, `marketplaces`), or null for everything. */
+  const scopeWord = (): string | null => (marketplacesMode() ? 'marketplaces' : presetsMode() ? 'presets' : kind() ? pluralOf(kind() as string) : null);
 
   // ------------------------------------------------------------------ search, filters
 
-  // The box shows each key at once; the list follows once typing pauses, so a
-  // fast burst costs one filter pass instead of one per key.
-  let qTimer: ReturnType<typeof setTimeout> | undefined;
-  const cancelQueryTimer = (): void => {
-    if (qTimer !== undefined) {
-      clearTimeout(qTimer);
-      qTimer = undefined;
-    }
-  };
-  onCleanup(cancelQueryTimer);
+  // In-memory search filtering is instant: update on every keystroke.
   const onQueryInput = (value: string): void => {
-    cancelQueryTimer();
-    // An emptied box restores the full list at once.
-    if (!value.trim()) return void setQ(value);
-    qTimer = setTimeout(() => {
-      qTimer = undefined;
-      setQ(value);
-    }, QUERY_DEBOUNCE_MS);
-  };
-  /** Keys that act on the list (arrows, Enter) see everything typed so far. */
-  const flushQuery = (): void => {
-    if (qTimer === undefined) return;
-    cancelQueryTimer();
-    setQ(inputEl?.value ?? '');
+    setQ(value);
   };
   const clearQuery = (): void => {
-    cancelQueryTimer();
     setQ('');
     if (inputEl) inputEl.value = '';
   };
@@ -1031,7 +1027,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       // Inside the search box only the cursor keys act; every letter, space
       // included, is text (never i / a / r / j / k hotkeys).
       if (t === inputEl && !['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)) return;
-      if (t === inputEl) flushQuery();
       // Buttons and links keep Enter and Space for their own activation.
       if (t && ['BUTTON', 'A', 'SUMMARY'].includes(t.tagName) && (ev.key === 'Enter' || ev.key === ' ')) return;
       // Keys typed inside the diff or the plan belong to them.
@@ -1057,11 +1052,18 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         selectAllNotImported();
         return;
       }
-      // Alt+Left goes up one folder, like Back in a file explorer.
-      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowLeft' && t !== inputEl && canGoUp()) {
-        ev.preventDefault();
-        upOne();
-        return;
+      // Alt+Left closes the open detail or goes up one folder, like Back in a file explorer.
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowLeft' && t !== inputEl) {
+        if (openEntry()) {
+          ev.preventDefault();
+          closeDetail();
+          return;
+        }
+        if (canGoUp()) {
+          ev.preventDefault();
+          upOne();
+          return;
+        }
       }
       if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.isComposing) return;
       switch (ev.key) {
@@ -1359,7 +1361,11 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   };
 
   return (
-    <div class="browse" data-narrow={narrow() ? '' : undefined} data-open={openEntry() ? '' : undefined}>
+    <div
+      class="browse"
+      data-narrow={narrow() ? '' : undefined}
+      data-open={openEntry() ? '' : undefined}
+    >
       <p class="visually-hidden" role="status" aria-live="polite">{announce()}</p>
       <p class="visually-hidden" role="status" aria-live="polite">{rs()?.phase === 'done' ? (rs() as { line: string }).line : ''}</p>
       <div class="browse__list">
@@ -1389,18 +1395,31 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             onRefresh={() => void refresh()}
             onDismiss={() => setRs(null)}
           />
-          <Show when={!presetsMode()}>
+          <Show when={!specialMode()}>
           <div class="browse__filters" role="group" aria-label={batchSelected() ? 'Selection' : 'Filter entries'}>
             <Show
               when={batchSelected()}
               fallback={
-                <FilterMenu
-                  label="Filter"
-                  options={CHIPS.map((c) => ({ key: c.key, label: c.label, count: counts()[c.key] }))}
-                  on={chips()}
-                  onToggle={(k) => setChips((cur) => toggleChip(cur, k as ChipKey))}
-                  onClear={() => setChips(new Set<ChipKey>())}
-                />
+                <>
+                  <FilterMenu
+                    label="Filter"
+                    options={CHIPS.map((c) => ({ key: c.key, label: c.label, count: counts()[c.key] }))}
+                    on={chips()}
+                    onToggle={(k) => setChips((cur) => toggleChip(cur, k as ChipKey))}
+                    onClear={() => setChips(new Set<ChipKey>())}
+                  />
+                  <Show when={!searching()}>
+                    <Picker
+                      variant="ghost"
+                      placement="down"
+                      label="Sort entries"
+                      prefix="Sort"
+                      value={sort()}
+                      options={BROWSE_SORTS.map((s) => ({ value: s.key, label: s.label }))}
+                      onChange={(v) => setSort(v as SortKey)}
+                    />
+                  </Show>
+                </>
               }
             >
               <span class="browse__selcount" role="status">{selectionText()}</span>
@@ -1430,7 +1449,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
               }}
             />
           </div>
-          <Show when={library() && !presetsMode() && !routeSel().missing}>
+          <Show when={library() && !specialMode() && !routeSel().missing}>
             <nav class="browse__path" aria-label="Folder path">
               <IconButton label="Back to Components (Esc)" variant="ghost" onClick={upOne}>
                 <Icon name="chevronDown" size={14} class="browse__back" />
@@ -1483,6 +1502,9 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         </Show>
         <Show when={!(note() && !entries().length)} fallback={<ListError text={note() as string} onRetry={() => void load()} />}>
           <Switch>
+            <Match when={marketplacesMode()}>
+              <MarketplaceView scenario={props.scenario} query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
+            </Match>
             <Match when={!loaded()}>
               <div class="browse__skeleton" role="status" aria-label="Loading the catalog">
                 <For each={[0, 1, 2, 3, 4, 5]}>{() => <span class="skel skel--row" />}</For>
@@ -1511,7 +1533,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                 </Show>
                 <div class="browse__empty-actions">
                   <Show when={searching() && kind()}>
-                    <LinkButton href={kindHref('')}>{library() ? 'Search all components' : 'Search all kinds'}</LinkButton>
+                    <LinkButton href={library() ? kindHref('component') : kindHref('')}>{library() ? 'Search all components' : 'Search all kinds'}</LinkButton>
                   </Show>
                   <Button onClick={clearFilters}>{searching() && !chips().size ? 'Clear search' : 'Clear filters'}</Button>
                 </div>
@@ -1569,29 +1591,34 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           </Switch>
         </Show>
       </div>
-      <Show when={openEntry()}>
-        {(oe) => (
+      <Show when={inspectedEntry()}>
+        {(ie) => (
           <EntryPreview
             scenario={props.scenario}
-            entry={oe()}
-            file={routeFile()}
+            entry={ie()}
+            file={openEntry()?.id === ie().id ? routeFile() : null}
             source={source()}
             entries={entries()}
             index={index()}
             entryHref={entryHref}
             fileHref={fileHref}
             busy={importBusy()}
-            narrow
+            narrow={narrow()}
             onBack={closeDetail}
             onClose={closeDetail}
             onPlan={(e) => openPlan(e)}
             onImported={() => void load()}
-            entryPlan={entryPlanNode()}
+            onTagClick={(tag) => {
+              setQ(tag);
+              if (inputEl) inputEl.value = tag;
+              closeDetail();
+            }}
+            entryPlan={single()?.id === ie().id ? entryPlanNode() : null}
           />
         )}
       </Show>
-      {/* A plan for an entry that is not open, and every batch plan, shows in a dialog. */}
-      <Show when={!!single() && openEntry()?.id !== single()?.id}>
+      {/* A plan for an entry that is not open in the inspector, and every batch plan, shows in a dialog. */}
+      <Show when={!!single() && inspectedEntry()?.id !== single()?.id}>
         <Portal><Modal onClose={() => !single()?.running && cancelSingle()}>
           <div class="sa-dialog__content browse__plandlg" role="dialog" aria-modal="true" aria-label="Import plan" tabindex="-1" data-modal-content>
             {entryPlanNode()}

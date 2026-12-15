@@ -16,8 +16,9 @@ export function onboardStep(
   skipped: boolean,
   whoDone = true,
   projectDone = true,
+  hasWorkers = true,
 ): OnboardStep {
-  if (!whoDone || (!worker && !skipped)) return 'who';
+  if (!whoDone || (hasWorkers && !worker && !skipped)) return 'who';
   if (!projectDone || !project) return 'project';
   return null;
 }

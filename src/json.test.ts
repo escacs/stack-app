@@ -565,7 +565,7 @@ describe('describeInit', () => {
     const r: InitJson = { command: 'init', migrated: false, entries: 0, gitignore: 'updated' };
     expect(describeInit(r)).toEqual([
       { title: 'created stack.toml', lines: [] },
-      { title: '.gitignore', lines: ['managed escacs block updated'], tone: 'dim' },
+      { title: '.gitignore', lines: ['managed stack block updated'], tone: 'dim' },
     ]);
   });
 
@@ -771,7 +771,7 @@ describe('describePresetPreview', () => {
     expect(describePresetPreview({ ...dryRun, gitignore: 'updated' }).at(-1)).toEqual({
       kind: 'note',
       id: '.gitignore',
-      path: 'managed escacs block updates',
+      path: 'managed stack block updates',
     });
   });
 });

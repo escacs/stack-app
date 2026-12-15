@@ -63,3 +63,158 @@ describe('mock import dry-run', () => {
     expect(plan.already).toEqual(['components/react/icon-button']);
   });
 });
+
+describe('mock catalog tags and auth/curation commands', () => {
+  it('uses realistic domain tags without fixture or any targets', async () => {
+    const invoke = await loadBridge('populated');
+    const listed = await invoke('stack_run', { subcommand: 'list', args: ['--json'], projectDir: PROJ });
+    expect(listed.code).toBe(0);
+    const { entries } = JSON.parse(listed.stdout) as {
+      entries: { id: string; tags: string[]; targets: string[] }[];
+    };
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    expect(byId.get('skills/file-pr')?.tags).toEqual(['git', 'workflow']);
+    expect(byId.get('templates/agents-md')?.tags).toEqual(['agents', 'docs']);
+    expect(byId.get('components/react/button')?.tags).toEqual(['ui', 'forms']);
+    expect(byId.get('styles/folio-light')?.tags).toEqual(['theme', 'design-system']);
+    for (const e of entries) {
+      expect(e.tags).not.toContain('fixture');
+      expect(e.targets).not.toContain('any');
+    }
+  });
+
+  it('supports GitHub-native auth_status scenarios and contribution-gated curation', async () => {
+    const adminInvoke = (await loadBridge('populated')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    const auth = await adminInvoke('auth_status');
+    expect(auth).toMatchObject({
+      signedIn: true,
+      login: 'vikas',
+      role: 'admin',
+      repoSlug: 'escacs/stack',
+      defaultBranch: 'main',
+      defaultBranchProtected: true,
+      requiresPullRequest: true,
+      requiredApprovals: 1,
+      canPushDirect: true,
+      canOpenPr: true,
+      canMerge: true,
+      canManageSettings: true,
+      recommendedWorkflow: 'pull-request',
+      publishMode: 'pr',
+    });
+
+    const curated = (await adminInvoke('repo_curate_entry', {
+      source: 'anthropics/skills/pdf',
+      kind: 'skill',
+      name: 'pdf',
+      summary: 'Extract PDF text',
+      tags: ['docs', 'pdf'],
+    })) as unknown as StackOut;
+    expect(curated.code).toBe(0);
+    expect(JSON.parse(curated.stdout)).toMatchObject({ action: 'curate', id: 'skills/pdf' });
+
+    const contributorInvoke = (await loadBridge('populated+member')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    expect(await contributorInvoke('auth_status')).toMatchObject({
+      role: 'contributor',
+      canPushDirect: false,
+      canOpenPr: true,
+      canMerge: false,
+      canManageSettings: false,
+      recommendedWorkflow: 'pull-request',
+      publishMode: 'pr',
+    });
+    const contribCurated = (await contributorInvoke('repo_curate_entry', {
+      source: 'anthropics/skills/pdf',
+      kind: 'skill',
+      name: 'pdf',
+    })) as unknown as StackOut;
+    expect(contribCurated.code).toBe(0);
+
+    const readonlyInvoke = (await loadBridge('populated+readonly')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    expect(await readonlyInvoke('auth_status')).toMatchObject({
+      role: 'reader',
+      canPushDirect: false,
+      canOpenPr: false,
+      canMerge: false,
+      canManageSettings: false,
+      recommendedWorkflow: 'read-only',
+    });
+    await expect(readonlyInvoke('repo_remove_entry', { id: 'skills/file-pr' })).rejects.toMatch(/Forbidden/);
+    await expect(readonlyInvoke('repo_curate_entry', { source: 'anthropics/skills/pdf' })).rejects.toMatch(/Forbidden/);
+
+    const offlineInvoke = (await loadBridge('populated+offline')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>;
+    expect(await offlineInvoke('auth_status')).toMatchObject({
+      signedIn: false,
+      role: 'local-owner',
+      canPushDirect: true,
+      canOpenPr: false,
+      canMerge: true,
+      canManageSettings: true,
+      recommendedWorkflow: 'direct-push',
+      publishMode: 'push',
+    });
+  });
+});
+
+describe('mock stack repo working tree', () => {
+  type AnyInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+  it('returns real unified diffs for edits and drops reverted files', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const before = (await invoke('repo_sync_status')) as { changedFiles: string[] };
+    expect(before.changedFiles).toEqual([]);
+
+    const out = (await invoke('repo_update_entry', { id: 'skills/file-pr', summary: 'Open a PR the escacs way.' })) as StackOut;
+    expect(out.code).toBe(0);
+    const sync = (await invoke('repo_sync_status')) as { changedFiles: string[]; dirtyCount: number };
+    expect(sync.changedFiles).toEqual(['catalog.json', 'skills/file-pr/stack.json']);
+    expect(sync.dirtyCount).toBe(2);
+
+    const diff = (await invoke('repo_diff', { path: 'skills/file-pr/stack.json' })) as string;
+    expect(diff).toMatch(/^diff --git a\/skills\/file-pr\/stack\.json b\/skills\/file-pr\/stack\.json/);
+    expect(diff).toMatch(/^@@ -\d+,\d+ \+\d+,\d+ @@$/m);
+    expect(diff).toMatch(/^- {2}"summary": /m);
+    expect(diff).toMatch(/^\+ {2}"summary": "Open a PR the escacs way\.",$/m);
+
+    const removed = (await invoke('repo_remove_entry', { id: 'skills/file-pr' })) as StackOut;
+    expect(removed.code).toBe(0);
+    const gone = (await invoke('repo_diff', { path: 'skills/file-pr/stack.json' })) as string;
+    expect(gone).toMatch(/^deleted file mode/m);
+    expect(gone).toMatch(/^\+\+\+ \/dev\/null$/m);
+  });
+
+  it('honors branch, draft and body when opening a PR', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    await invoke('repo_update_entry', { id: 'skills/file-pr', tags: ['git', 'pr'] });
+    const res = (await invoke('repo_publish', {
+      message: 'chore(stack): retag file-pr',
+      body: 'Why: tidy tags.',
+      branch: 'stack/vikas/retag',
+      pr: true,
+      draft: true,
+    })) as StackOut;
+    const parsed = JSON.parse(res.stdout) as { branch: string; prNumber: number };
+    expect(parsed.branch).toBe('stack/vikas/retag');
+    const sync = (await invoke('repo_sync_status')) as {
+      branch: string;
+      dirtyCount: number;
+      currentPr: { number: number; isDraft: boolean } | null;
+    };
+    expect(sync.branch).toBe('stack/vikas/retag');
+    expect(sync.dirtyCount).toBe(0);
+    expect(sync.currentPr).toMatchObject({ number: parsed.prNumber, isDraft: true });
+    await expect(invoke('repo_publish', { branch: '-x', pr: true })).rejects.toMatch(/invalid branch/);
+  });
+});

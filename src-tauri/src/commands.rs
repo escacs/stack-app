@@ -10,6 +10,7 @@
 
 use tauri::AppHandle;
 
+use crate::auth::{AuthReport, RepoSyncStatus};
 use crate::provision::ProvisionReport;
 use crate::stack::{NodeStatus, StackReport, StackRunOutput};
 use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
@@ -48,8 +49,22 @@ pub async fn stack_run(
 }
 
 #[tauri::command]
-pub async fn provision_stack(app: AppHandle) -> Result<ProvisionReport, String> {
-    blocking(move || crate::provision::provision_stack(app)).await
+pub async fn provision_stack(
+    app: AppHandle,
+    repo: Option<String>,
+    dest: Option<String>,
+) -> Result<ProvisionReport, String> {
+    blocking(move || crate::provision::provision_stack(app, repo, dest)).await
+}
+
+#[tauri::command]
+pub async fn init_stack_repo(app: AppHandle, dest_dir: String) -> Result<ProvisionReport, String> {
+    blocking(move || crate::provision::init_stack_repo(app, dest_dir)).await?
+}
+
+#[tauri::command]
+pub async fn pull_stack(stack_dir: Option<String>) -> Result<String, String> {
+    blocking(move || crate::provision::pull_stack(stack_dir)).await?
 }
 
 #[tauri::command]
@@ -77,7 +92,120 @@ pub async fn t3_start_thread(
     title: Option<String>,
     worktree: Option<String>,
     branch: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
 ) -> Result<T3ThreadActionResult, String> {
-    blocking(move || crate::t3::t3_start_thread(project_dir, message, title, worktree, branch))
+    blocking(move || {
+        crate::t3::t3_start_thread(
+            project_dir,
+            message,
+            title,
+            worktree,
+            branch,
+            provider,
+            model,
+        )
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn t3_register_project(
+    project_dir: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    blocking(move || crate::t3::t3_register_project(project_dir, title)).await?
+}
+
+#[tauri::command]
+pub async fn t3_open_app(project_dir: String) -> Result<(), String> {
+    blocking(move || crate::t3::t3_open_app(project_dir)).await?
+}
+
+#[tauri::command]
+pub async fn marketplace_fetch(url: String) -> Result<String, String> {
+    blocking(move || crate::marketplace::marketplace_fetch(url)).await?
+}
+
+#[tauri::command]
+pub async fn marketplace_install(
+    source: String,
+    project_dir: String,
+    to: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::marketplace::marketplace_install(source, project_dir, to, dry_run))
         .await?
+}
+
+#[tauri::command]
+pub async fn auth_status(stack_dir: Option<String>) -> Result<AuthReport, String> {
+    blocking(move || crate::auth::auth_status(stack_dir)).await?
+}
+
+#[tauri::command]
+pub async fn repo_manage_admins(
+    stack_dir: Option<String>,
+    action: String,
+    target: Option<String>,
+    publish_mode: Option<String>,
+) -> Result<AuthReport, String> {
+    blocking(move || crate::auth::repo_manage_admins(stack_dir, action, target, publish_mode))
+        .await?
+}
+
+#[tauri::command]
+pub async fn repo_curate_entry(
+    stack_dir: Option<String>,
+    source: String,
+    kind: Option<String>,
+    name: Option<String>,
+    summary: Option<String>,
+    tags: Option<Vec<String>>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || {
+        crate::auth::repo_curate_entry(stack_dir, source, kind, name, summary, tags)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn repo_update_entry(
+    stack_dir: Option<String>,
+    id: String,
+    summary: Option<String>,
+    tags: Option<Vec<String>>,
+    status: Option<String>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::auth::repo_update_entry(stack_dir, id, summary, tags, status)).await?
+}
+
+#[tauri::command]
+pub async fn repo_remove_entry(
+    stack_dir: Option<String>,
+    id: String,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::auth::repo_remove_entry(stack_dir, id)).await?
+}
+
+#[tauri::command]
+pub async fn repo_sync_status(stack_dir: Option<String>) -> Result<RepoSyncStatus, String> {
+    blocking(move || crate::auth::repo_sync_status(stack_dir)).await?
+}
+
+#[tauri::command]
+pub async fn repo_publish(
+    stack_dir: Option<String>,
+    message: Option<String>,
+    body: Option<String>,
+    branch: Option<String>,
+    pr: Option<bool>,
+    draft: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::auth::repo_publish(stack_dir, message, body, branch, pr, draft)).await?
+}
+
+#[tauri::command]
+pub async fn repo_diff(stack_dir: Option<String>, path: Option<String>) -> Result<String, String> {
+    blocking(move || crate::auth::repo_diff(stack_dir, path)).await?
 }

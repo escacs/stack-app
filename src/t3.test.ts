@@ -2,7 +2,14 @@
 // multi-worktree sync helpers (src/t3.ts).
 import { describe, expect, it } from 'vitest';
 import type { T3ThreadInfo, T3WorkspaceReport, WorktreeInfo } from './bridge';
-import { buildInjectionPrompt, syncAllWorktrees, threadLabel, threadTargetDir, worktreeLabel } from './t3';
+import {
+  buildInjectionPrompt,
+  isActiveThread,
+  syncAllWorktrees,
+  threadLabel,
+  threadTargetDir,
+  worktreeLabel,
+} from './t3';
 
 const wt = (o: Partial<WorktreeInfo>): WorktreeInfo => ({
   path: '/repo',
@@ -25,6 +32,10 @@ const thr = (o: Partial<T3ThreadInfo>): T3ThreadInfo => ({
   worktreePath: null,
   link: null,
   updatedAt: null,
+  settled: false,
+  archived: false,
+  pinned: false,
+  pendingRequestCount: 0,
   ...o,
 });
 
@@ -46,6 +57,13 @@ describe('threadLabel and threadTargetDir', () => {
     expect(threadLabel(thr({ branch: 't3/ui', status: 'running' }))).toBe('Fix auth [t3/ui · running]');
     expect(threadLabel(thr({ worktreePath: '/wt/a', status: 'idle' }))).toBe('Fix auth [worktree · idle]');
     expect(threadLabel(thr({ status: 'idle' }))).toBe('Fix auth [main · idle]');
+  });
+
+  it('classifies active vs settled/archived threads', () => {
+    expect(isActiveThread(thr({}))).toBe(true);
+    expect(isActiveThread(thr({ pinned: true, pendingRequestCount: 2 }))).toBe(true);
+    expect(isActiveThread(thr({ settled: true }))).toBe(false);
+    expect(isActiveThread(thr({ archived: true }))).toBe(false);
   });
 
   it('resolves worktreePath or falls back to mainRoot', () => {
@@ -86,6 +104,30 @@ describe('buildInjectionPrompt', () => {
     const longBody = 'x'.repeat(16050);
     const out = buildInjectionPrompt({ entry: sys, mode: 'inline', docBody: longBody });
     expect(out).toContain('…[truncated 50 chars]');
+  });
+
+  it('includes an optional custom task note in both modes', () => {
+    expect(
+      buildInjectionPrompt({
+        entry: skill,
+        mode: 'workspace',
+        dest: '.agents/skills/file-pr',
+        note: '  Focus on the auth changes.  ',
+      }),
+    ).toBe(
+      'Use $file-pr (stack entry `skills/file-pr`) imported at `.agents/skills/file-pr`.\n\nFile a PR.\n\nFocus on the auth changes.',
+    );
+
+    expect(
+      buildInjectionPrompt({
+        entry: skill,
+        mode: 'inline',
+        docBody: '# Steps',
+        note: 'Apply to src/login.ts',
+      }),
+    ).toBe(
+      'Apply stack entry `skills/file-pr` (skill, usage: link).\n\nFile a PR.\n\nApply to src/login.ts\n\n---\n\n# Steps',
+    );
   });
 });
 

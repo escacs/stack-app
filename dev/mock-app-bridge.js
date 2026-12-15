@@ -26,6 +26,9 @@
 // `window.__mockFailLists()`, which fails later catalog lists, for the
 // refresh error state. `+t3` populates mock T3 Code branch worktrees and
 // threads (for testing worktree switching, sync-all, and thread injection).
+// `+member` switches `auth_status` to a contributor (`pull-request` workflow),
+// `+readonly` switches it to a read-only reader, and `+offline` switches it
+// to an offline local-owner.
 // (Triggers, not counters: onboarding itself spends bare `list` calls before
 // the first visible render.)
 (() => {
@@ -75,32 +78,63 @@
   const FULL = `${HEAD}fffffffffffffffffffffffffffffffff`;
 
   const CATALOG = [
-    { id: 'skills/file-pr', usage: 'link', status: 'stable', summary: 'File a concise pull request from the current branch.' },
-    { id: 'skills/ponytail', usage: 'link', status: 'experimental', summary: 'Lazy senior dev mode: the smallest change that fully solves the task.' },
-    { id: 'styles/folio-light', usage: 'link', status: 'stable', summary: 'Warm paper style with ink text and a single clay accent.' },
-    { id: 'systems/engineering-conventions', usage: 'reference', status: 'stable', summary: 'How escacs code is organized, tested and reviewed.' },
-    { id: 'components/react/button', usage: 'copy', status: 'experimental', summary: 'Button with variants, sizes and a loading state.', requires: ['components/react/icon-button'], library: { name: 'react', extends: null, default: true } },
-    { id: 'components/react/icon-button', usage: 'copy', status: 'experimental', summary: 'Square icon-only action button.', library: { name: 'react', extends: null, default: true } },
-    { id: 'components/stack-alabaster/panel', usage: 'copy', status: 'stable', summary: 'Bordered panel surface for grouped content.', library: { name: 'stack-alabaster', extends: null, default: false } },
-    { id: 'components/stack-alabaster/tabs', usage: 'copy', status: 'stable', summary: 'Tab strip with keyboard roving.', library: { name: 'stack-alabaster', extends: null, default: false } },
-    { id: 'components/dithercn/dither-image', usage: 'copy', status: 'experimental', summary: 'Image rendered through an ordered dither.', library: { name: 'dithercn', extends: null, default: false } },
-    { id: 'libraries/solid-js', usage: 'package', status: 'stable', summary: 'Pinned SolidJS reference for app renderers.' },
-    { id: 'assets/escacs-mark', usage: 'copy', status: 'stable', summary: 'The Escacs knight logo mark as SVG.' },
-    { id: 'templates/agents-md', usage: 'copy', status: 'stable', summary: 'AGENTS.md scaffold for a new project.', payload: 'files' },
-    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.' },
-    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.' },
+    { id: 'skills/file-pr', usage: 'link', status: 'stable', summary: 'File a concise pull request from the current branch.', tags: ['git', 'workflow'] },
+    { id: 'skills/ponytail', usage: 'link', status: 'experimental', summary: 'Lazy senior dev mode: the smallest change that fully solves the task.', tags: ['agents', 'workflow'] },
+    { id: 'styles/folio-light', usage: 'link', status: 'stable', summary: 'Warm paper style with ink text and a single clay accent.', tags: ['theme', 'design-system'], targets: ['web'] },
+    { id: 'systems/engineering-conventions', usage: 'reference', status: 'stable', summary: 'How escacs code is organized, tested and reviewed.', tags: ['architecture', 'standards'] },
+    { id: 'components/react/button', usage: 'copy', status: 'experimental', summary: 'Button with variants, sizes and a loading state.', tags: ['ui', 'forms'], targets: ['react'], requires: ['components/react/icon-button'], library: { name: 'react', extends: null, default: true } },
+    { id: 'components/react/icon-button', usage: 'copy', status: 'experimental', summary: 'Square icon-only action button.', tags: ['ui', 'actions'], targets: ['react'], library: { name: 'react', extends: null, default: true } },
+    { id: 'components/stack-alabaster/panel', usage: 'copy', status: 'stable', summary: 'Bordered panel surface for grouped content.', tags: ['ui', 'layout'], targets: ['web'], library: { name: 'stack-alabaster', extends: null, default: false } },
+    { id: 'components/stack-alabaster/tabs', usage: 'copy', status: 'stable', summary: 'Tab strip with keyboard roving.', tags: ['ui', 'navigation'], targets: ['web'], library: { name: 'stack-alabaster', extends: null, default: false } },
+    { id: 'components/dithercn/dither-image', usage: 'copy', status: 'experimental', summary: 'Image rendered through an ordered dither.', tags: ['media', 'canvas'], targets: ['web'], library: { name: 'dithercn', extends: null, default: false } },
+    { id: 'libraries/solid-js', usage: 'package', status: 'stable', summary: 'Pinned SolidJS reference for app renderers.', tags: ['framework', 'frontend'], targets: ['solid'] },
+    { id: 'assets/escacs-mark', usage: 'copy', status: 'stable', summary: 'The Escacs knight logo mark as SVG.', tags: ['brand', 'svg'] },
+    { id: 'templates/agents-md', usage: 'copy', status: 'stable', summary: 'AGENTS.md scaffold for a new project.', tags: ['agents', 'docs'], payload: 'files' },
+    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.', tags: ['persona', 'client'] },
+    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.', tags: ['persona', 'engineering'] },
     // Not in the stack's HEAD commit: unimportable, carries the
     // not-committed marker everywhere it is listed.
-    { id: 'skills/draft-entry', usage: 'link', status: 'experimental', summary: 'An entry drafted in the worktree but not committed yet.', committed: false },
+    { id: 'skills/draft-entry', usage: 'link', status: 'experimental', summary: 'An entry drafted in the worktree but not committed yet.', tags: ['agents', 'draft'], committed: false },
   ];
 
   const KIND_OF = { skills: 'skill', styles: 'style', systems: 'system', components: 'component', libraries: 'library', assets: 'asset', templates: 'template', workers: 'worker' };
+
+  const DOMAIN_TAGS_BY_NAME = {
+    card: ['ui', 'layout'],
+    dialog: ['ui', 'overlays'],
+    input: ['ui', 'forms'],
+    select: ['ui', 'forms'],
+    tabs: ['ui', 'navigation'],
+    tooltip: ['ui', 'overlays'],
+    avatar: ['ui', 'media'],
+    badge: ['ui', 'status'],
+    sheet: ['ui', 'overlays'],
+    menu: ['ui', 'navigation'],
+    'dither-button': ['ui', 'canvas'],
+    'fresh-skill': ['agents', 'workflow'],
+    button: ['ui', 'forms'],
+  };
+  const FALLBACK_TAGS_BY_KIND = {
+    skill: ['agents'],
+    style: ['theme'],
+    system: ['architecture'],
+    component: ['ui'],
+    library: ['frontend'],
+    asset: ['brand'],
+    template: ['scaffold'],
+    worker: ['persona'],
+  };
 
   const listLine = (e) =>
     `- ${e.id} [${e.usage}${e.status === 'stable' ? '' : `, ${e.status}`}]: ${e.summary}`;
 
   const entryName = (e) => e.id.split('/').pop();
   const entryKind = (e) => KIND_OF[e.id.split('/')[0]];
+  const entryTags = (e) =>
+    Array.isArray(e.tags) && e.tags.length
+      ? [...e.tags]
+      : [...(DOMAIN_TAGS_BY_NAME[entryName(e)] ?? FALLBACK_TAGS_BY_KIND[entryKind(e)] ?? [])];
+  const entryTargets = (e) => (Array.isArray(e.targets) ? [...e.targets] : []);
 
   const entryManifest = (e) => {
     const m = {
@@ -110,8 +144,8 @@
       summary: e.summary,
       status: e.status,
       origin: 'custom',
-      tags: [entryName(e), 'fixture'],
-      targets: ['any'],
+      tags: entryTags(e),
+      targets: entryTargets(e),
     };
     if (e.requires) m.requires = e.requires;
     if (e.payload) m.payload = e.payload;
@@ -177,8 +211,8 @@
       origin: 'custom',
       usage: e.usage,
       doc: `${e.id}/${entryDocName(e)}`,
-      tags: [entryName(e), 'fixture'],
-      targets: ['any'],
+      tags: entryTags(e),
+      targets: entryTargets(e),
       ...(e.requires ? { requires: e.requires } : {}),
       ...(e.payload ? { payload: e.payload } : {}),
       ...(e.library ? { library: e.library } : {}),
@@ -369,6 +403,7 @@
   const baseConfig = {
     recentProjects: [],
     stackPath: '/home/dev/escacs/stack',
+    stackRepo: null,
     scanRoot: null,
     scanRoots: [],
     worker: 'mel',
@@ -850,6 +885,216 @@
   const kindMatch = (e, kind) =>
     !kind || e.id.split('/')[0] === `${kind}s` || (kind === 'component' && e.id.startsWith('components/'));
 
+  const removedIds = new Set();
+  // Working-tree model of the stack checkout: each touched file keeps its
+  // committed text (null = did not exist) so repo_sync_status lists only
+  // files whose current text differs and repo_diff returns real hunks.
+  const repoBaseline = new Map();
+  let repoBranch = 'main';
+  let nextPrNumber = 42;
+  const mockOpenPrs = [];
+
+  const authState = flags.includes('offline')
+    ? {
+        signedIn: false,
+        login: null,
+        name: 'Vikas',
+        avatarUrl: null,
+        role: 'local-owner',
+        publishMode: 'push',
+        source: 'local-owner',
+        repoSlug: null,
+        defaultBranch: 'main',
+        defaultBranchProtected: false,
+        requiresPullRequest: false,
+        requiredApprovals: 0,
+        enforceAdmins: false,
+        allowForking: false,
+        archived: false,
+        canPushDirect: true,
+        canOpenPr: false,
+        canMerge: true,
+        canManageSettings: true,
+        recommendedWorkflow: 'direct-push',
+      }
+    : flags.includes('readonly')
+      ? {
+          signedIn: true,
+          login: 'guest',
+          name: 'Guest',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/3?v=4',
+          role: 'reader',
+          publishMode: 'pr',
+          source: 'github',
+          repoSlug: 'escacs/stack',
+          defaultBranch: 'main',
+          defaultBranchProtected: true,
+          requiresPullRequest: true,
+          requiredApprovals: 1,
+          enforceAdmins: false,
+          allowForking: false,
+          archived: false,
+          canPushDirect: false,
+          canOpenPr: false,
+          canMerge: false,
+          canManageSettings: false,
+          recommendedWorkflow: 'read-only',
+        }
+      : flags.includes('member')
+        ? {
+            signedIn: true,
+            login: 'alex',
+            name: 'Alex',
+            avatarUrl: 'https://avatars.githubusercontent.com/u/2?v=4',
+            role: 'contributor',
+            publishMode: 'pr',
+            source: 'github',
+            repoSlug: 'escacs/stack',
+            defaultBranch: 'main',
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: false,
+            canOpenPr: true,
+            canMerge: false,
+            canManageSettings: false,
+            recommendedWorkflow: 'pull-request',
+          }
+        : {
+            signedIn: true,
+            login: 'vikas',
+            name: 'Vikas',
+            avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+            role: 'admin',
+            publishMode: 'pr',
+            source: 'github',
+            repoSlug: 'escacs/stack',
+            defaultBranch: 'main',
+            defaultBranchProtected: true,
+            requiresPullRequest: true,
+            requiredApprovals: 1,
+            enforceAdmins: false,
+            allowForking: true,
+            archived: false,
+            canPushDirect: true,
+            canOpenPr: true,
+            canMerge: true,
+            canManageSettings: true,
+            recommendedWorkflow: 'pull-request',
+          };
+
+  const canContribute = () =>
+    (authState.canPushDirect || authState.canOpenPr) && authState.recommendedWorkflow !== 'read-only';
+
+  const PLURAL_OF = {
+    skill: 'skills',
+    style: 'styles',
+    system: 'systems',
+    component: 'components',
+    library: 'libraries',
+    asset: 'assets',
+    template: 'templates',
+    worker: 'workers',
+  };
+
+  function allEntries() {
+    return [...CATALOG, ...(fx.extraCatalog ?? []), ...extra].filter((e) => !removedIds.has(e.id));
+  }
+
+  // ---- Stack repo working tree (repo_* handlers) ----------------------------
+  const catalogLine = (e) =>
+    `    { "id": ${JSON.stringify(e.id)}, "status": ${JSON.stringify(e.status ?? 'active')}, "summary": ${JSON.stringify(e.summary ?? '')}, "tags": ${JSON.stringify(entryTags(e))} }`;
+  const catalogText = () =>
+    ['{', '  "version": 1,', '  "entries": [', allEntries().map(catalogLine).join(',\n'), '  ]', '}', ''].join('\n');
+  const curatedSkillDoc = (e) =>
+    ['---', `name: ${entryName(e)}`, `description: ${e.summary ?? ''}`, '---', '', `# ${entryName(e)}`, '', e.summary ?? '', ''].join('\n');
+
+  function repoFileText(path) {
+    if (path === 'catalog.json') return catalogText();
+    const m = /^(.*)\/(stack\.json|SKILL\.md)$/.exec(path);
+    if (!m) return null;
+    const e = allEntries().find((x) => x.id === m[1]);
+    if (!e) return null;
+    if (m[2] === 'stack.json') return `${JSON.stringify(entryManifest(e), null, 2)}\n`;
+    return curatedSkillDoc(e);
+  }
+
+  /** Snapshot the committed text of each path before the first edit touches it. */
+  function touchRepo(paths) {
+    for (const p of paths) if (!repoBaseline.has(p)) repoBaseline.set(p, repoFileText(p));
+  }
+
+  const repoChangedFiles = () =>
+    [...repoBaseline.keys()].filter((p) => repoBaseline.get(p) !== repoFileText(p)).sort();
+
+  /** Line diff (LCS after trimming the common prefix/suffix) rendered as a unified diff with 3 lines of context. */
+  function unifiedDiff(path, before, after) {
+    const a = before == null ? [] : before.replace(/\n$/, '').split('\n');
+    const b = after == null ? [] : after.replace(/\n$/, '').split('\n');
+    let pre = 0;
+    while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+    let suf = 0;
+    while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+    const am = a.slice(pre, a.length - suf);
+    const bm = b.slice(pre, b.length - suf);
+    const dp = Array.from({ length: am.length + 1 }, () => new Array(bm.length + 1).fill(0));
+    for (let i = am.length - 1; i >= 0; i--) {
+      for (let j = bm.length - 1; j >= 0; j--) {
+        dp[i][j] = am[i] === bm[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    const ops = [];
+    for (let k = 0; k < pre; k++) ops.push([' ', a[k]]);
+    let i = 0;
+    let j = 0;
+    while (i < am.length || j < bm.length) {
+      if (i < am.length && j < bm.length && am[i] === bm[j]) {
+        ops.push([' ', am[i++]]);
+        j++;
+      } else if (i < am.length && (j >= bm.length || dp[i + 1][j] >= dp[i][j + 1])) {
+        ops.push(['-', am[i++]]);
+      } else {
+        ops.push(['+', bm[j++]]);
+      }
+    }
+    for (let k = a.length - suf; k < a.length; k++) ops.push([' ', a[k]]);
+    const header = [`diff --git a/${path} b/${path}`];
+    if (before == null) header.push('new file mode 100644');
+    if (after == null) header.push('deleted file mode 100644');
+    header.push(before == null ? '--- /dev/null' : `--- a/${path}`, after == null ? '+++ /dev/null' : `+++ b/${path}`);
+    // Group changes into hunks with 3 lines of context.
+    const CTX = 3;
+    const hunks = [];
+    let cur = null;
+    let lastChange = -Infinity;
+    ops.forEach(([t], idx) => {
+      if (t === ' ') return;
+      if (cur && idx - lastChange <= CTX * 2) cur.end = idx;
+      else hunks.push((cur = { start: idx, end: idx }));
+      lastChange = idx;
+    });
+    const out = [...header];
+    for (const h of hunks) {
+      const from = Math.max(0, h.start - CTX);
+      const to = Math.min(ops.length - 1, h.end + CTX);
+      let aStart = 1;
+      let bStart = 1;
+      for (let k = 0; k < from; k++) {
+        if (ops[k][0] !== '+') aStart++;
+        if (ops[k][0] !== '-') bStart++;
+      }
+      const body = ops.slice(from, to + 1);
+      const aLen = body.filter(([t]) => t !== '+').length;
+      const bLen = body.filter(([t]) => t !== '-').length;
+      out.push(`@@ -${aLen ? aStart : aStart - 1},${aLen} +${bLen ? bStart : bStart - 1},${bLen} @@`);
+      for (const [t, line] of body) out.push(`${t}${line}`);
+    }
+    return `${out.join('\n')}\n`;
+  }
+
   function stack({ subcommand: sub, args = [] }) {
     if (!fx.node.ok) return errOut('node 22+ is required (fixture: no-node scenario)');
     const { json, dryRun, kind, to, file, noBackup, choices, positional } = splitArgs(args);
@@ -866,12 +1111,11 @@
     if (sub === 'list' && !positional[0] && listsFail) {
       return errOut(listFailMsg);
     }
-    const catalog = [...CATALOG, ...(fx.extraCatalog ?? [])];
-    const visible = [...catalog.filter((e) => !(fx.noWorkers && e.id.startsWith('workers/'))), ...extra];
+    const visible = allEntries().filter((e) => !(fx.noWorkers && e.id.startsWith('workers/')));
     // The pick-multi fixture needs two same-named entries; the default
     // catalog keeps unique names, so the twin only exists under the flag.
     if (pickFlag === 'multi') {
-      visible.push({ id: 'components/legacy/button', usage: 'copy', status: 'experimental', summary: 'Legacy button that shares its name with the react one.', library: { name: 'legacy', extends: null, default: false } });
+      visible.push({ id: 'components/legacy/button', usage: 'copy', status: 'experimental', summary: 'Legacy button that shares its name with the react one.', tags: ['ui', 'forms'], targets: ['react'], library: { name: 'legacy', extends: null, default: false } });
     }
     switch (sub) {
       case 'list': {
@@ -886,7 +1130,7 @@
         const q = (positional[0] ?? '').toLowerCase();
         const rows = visible.filter((e) => {
           if (!kindMatch(e, kind)) return false;
-          return !q || `${e.id} ${e.summary}`.toLowerCase().includes(q);
+          return !q || `${e.id} ${e.summary} ${entryTags(e).join(' ')}`.toLowerCase().includes(q);
         });
         if (!json) return okOut(rows.length ? rows.map(listLine).join('\n') : 'No matching entries.');
         return jsonOut({
@@ -1320,8 +1564,14 @@
     validate_stack: async () => structuredClone(fx.stack),
     // A successful provision pins the path and validates from then on (the
     // no-node scenario keeps its node error: provisioning never fixes node).
-    provision_stack: async () => {
+    provision_stack: async ({ repo, dest } = {}) => {
       const r = structuredClone(fx.provision);
+      if (dest && r.status !== 'manual') {
+        r.path = dest;
+      }
+      if (repo && r.status !== 'manual') {
+        r.message = `cloned ${repo} to ${r.path || '~/stack'}`;
+      }
       if (r.status !== 'manual' && r.path) {
         fx.config.stackPath = r.path;
         fx.stack = fx.node.ok
@@ -1330,6 +1580,19 @@
       }
       return r;
     },
+    init_stack_repo: async ({ destDir } = {}) => {
+      const target = destDir || '/home/dev/stack';
+      fx.config.stackPath = target;
+      if (fx.node.ok) {
+        fx.stack = { ...structuredClone(okStack), path: target, source: 'settings' };
+      }
+      return {
+        status: 'initialized',
+        path: target,
+        message: `initialized stack repository at ${target}`,
+      };
+    },
+    pull_stack: async () => 'Already up to date.',
     stack_cli_status: async () => structuredClone(fx.cli),
     // Linking flips a missing link to linked (or bin-not-on-PATH when the
     // bin dir is off PATH); anything else is reported unchanged, like Rust.
@@ -1385,6 +1648,10 @@
           worktreePath: '/home/dev/.t3/worktrees/folio/feat-ui',
           link: 't3://thread/t3-fixture-1',
           updatedAt: '2026-11-18T00:10:00Z',
+          settled: false,
+          archived: false,
+          pinned: false,
+          pendingRequestCount: 0,
         },
         {
           threadId: 't3-fixture-2',
@@ -1396,6 +1663,10 @@
           worktreePath: null,
           link: 't3://thread/t3-fixture-2',
           updatedAt: '2026-11-18T00:05:00Z',
+          settled: false,
+          archived: false,
+          pinned: true,
+          pendingRequestCount: 0,
         },
       ];
       return {
@@ -1418,19 +1689,23 @@
         status: 'running',
       };
     },
-    t3_start_thread: async ({ title, worktree, branch }) => {
+    t3_start_thread: async ({ title, worktree, branch, provider, model }) => {
       const id = `t3-fixture-${(fx.t3Threads?.length ?? 2) + 1}`;
       const label = title || 'Fixture thread';
       const created = {
         threadId: id,
         title: label,
         status: 'running',
-        provider: 'claude-code',
-        model: 'sonnet-4',
+        provider: provider || 'claude-code',
+        model: model || 'sonnet-4',
         branch: branch || (worktree ? `t3/${id}` : 'main'),
         worktreePath: worktree ? `/home/dev/.t3/worktrees/folio/${id}` : null,
         link: `t3://thread/${id}`,
         updatedAt: new Date().toISOString(),
+        settled: false,
+        archived: false,
+        pinned: false,
+        pendingRequestCount: 0,
       };
       if (fx.t3Threads) fx.t3Threads.unshift(created);
       if (worktree && fx.t3Worktrees) {
@@ -1449,6 +1724,240 @@
         link: created.link,
         status: 'running',
       };
+    },
+    t3_register_project: async ({ projectDir } = {}) => {
+      fx.t3Registered = true;
+      return projectDir || '/home/dev/projects/folio';
+    },
+    t3_open_app: async () => null,
+    marketplace_fetch: async ({ url }) => {
+      if (String(url || '').includes('registry.json')) {
+        return JSON.stringify({
+          name: 'shadcn/ui',
+          homepage: 'https://ui.shadcn.com',
+          items: [
+            { name: 'button', type: 'registry:ui', title: 'Button', description: 'Displays a button.', categories: ['inputs'] },
+            { name: 'dialog', type: 'registry:ui', title: 'Dialog', description: 'A modal dialog.', categories: ['overlays'] },
+          ],
+        });
+      }
+      if (String(url || '').includes('.claude-plugin/marketplace.json')) {
+        return JSON.stringify({
+          plugins: [
+            { name: 'document-skills', description: 'Document authoring tools', skills: ['./skills/pdf', './skills/docx'], category: 'docs' },
+          ],
+        });
+      }
+      return JSON.stringify([{ name: 'webapp-testing', type: 'dir', path: 'skills/webapp-testing' }]);
+    },
+    marketplace_install: async ({ source, to, dryRun }) => ({
+      stdout: JSON.stringify(
+        {
+          command: 'marketplace',
+          action: 'install',
+          dryRun: Boolean(dryRun),
+          id: `skill/${String(source || 'item').split('/').pop()}`,
+          kind: String(source || '').endsWith('.json') ? 'component' : 'skill',
+          name: String(source || 'item').split('/').pop(),
+          path: to || `.agents/skills/${String(source || 'item').split('/').pop()}`,
+          source: String(source || ''),
+          files: ['SKILL.md'],
+          gitignore: 'unchanged',
+        },
+        null,
+        2,
+      ),
+      stderr: '',
+      code: 0,
+      truncated: false,
+    }),
+    auth_status: async () => structuredClone(authState),
+    repo_manage_admins: async () => {
+      if (!authState.canManageSettings) throw 'Forbidden: admin or maintainer role required';
+      throw 'Permissions are managed by GitHub repository settings and branch protection rules.';
+    },
+    repo_curate_entry: async ({ source, kind, name, summary, tags } = {}) => {
+      if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
+      const cleanSource = String(source || '').trim();
+      if (!cleanSource || cleanSource.startsWith('-')) throw 'invalid source';
+      const resolvedKind = kind || (cleanSource.endsWith('.json') ? 'component' : 'skill');
+      const plural = PLURAL_OF[resolvedKind] || 'skills';
+      const resolvedName = (name || cleanSource.split('/').pop() || 'entry').replace(/\.json$/, '');
+      const id = `${plural}/${resolvedName}`;
+      const entry = {
+        id,
+        usage: resolvedKind === 'component' ? 'copy' : 'link',
+        status: 'experimental',
+        summary: summary || `Curated ${resolvedName} from ${cleanSource}.`,
+        tags: Array.isArray(tags) && tags.length ? [...tags] : [...(FALLBACK_TAGS_BY_KIND[resolvedKind] ?? ['agents'])],
+      };
+      const touched = [`${id}/stack.json`, 'catalog.json', ...(resolvedKind === 'component' ? [] : [`${id}/SKILL.md`])];
+      touchRepo(touched);
+      removedIds.delete(id);
+      const idx = extra.findIndex((e) => e.id === id);
+      if (idx >= 0) extra[idx] = entry;
+      else extra.push(entry);
+      return jsonOut({
+        command: 'repo',
+        action: 'curate',
+        id,
+        kind: resolvedKind,
+        name: resolvedName,
+        source: cleanSource,
+        summary: entry.summary,
+        tags: entry.tags,
+        publishMode: authState.publishMode,
+      });
+    },
+    repo_update_entry: async ({ id, summary, tags, status } = {}) => {
+      if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
+      const target = allEntries().find((e) => e.id === id);
+      if (!target) return errOut(`no entry "${id}"`);
+      touchRepo([`${target.id}/stack.json`, 'catalog.json']);
+      if (summary != null && String(summary).trim()) target.summary = String(summary).trim();
+      if (Array.isArray(tags)) target.tags = tags.map((t) => String(t).trim()).filter(Boolean);
+      if (status != null && String(status).trim()) target.status = String(status).trim();
+      return jsonOut({
+        command: 'repo',
+        action: 'update-entry',
+        id: target.id,
+        summary: target.summary,
+        tags: entryTags(target),
+        status: target.status,
+      });
+    },
+    repo_remove_entry: async ({ id } = {}) => {
+      if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
+      const target = allEntries().find((e) => e.id === id);
+      if (!target) return errOut(`no entry "${id}"`);
+      touchRepo([`${target.id}/stack.json`, 'catalog.json', ...(/^(skills|styles)\//.test(target.id) ? [`${target.id}/SKILL.md`] : [])]);
+      removedIds.add(target.id);
+      return jsonOut({
+        command: 'repo',
+        action: 'remove-entry',
+        id: target.id,
+        removed: true,
+      });
+    },
+    repo_diff: async ({ path } = {}) => {
+      const files = path ? [String(path)] : repoChangedFiles();
+      return files
+        .filter((p) => repoBaseline.has(p) && repoBaseline.get(p) !== repoFileText(p))
+        .map((p) => unifiedDiff(p, repoBaseline.get(p), repoFileText(p)))
+        .join('');
+    },
+    repo_sync_status: async () => {
+      const changedFiles = repoChangedFiles();
+      const currentPr = mockOpenPrs.find((p) => p.branch === repoBranch) ?? null;
+      return {
+        branch: repoBranch,
+        defaultBranch: authState.defaultBranch || 'main',
+        dirtyCount: changedFiles.length,
+        changedFiles,
+        ahead: 0,
+        behind: 0,
+        currentPr,
+        openPrs: [...mockOpenPrs],
+      };
+    },
+    repo_publish: async ({ message, body, branch, pr, draft } = {}) => {
+      if (!canContribute()) throw 'Forbidden: read-only access — request write access or enable forking in GitHub repository settings';
+      const filesChanged = repoChangedFiles().length;
+      const requestedBranch = branch != null ? String(branch).trim() : '';
+      if (requestedBranch && (!/^[A-Za-z0-9._/-]+$/.test(requestedBranch) || requestedBranch.startsWith('-') || requestedBranch.includes('..'))) {
+        throw 'invalid branch';
+      }
+      const workflow = authState.recommendedWorkflow;
+      const usePr = Boolean(pr) || workflow === 'pull-request' || workflow === 'fork-pr';
+      const title = (message && String(message).trim()) || 'chore(stack): publish curated updates';
+      if (filesChanged === 0) {
+        return jsonOut({
+          command: 'repo',
+          action: 'publish',
+          nothingToPublish: true,
+          mode: usePr ? 'pr' : 'push',
+          workflow,
+          path: fx.config.stackPath || '/home/dev/escacs/stack',
+          branch: repoBranch,
+          commit: 'a1b2c3d',
+          pushed: false,
+        });
+      }
+      repoBaseline.clear();
+      if (usePr) {
+        const defaultBranch = authState.defaultBranch || 'main';
+        const existing = mockOpenPrs.find((p) => p.branch === repoBranch);
+        if (existing) {
+          return jsonOut({
+            command: 'repo',
+            action: 'publish',
+            nothingToPublish: false,
+            mode: 'pr',
+            workflow,
+            path: fx.config.stackPath || '/home/dev/escacs/stack',
+            branch: repoBranch,
+            commit: 'b2c3d4e',
+            message: title,
+            filesChanged,
+            pushed: true,
+            updatedExistingPr: true,
+            prUrl: existing.url,
+            prNumber: existing.number,
+          });
+        }
+        if (repoBranch === defaultBranch && requestedBranch && requestedBranch !== defaultBranch) {
+          repoBranch = requestedBranch;
+        } else if (repoBranch === defaultBranch) {
+          const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'update';
+          repoBranch = `stack/${authState.login || 'user'}/${slug}`;
+        }
+        const num = nextPrNumber++;
+        const prObj = {
+          number: num,
+          title,
+          url: `https://github.com/${authState.repoSlug || 'escacs/stack'}/pull/${num}`,
+          branch: repoBranch,
+          state: 'OPEN',
+          body: body ? String(body) : '',
+          isDraft: Boolean(draft),
+          reviewDecision: 'REVIEW_REQUIRED',
+          mergeable: 'MERGEABLE',
+          checksState: 'passing',
+        };
+        mockOpenPrs.unshift(prObj);
+        return jsonOut({
+          command: 'repo',
+          action: 'publish',
+          nothingToPublish: false,
+          mode: 'pr',
+          workflow,
+          path: fx.config.stackPath || '/home/dev/escacs/stack',
+          branch: repoBranch,
+          commit: 'b2c3d4e',
+          message: title,
+          filesChanged,
+          pushed: true,
+          updatedExistingPr: false,
+          prUrl: prObj.url,
+          prNumber: prObj.number,
+        });
+      }
+      return jsonOut({
+        command: 'repo',
+        action: 'publish',
+        nothingToPublish: false,
+        mode: 'push',
+        workflow,
+        path: fx.config.stackPath || '/home/dev/escacs/stack',
+        branch: repoBranch,
+        commit: 'b2c3d4e',
+        message: title,
+        filesChanged,
+        pushed: true,
+        updatedExistingPr: false,
+        prUrl: null,
+        prNumber: null,
+      });
     },
   };
 

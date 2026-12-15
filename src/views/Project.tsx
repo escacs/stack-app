@@ -13,7 +13,7 @@
 // <<<<<<< markers, remove keeps edited files, sync only restores missing
 // files, adopt never overwrites.
 import { For, Show, createEffect, createMemo, createSignal, on, onMount, untrack } from 'solid-js';
-import { errText, pickAdoptFolder, projectFolders, stackRun, type StackOut } from '../bridge';
+import { errText, pickAdoptFolder, projectFolders, stackRun, t3OpenApp, t3RegisterProject, type StackOut } from '../bridge';
 import {
   adoptArgs,
   adoptCountText,
@@ -55,7 +55,7 @@ import { Alert } from '../ui';
 import { OverflowMenu } from './Sidebar';
 import { LABEL, hintOf, threadWord, toneOf, wordFor } from '../vocab';
 import { Icon } from '../icons';
-import { t3Info, worktreeLabel } from '../t3';
+import { refreshT3Workspace, t3Info, t3Loading, worktreeLabel } from '../t3';
 import t3Logo from '../assets/t3-code.png';
 import { lockedWorktrees, runSyncAllWorktrees, syncRes, syncing } from '../worktreeSync';
 import { runGuarded, useAction } from '../actions';
@@ -148,6 +148,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const [failed, setFailed] = createSignal<string | null>(null);
   const [logLabel, setLogLabel] = createSignal('');
   const [pending, setPending] = createSignal<string | null>(null);
+  const [t3Busy, setT3Busy] = createSignal(false);
   const [lookalikes, setLookalikes] = createSignal<string[]>([]);
   // Adopt picker: a folder chosen in the native dialog, confined to the
   // project by the shell. The entry is inferred from the folder name; when
@@ -215,6 +216,34 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     return bits.join(' · ');
   };
   const worktrees = () => t3Info()?.worktrees ?? [];
+  async function registerInT3(): Promise<void> {
+    const proj = config()?.project;
+    if (!proj || t3Busy()) return;
+    setT3Busy(true);
+    try {
+      await t3RegisterProject(proj);
+      pushToast({ tone: 'success', title: 'Registered in T3 Code', description: proj });
+      await refreshT3Workspace(proj);
+    } catch (err) {
+      toastFailure('Could not register project in T3 Code', err);
+    } finally {
+      setT3Busy(false);
+    }
+  }
+
+  async function openInT3(): Promise<void> {
+    const proj = config()?.project;
+    if (!proj || t3Busy()) return;
+    setT3Busy(true);
+    try {
+      await t3OpenApp(proj);
+    } catch (err) {
+      toastFailure('Could not open T3 Code', err);
+    } finally {
+      setT3Busy(false);
+    }
+  }
+
   const allMissing = (): number => lock().rows.reduce((n, x) => n + missingOf(x).length, 0);
   // How many rows sit in one state (the summary badges).
   const stateCount = (s: RowState): number => lock().rows.filter((r) => rowState(r) === s).length;
@@ -943,81 +972,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
                 </Button>
               </Show>
             </div>
-            {/* Worktrees: the project-level view of where imports are tracked, with the one
-                action that spans them. The sidebar keeps the switcher; this is the overview. */}
-            <Show when={worktrees().length > 1}>
-              <h2 class="proj-summary__head">Worktrees</h2>
-              <ul class="proj-summary__list wtlist" aria-label="Worktrees">
-                <For each={worktrees()}>
-                  {(w) => {
-                    const word = () => wordFor(w.hasLock ? 'Tracked' : 'No lock');
-                    return (
-                      <li class="proj-summary__row">
-                        <Icon name="branch" size={14} />
-                        <span class="proj-summary__name">{w.branch ?? (w.detached ? 'detached' : worktreeLabel(w))}</span>
-                        <Show when={w.isCurrent}>
-                          <span class="dimtxt">{LABEL.importingHere}</span>
-                        </Show>
-                        <span class="chip proj-summary__state" data-tone={toneOf(word())} title={hintOf(word())}>{word()}</span>
-                      </li>
-                    );
-                  }}
-                </For>
-              </ul>
-              <Show when={lockedWorktrees() > 0}>
-                <div class="proj-summary__actions">
-                  <Button
-                    disabled={syncing()}
-                    title="Run the same update in every worktree that holds a lock entry"
-                    onClick={() => void runSyncAllWorktrees()}
-                  >
-                    {syncing() ? 'Updating…' : LABEL.updateAllWorktrees}
-                  </Button>
-                  <Show when={syncRes()}>
-                    {(r) => (
-                      <span class="dimtxt" role="status" title={r().rows.map((x) => `${nameOf(x.label)}: ${x.status === 'error' ? oneSentence(humanizeCliError(x.detail)) : x.detail}`).join('\n')}>
-                        Updated {r().synced}
-                        {r().skipped ? ` · ${r().skipped} not set up` : ''}
-                        {r().failed ? ` · ${r().failed} failed` : ''}
-                      </span>
-                    )}
-                  </Show>
-                </div>
-              </Show>
-            </Show>
-            {/* T3 Code threads for this project: a compact list next to the worktrees; a row opens its thread in T3 Code. */}
-            <Show when={t3Info()?.t3Available}>
-              <h2 class="proj-summary__head">
-                <img class="navgroup__logo" src={t3Logo} alt="" width="14" height="14" aria-hidden="true" />
-                T3 threads
-              </h2>
-              <Show
-                when={(t3Info()?.threads ?? []).length}
-                fallback={<p class="dimtxt">{t3Info()?.registered ? 'No threads for this project yet.' : 'Add this project in T3 Code to list its threads.'}</p>}
-              >
-                <ul class="proj-summary__list wtlist" aria-label="T3 threads">
-                  <For each={t3Info()?.threads ?? []}>
-                    {(t) => {
-                      const word = () => threadWord(t.status);
-                      const tip = () => [t.branch ?? (t.worktreePath ? 'worktree' : 'main'), t.model, t.provider].filter(Boolean).join(' · ');
-                      return (
-                        <li class="proj-summary__row">
-                          <Icon name="terminal" size={14} />
-                          <Show when={t.link} fallback={<span class="proj-summary__name" title={tip()}>{t.title}</span>}>
-                            {(l) => (
-                              <a class="proj-summary__name" href={l()} target="_blank" rel="noopener noreferrer" title={`${tip()} · opens the thread in T3 Code`}>
-                                {t.title}
-                              </a>
-                            )}
-                          </Show>
-                          <span class="chip proj-summary__state" data-tone={toneOf(word())}>{word()}</span>
-                        </li>
-                      );
-                    }}
-                  </For>
-                </ul>
-              </Show>
-            </Show>
           </section>
         </Show>
         <>
@@ -1043,8 +997,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             >
               <p class="firstrun__text">
                 The <b>stack</b> is a shared catalog of skills, styles and components. Importing an entry copies its files into this
-                project. Your <b>worker</b> is the profile whose skills and style come along. <code class="mono">stack.toml</code> is the
-                small file in this project that remembers what you imported and from where.
+                project. <code class="mono">stack.toml</code> is the small file in this project that remembers what you imported and from where.
               </p>
             </Show>
             <p class="firstrun__cta">Already have skills in this repo?</p>
@@ -1069,6 +1022,149 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
                 </Button>
               </Show>
             </div>
+          </section>
+        </Show>
+        {/* Worktrees & T3 Code threads: shown for both populated and empty projects. */}
+        <Show when={worktrees().length > 1 || t3Info()?.t3Available || (t3Info()?.t3Version != null && !!t3Info()?.t3Error)}>
+          <section class="proj-summary proj-workspace" aria-label="Workspace and T3 Code">
+            <Show when={worktrees().length > 1}>
+              <div class="proj-summary__head-row">
+                <h2 class="proj-summary__head">Worktrees</h2>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={t3Loading()}
+                  title="Refresh git worktrees and T3 threads"
+                  onClick={() => void refreshT3Workspace(config()?.project ?? null)}
+                >
+                  <Icon name="refresh" size={13} /> {t3Loading() ? 'Refreshing…' : 'Refresh'}
+                </Button>
+              </div>
+              <ul class="proj-summary__list wtlist" aria-label="Worktrees">
+                <For each={worktrees()}>
+                  {(w) => {
+                    const word = () => wordFor(w.hasLock ? 'Tracked' : 'No lock');
+                    return (
+                      <li class="proj-summary__row">
+                        <Icon name="branch" size={14} />
+                        <span class="proj-summary__name">{w.branch ?? (w.detached ? 'detached' : worktreeLabel(w))}</span>
+                        <Show when={w.isCurrent}>
+                          <span class="dimtxt">{LABEL.importingHere}</span>
+                        </Show>
+                        <span class="chip proj-summary__state" data-tone={toneOf(word())} title={hintOf(word())}>{word()}</span>
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+              <Show when={lockedWorktrees() > 0}>
+                <div class="proj-summary__actions">
+                  <Button
+                    disabled={syncing()}
+                    title="Sync missing imports across every worktree that holds a lock entry"
+                    onClick={() => void runSyncAllWorktrees()}
+                  >
+                    {syncing() ? 'Syncing…' : 'Sync all worktrees'}
+                  </Button>
+                  <Show when={syncRes()}>
+                    {(r) => (
+                      <span class="dimtxt" role="status" title={r().rows.map((x) => `${nameOf(x.label)}: ${x.status === 'error' ? oneSentence(humanizeCliError(x.detail)) : x.detail}`).join('\n')}>
+                        Synced {r().synced}
+                        {r().skipped ? ` · ${r().skipped} not set up` : ''}
+                        {r().failed ? ` · ${r().failed} failed` : ''}
+                      </span>
+                    )}
+                  </Show>
+                </div>
+              </Show>
+            </Show>
+            <Show
+              when={t3Info()?.t3Available}
+              fallback={
+                <Show when={t3Info()?.t3Version != null ? t3Info()?.t3Error : null}>
+                  {(errMsg) => (
+                    <Alert
+                      tone="neutral"
+                      icon="info"
+                      role="status"
+                      actions={
+                        <Button size="sm" variant="ghost" disabled={t3Loading()} onClick={() => void refreshT3Workspace(config()?.project ?? null)}>
+                          Retry
+                        </Button>
+                      }
+                    >
+                      <span class="sa-alert__title">T3 Code unavailable</span>
+                      <span class="sa-alert__description">{errMsg()}</span>
+                    </Alert>
+                  )}
+                </Show>
+              }
+            >
+              <div class="proj-summary__head-row">
+                <h2 class="proj-summary__head">
+                  <img class="navgroup__logo" src={t3Logo} alt="" width="14" height="14" aria-hidden="true" />
+                  T3 threads
+                </h2>
+                <div class="proj-summary__head-actions">
+                  <Show
+                    when={t3Info()?.registered}
+                    fallback={
+                      <Button size="sm" variant="obsidian" disabled={t3Busy()} onClick={() => void registerInT3()}>
+                        {t3Busy() ? 'Registering…' : 'Register in T3 Code'}
+                      </Button>
+                    }
+                  >
+                    <Button size="sm" variant="ghost" disabled={t3Busy()} onClick={() => void openInT3()}>
+                      Open in T3 Code <Icon name="arrowUpRight" size={13} />
+                    </Button>
+                  </Show>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={t3Loading()}
+                    title="Refresh T3 threads and worktrees"
+                    onClick={() => void refreshT3Workspace(config()?.project ?? null)}
+                  >
+                    <Icon name="refresh" size={13} /> {t3Loading() ? 'Refreshing…' : 'Refresh'}
+                  </Button>
+                </div>
+              </div>
+              <Show
+                when={(t3Info()?.threads ?? []).length}
+                fallback={
+                  <p class="dimtxt">
+                    {t3Info()?.registered
+                      ? 'No threads for this project yet.'
+                      : 'This project is not registered in T3 Code yet. Register it above to list and inject into its threads.'}
+                  </p>
+                }
+              >
+                <ul class="proj-summary__list wtlist" aria-label="T3 threads">
+                  <For each={t3Info()?.threads ?? []}>
+                    {(t) => {
+                      const word = () => threadWord(t.status);
+                      const tip = () => [t.branch ?? (t.worktreePath ? 'worktree' : 'main'), t.model, t.provider].filter(Boolean).join(' · ');
+                      return (
+                        <li class="proj-summary__row">
+                          <Icon name="terminal" size={14} />
+                          <Show when={t.link} fallback={<span class="proj-summary__name" title={tip()}>{t.title}</span>}>
+                            {(l) => (
+                              <a class="proj-summary__name" href={l()} target="_blank" rel="noopener noreferrer" title={`${tip()} · opens the thread in T3 Code`}>
+                                {t.title}
+                              </a>
+                            )}
+                          </Show>
+                          <Show when={t.pendingRequestCount && t.pendingRequestCount > 0}>
+                            <span class="chip" data-tone="warning">{t.pendingRequestCount} pending</span>
+                          </Show>
+                          <span class="chip proj-summary__state" data-tone={toneOf(word())}>{word()}</span>
+                        </li>
+                      );
+                    }}
+                  </For>
+                </ul>
+              </Show>
+            </Show>
           </section>
         </Show>
         {/*
@@ -1244,6 +1340,12 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             when={lookalikes().length}
             fallback={<CliErr text={failed() as string} />}
           >
+            <Alert tone="warning" icon="alert" role="alert">
+              <span class="sa-alert__title">Files already exist with different content</span>
+              <span class="sa-alert__description">
+                Move or reconcile these files before importing or adopting: {lookalikes().join(', ')}
+              </span>
+            </Alert>
             <CliErr text={failed() as string} />
           </Show>
         </Show>
