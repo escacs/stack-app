@@ -247,8 +247,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const index = createMemo<CatalogIndex>(() => buildIndex(entries()));
   /** The entry whose detail is open: the one the route names. */
   const openEntry = createMemo((): JsonEntry | null => (routeSel().entryId && !routeSel().missing ? (index().byId.get(routeSel().entryId as string) ?? null) : null));
-  /** Desktop side-by-side split inspector is always on for standard catalog lists. */
-  const splitMode = createMemo(() => !narrow() && !specialMode() && !routeSel().missing && entries().length > 0);
   /**
    * The kind the list is scoped to. Opening an entry keeps the scope the list
    * had (All stays All); a deep link to an entry scopes to its kind.
@@ -315,8 +313,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const openImport = createMemo(() => folderImport(visible(), isImported));
   /** What the single-entry actions (palette, `i`) act on: the open entry, else the cursor row. */
   const targetEntry = (): JsonEntry | null => openEntry() ?? cursorEntry();
-  /** What the right inspector pane displays: explicit route entry, else live cursor entry on desktop split mode. */
-  const inspectedEntry = createMemo((): JsonEntry | null => openEntry() ?? (splitMode() ? cursorEntry() : null));
+  /** What the detail view displays: only the explicitly opened route entry. */
+  const inspectedEntry = openEntry;
   const routeFile = (): string | null => {
     const r = route();
     return r.kind === 'entry' && r.id === openEntry()?.id ? r.file : null;
@@ -620,8 +618,20 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     setCurId(key);
     focusList();
   };
-  const onRowPick = (e: JsonEntry, ev: MouseEvent): void => pickRow(e.id, ev);
-  const onFolderPick = (f: Folder, ev: MouseEvent): void => pickRow(folderKey(f.name), ev);
+  const onRowPick = (e: JsonEntry, ev: MouseEvent): void => {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !batchSelected()) {
+      openDetail(e);
+      return;
+    }
+    pickRow(e.id, ev);
+  };
+  const onFolderPick = (f: Folder, ev: MouseEvent): void => {
+    if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !batchSelected()) {
+      openFolder(f);
+      return;
+    }
+    pickRow(folderKey(f.name), ev);
+  };
   const selectionText = (): string => selectionLabel(selected().size, folderMode() ? foldersTouched(folderRows(), selected()) : 0);
 
   // ------------------------------------------------------------------ folders
@@ -1042,11 +1052,18 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         selectAllNotImported();
         return;
       }
-      // Alt+Left goes up one folder, like Back in a file explorer.
-      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowLeft' && t !== inputEl && canGoUp()) {
-        ev.preventDefault();
-        upOne();
-        return;
+      // Alt+Left closes the open detail or goes up one folder, like Back in a file explorer.
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key === 'ArrowLeft' && t !== inputEl) {
+        if (openEntry()) {
+          ev.preventDefault();
+          closeDetail();
+          return;
+        }
+        if (canGoUp()) {
+          ev.preventDefault();
+          upOne();
+          return;
+        }
       }
       if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.isComposing) return;
       switch (ev.key) {
@@ -1348,7 +1365,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       class="browse"
       data-narrow={narrow() ? '' : undefined}
       data-open={openEntry() ? '' : undefined}
-      data-split={splitMode() ? '' : undefined}
     >
       <p class="visually-hidden" role="status" aria-live="polite">{announce()}</p>
       <p class="visually-hidden" role="status" aria-live="polite">{rs()?.phase === 'done' ? (rs() as { line: string }).line : ''}</p>
@@ -1575,20 +1591,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           </Switch>
         </Show>
       </div>
-      <Show
-        when={inspectedEntry()}
-        fallback={
-          <Show when={splitMode()}>
-            <section id="entry-preview" class="epv epv--empty" aria-label="Entry details">
-              <div class="epv__empty-inner">
-                <p class="dimtxt">
-                  {folderMode() ? 'Open a library folder to inspect its components.' : 'Select an entry to preview.'}
-                </p>
-              </div>
-            </section>
-          </Show>
-        }
-      >
+      <Show when={inspectedEntry()}>
         {(ie) => (
           <EntryPreview
             scenario={props.scenario}
@@ -1601,7 +1604,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             fileHref={fileHref}
             busy={importBusy()}
             narrow={narrow()}
-            split={splitMode()}
             onBack={closeDetail}
             onClose={closeDetail}
             onPlan={(e) => openPlan(e)}
@@ -1609,7 +1611,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             onTagClick={(tag) => {
               setQ(tag);
               if (inputEl) inputEl.value = tag;
-              if (narrow()) closeDetail();
+              closeDetail();
             }}
             entryPlan={single()?.id === ie().id ? entryPlanNode() : null}
           />

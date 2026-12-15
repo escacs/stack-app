@@ -1,7 +1,7 @@
 // Stack Repository Management (`#/repo`, `#/repo/catalog`, `#/repo/marketplaces`, `#/repo/access`):
 // Workspace for curating catalog entries, pulling external marketplace items into the
 // stack repo, and inspecting GitHub-native repository permissions & merge policy.
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   errText,
   pullStack,
@@ -136,7 +136,29 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
     return catalogEntries().find((e) => e.id === id) ?? null;
   });
 
-  function selectEntry(e: JsonEntry): void {
+  const isDirty = createMemo(() => {
+    const e = selectedEntry();
+    if (!e || !props.canContribute) return false;
+    return (
+      summaryDraft().trim() !== (e.summary ?? '').trim() ||
+      tagsDraft().trim() !== visibleTags(e.tags, e).join(', ').trim() ||
+      statusDraft() !== (e.status || 'active')
+    );
+  });
+
+  async function confirmDiscardIfDirty(): Promise<boolean> {
+    if (!isDirty()) return true;
+    return confirmDialog({
+      title: 'Discard unsaved changes?',
+      description: 'Your edits to this catalog entry have not been saved yet.',
+      confirmLabel: 'Discard',
+      tone: 'destructive',
+    });
+  }
+
+  async function selectEntry(e: JsonEntry): Promise<void> {
+    if (selectedId() === e.id) return;
+    if (!(await confirmDiscardIfDirty())) return;
     setSelectedId(e.id);
     setSummaryDraft(e.summary ?? '');
     setTagsDraft(visibleTags(e.tags, e).join(', '));
@@ -144,14 +166,22 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
     setOpErr(null);
   }
 
-  // Auto-select the first visible entry so the right editor pane is immediately populated.
-  createEffect(() => {
-    const list = filtered();
-    if (!list.length) return;
-    const cur = selectedId();
-    if (!cur || !list.some((e) => e.id === cur)) {
-      selectEntry(list[0]);
-    }
+  async function closeDrawer(): Promise<void> {
+    if (!selectedId() || saving() || removing()) return;
+    if (!(await confirmDiscardIfDirty())) return;
+    setSelectedId(null);
+    setOpErr(null);
+  }
+
+  onMount(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && selectedId() && !saving() && !removing()) {
+        ev.preventDefault();
+        void closeDrawer();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
   });
 
   async function runPull(): Promise<void> {
@@ -256,66 +286,74 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
 
       <Show when={opErr()}>{(m) => <CliErr text={m()} />}</Show>
 
-      <div class="repo-catalog__split">
-        <div class="repo-catalog__list" role="listbox" aria-label="Stack catalog entries">
-          <Show
-            when={filtered().length > 0}
-            fallback={<p class="dimtxt repo-catalog__empty">No catalog entries match.</p>}
-          >
-            <For each={filtered()}>
-              {(e) => {
-                const active = () => selectedId() === e.id;
-                const tags = () => visibleTags(e.tags, e);
-                return (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={active()}
-                    class="repo-entry-row"
-                    data-selected={active() ? '' : undefined}
-                    onClick={() => selectEntry(e)}
-                  >
-                    <div class="repo-entry-row__top">
-                      <span class="repo-entry-row__name">{e.name ?? e.id}</span>
-                      <span class="repo-entry-row__meta">{e.kind}</span>
-                      <Show when={e.status && e.status !== 'active' && e.status !== 'stable'}>
-                        <span class="repo-entry-row__status" data-status={e.status}>
-                          · {e.status}
-                        </span>
-                      </Show>
+      <div class="repo-catalog__list" role="listbox" aria-label="Stack catalog entries">
+        <Show
+          when={filtered().length > 0}
+          fallback={<p class="dimtxt repo-catalog__empty">No catalog entries match.</p>}
+        >
+          <For each={filtered()}>
+            {(e) => {
+              const active = () => selectedId() === e.id;
+              const tags = () => visibleTags(e.tags, e);
+              return (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active()}
+                  class="repo-entry-row"
+                  data-selected={active() ? '' : undefined}
+                  onClick={() => void selectEntry(e)}
+                >
+                  <div class="repo-entry-row__top">
+                    <span class="repo-entry-row__name">{e.name ?? e.id}</span>
+                    <span class="repo-entry-row__meta">{e.kind}</span>
+                    <Show when={e.status && e.status !== 'active' && e.status !== 'stable'}>
+                      <span class="repo-entry-row__status" data-status={e.status}>
+                        · {e.status}
+                      </span>
+                    </Show>
+                  </div>
+                  <Show when={e.summary}>
+                    <span class="repo-entry-row__summary">{e.summary}</span>
+                  </Show>
+                  <Show when={tags().length > 0}>
+                    <div class="repo-entry-row__tags">
+                      <For each={tags().slice(0, 4)}>{(t) => <span class="repo-tag-chip">{t}</span>}</For>
                     </div>
-                    <Show when={e.summary}>
-                      <span class="repo-entry-row__summary">{e.summary}</span>
-                    </Show>
-                    <Show when={tags().length > 0}>
-                      <div class="repo-entry-row__tags">
-                        <For each={tags().slice(0, 4)}>{(t) => <span class="repo-tag-chip">{t}</span>}</For>
-                      </div>
-                    </Show>
-                  </button>
-                );
-              }}
-            </For>
-          </Show>
-        </div>
+                  </Show>
+                </button>
+              );
+            }}
+          </For>
+        </Show>
+      </div>
 
-        <div class="repo-catalog__editor">
-          <Show
-            when={selectedEntry()}
-            fallback={
-              <div class="repo-catalog__placeholder">
-                <p class="dimtxt">Select a catalog entry to inspect or edit its metadata.</p>
-              </div>
-            }
-          >
-            {(entry) => (
+      <Show when={selectedEntry()}>
+        {(entry) => (
+          <div class="repo-drawer-backdrop" onClick={() => void closeDrawer()}>
+            <aside
+              class="repo-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Edit ${entry().name ?? entry().id}`}
+              onClick={(ev) => ev.stopPropagation()}
+            >
               <form class="repo-editor-form" onSubmit={(ev) => void saveEntry(ev)}>
                 <div class="repo-editor-form__head">
                   <div>
                     <h2 class="repo-editor-form__title">{entry().name ?? entry().id}</h2>
-                    <span class="mono dimtxt">{entry().id}</span>
+                    <span class="mono dimtxt">{entry().id} · {entry().kind}</span>
                   </div>
-                  <span class="dimtxt">{entry().kind}</span>
+                  <button
+                    type="button"
+                    class="repo-drawer__close"
+                    title="Close editor (Esc)"
+                    aria-label="Close editor"
+                    disabled={saving() || removing()}
+                    onClick={() => void closeDrawer()}
+                  >
+                    <Icon name="x" size={15} />
+                  </button>
                 </div>
 
                 <label class="repo-field">
@@ -370,10 +408,10 @@ function RepoCatalogTab(props: { canContribute: boolean; workflow: RepoWorkflow 
                   </div>
                 </Show>
               </form>
-            )}
-          </Show>
-        </div>
-      </div>
+            </aside>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

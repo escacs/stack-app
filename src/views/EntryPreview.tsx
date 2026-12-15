@@ -76,11 +76,9 @@ export function EntryPreview(props: {
   /** Another operation is running. */
   busy: boolean;
   narrow: boolean;
-  /** Desktop split-pane mode: inspector stays mounted alongside the list. */
-  split?: boolean;
-  /** Narrow: the detail fills the sheet and this returns to the list. */
+  /** Returns to the full-width list. */
   onBack: () => void;
-  /** Close the detail (the list goes full width again). */
+  /** Close the detail (returns to the list). */
   onClose: () => void;
   onPlan: (e: JsonEntry) => void;
   onImported: () => void;
@@ -219,22 +217,10 @@ export function EntryPreview(props: {
   return (
     <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details">
       <div class="epv__scroll">
-        <Show
-          when={props.narrow}
-          fallback={
-            <Show when={!props.split}>
-              <div class="epv__bar">
-                <Button size="sm" variant="ghost" class="epv__close" title="Close the details (Esc)" onClick={() => props.onClose()}>
-                  <Icon name="x" size={14} /> Close
-                </Button>
-              </div>
-            </Show>
-          }
-        >
-          <button type="button" class="epv__back" onClick={() => props.onBack()}>
+        <div class="epv__inner">
+          <button type="button" class="epv__back" title="Back to list (Esc)" onClick={() => props.onBack()}>
             <Icon name="chevronDown" size={14} class="epv__back-icon" /> Back to list
           </button>
-        </Show>
         <Show when={e()}>
           <Show when={true}>
             <Show when={error()}>{(msg) => <CliErr text={msg()} />}</Show>
@@ -402,39 +388,44 @@ export function EntryPreview(props: {
                           </div>
                         </Show>
                         <p class="epv__filemeta">{fileCountLabel(d().files.length)} · {fmtBytes(size)}<Show when={d().usage}> · {d().usage}</Show></p>
-                        <h2>Files</h2>
-                        <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
-                          <FileTree
-                            files={d().files}
-                            name={e()?.name ?? id()}
-                            cur={bodyPath()}
-                            sel={-1}
-                            selBase={0}
-                            fileHref={(p) => props.fileHref(id(), p)}
-                            fmtSize={fmtBytes}
-                          />
-                        </Show>
-                        <Show
-                          when={fileMissing()}
-                          fallback={
-                            <Show when={bodyPath()}>
-                              {(p) => (
-                                <>
-                                  <h2>{p()}</h2>
-                                  <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
-                                  <Show when={fileBody()}>{(b) => fileView(b())}</Show>
-                                </>
+                        <div class="epv__files-split">
+                          <aside class="epv__files-tree" aria-label="Entry files">
+                            <Show when={d().files.length} fallback={<Empty>No files.</Empty>}>
+                              <FileTree
+                                files={d().files}
+                                name={e()?.name ?? id()}
+                                cur={bodyPath()}
+                                sel={-1}
+                                selBase={0}
+                                fileHref={(p) => props.fileHref(id(), p)}
+                                fmtSize={fmtBytes}
+                              />
+                            </Show>
+                          </aside>
+                          <div class="epv__files-body">
+                            <Show
+                              when={fileMissing()}
+                              fallback={
+                                <Show when={bodyPath()}>
+                                  {(p) => (
+                                    <>
+                                      <p class="doc-preview__file">{p()}</p>
+                                      <Show when={fileNote()}>{(msg) => <CliErr text={msg()} />}</Show>
+                                      <Show when={fileBody()}>{(b) => fileView(b())}</Show>
+                                    </>
+                                  )}
+                                </Show>
+                              }
+                            >
+                              {(f) => (
+                                <Alert tone="info">
+                                  <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list, or{' '}
+                                  <a href={props.entryHref(id())}>open the overview</a>.
+                                </Alert>
                               )}
                             </Show>
-                          }
-                        >
-                          {(f) => (
-                            <Alert tone="info">
-                              <b>{f()}</b> is not a file in {e()?.name ?? id()}. Pick one from the list above, or{' '}
-                              <a href={props.entryHref(id())}>open the overview</a>.
-                            </Alert>
-                          )}
-                        </Show>
+                          </div>
+                        </div>
                       </Show>
                     </Show>
                   </>
@@ -443,6 +434,7 @@ export function EntryPreview(props: {
             </Show>
           </Show>
         </Show>
+        </div>
       </div>
       {/* The T3 tray needs an importable entry: one that is in the stack. */}
       <Show when={e() && doc()?.committed}>
