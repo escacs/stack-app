@@ -71,7 +71,12 @@
       store.set('stack-install', tab.id);
     });
     var saved = store.get('stack-install');
-    var savedTab = saved && document.getElementById(saved);
+    var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+    var os = /mac/i.test(ua) ? 'macOS' : (/win/i.test(ua) ? 'Windows' : (/linux|x11/i.test(ua) ? 'Linux' : ''));
+    if (os) {
+      document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = 'Download for ' + os; });
+    }
+    var savedTab = (saved && document.getElementById(saved)) || (!saved && os === 'Windows' && document.getElementById('tab-ps'));
     if (savedTab && it.tabs.indexOf(savedTab) > -1) it.select(savedTab, false);
   }
 
@@ -105,14 +110,12 @@
 
   /* ---------- Screenshot stage ---------- */
   var stageTabs = document.querySelector('.stage__tabs');
-  var stageDesc = document.getElementById('stage-desc');
   if (stageTabs) {
     var st = tablist(stageTabs, function (tab) {
       st && st.tabs.forEach(function (t) {
         var panel = document.getElementById(t.getAttribute('aria-controls'));
         panel.classList.toggle('is-active', t === tab);
       });
-      stageDesc.textContent = tab.getAttribute('data-desc');
     });
     // Warm the next screenshots once the page is idle so tab switches are instant.
     var warm = function () {

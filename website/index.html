@@ -160,13 +160,14 @@
 
         <div class="hero__actions" data-rise style="--d:400ms">
           <div class="btn-row">
-            <a class="btn btn--primary" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Download for Linux</a>
+            <a class="btn btn--primary" data-os-download href="https://github.com/escacs/stack-app/releases/latest">Download desktop app</a>
             <a class="link-arrow" href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Read the CLI docs <span class="arrow" aria-hidden="true">↗</span></a>
           </div>
 
           <div class="install" id="install" role="group" aria-label="Install the Stack CLI">
             <div class="install__tabs" role="tablist" aria-label="Install method">
               <button role="tab" type="button" id="tab-curl" aria-selected="true" aria-controls="install-cmd" data-cmd="curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh">curl</button>
+              <button role="tab" type="button" id="tab-ps" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex">PowerShell</button>
               <button role="tab" type="button" id="tab-npm" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npm install -g @escacs/stack-cli">npm</button>
               <button role="tab" type="button" id="tab-npx" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npx @escacs/stack-cli list">npx</button>
               <button role="tab" type="button" id="tab-brew" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="brew install --formula https://raw.githubusercontent.com/escacs/stack-app/main/Formula/stack-cli.rb">brew</button>
@@ -177,7 +178,7 @@
             </div>
             <span class="sr-only" id="copy-status" aria-live="polite"></span>
           </div>
-          <p class="hero__micro">Desktop app for Linux (AppImage, deb, rpm). CLI <a href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0"><code>0.1.0</code></a> runs anywhere with Node.js 22+. Free and MIT licensed.</p>
+          <p class="hero__micro">Desktop app for macOS, Windows &amp; Linux. CLI <a href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0"><code>0.1.0</code></a> runs anywhere with Node.js 22+. Free and MIT licensed.</p>
         </div>
       </div>
 
@@ -185,12 +186,11 @@
         <div class="stage">
           <div class="stage__bar">
             <div class="stage__tabs" role="tablist" aria-label="Desktop app screens">
-              <button role="tab" type="button" id="st-home" aria-selected="true" aria-controls="sp-home" data-desc="Home: your projects, the connected stack repository and your GitHub identity and role.">Home</button>
-              <button role="tab" type="button" id="st-browse" aria-selected="false" tabindex="-1" aria-controls="sp-browse" data-desc="Catalog: skills, styles, components and templates with search, filters and a live preview.">Catalog</button>
-              <button role="tab" type="button" id="st-detail" aria-selected="false" tabindex="-1" aria-controls="sp-detail" data-desc="Entry detail: file tabs and a docked properties panel that saves as you edit.">Entry detail</button>
-              <button role="tab" type="button" id="st-changes" aria-selected="false" tabindex="-1" aria-controls="sp-changes" data-desc="Changes and PRs: a unified diff of your catalog edits and a branch and pull request composer.">Changes &amp; PRs</button>
+              <button role="tab" type="button" id="st-home" aria-selected="true" aria-controls="sp-home">Home</button>
+              <button role="tab" type="button" id="st-browse" aria-selected="false" tabindex="-1" aria-controls="sp-browse">Catalog</button>
+              <button role="tab" type="button" id="st-detail" aria-selected="false" tabindex="-1" aria-controls="sp-detail">Entry detail</button>
+              <button role="tab" type="button" id="st-changes" aria-selected="false" tabindex="-1" aria-controls="sp-changes">Changes &amp; PRs</button>
             </div>
-            <p class="stage__desc" id="stage-desc">Home: your projects, the connected stack repository and your GitHub identity and role.</p>
           </div>
           <div class="stage__frame">
             <div class="stage__panel is-active" role="tabpanel" id="sp-home" aria-labelledby="st-home">
@@ -429,7 +429,7 @@
         <h2 id="closer-h">Stop copying skills between agent folders.</h2>
         <p>Put them in one repo and let Stack install them everywhere. Download the desktop app, or install the CLI in one command.</p>
         <div class="btn-row btn-row--center">
-          <a class="btn btn--primary" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Download for Linux</a>
+          <a class="btn btn--primary" data-os-download href="https://github.com/escacs/stack-app/releases/latest">Download desktop app</a>
           <a class="btn btn--ghost" href="#install" data-focus-install>Install the CLI</a>
         </div>
       </div>

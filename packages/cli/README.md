@@ -15,12 +15,13 @@ Standalone, zero-dependency pure Node.js CLI for managing reusable skills, compo
 | yarn (v1) | `yarn global add @escacs/stack-cli` | `stack`, `stack-cli` |
 | bun | `bun add -g @escacs/stack-cli` | `stack`, `stack-cli` |
 | bunx (no install) | `bunx @escacs/stack-cli list` | none |
-| curl \| sh | `curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh \| sh` | `stack-cli`, plus `stack` if free |
-| Homebrew | `brew install --formula ./Formula/stack-cli.rb` (from a stack-app checkout) | `stack-cli` |
+| curl \| sh (macOS / Linux) | `curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh \| sh` | `stack-cli`, plus `stack` if free |
+| PowerShell (Windows) | `irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 \| iex` | `stack-cli`, plus `stack` if free |
+| Homebrew (macOS / Linux) | `brew install --formula ./Formula/stack-cli.rb` (from a stack-app checkout) | `stack-cli` |
 
 All channels need Node.js 22 or newer; `stack` exits with an error on older versions.
 
-`install.sh` checks Node, downloads the release tarball from GitHub Releases, verifies its SHA-256, installs into `${STACK_INSTALL_DIR:-~/.local/share/stack-cli}`, and links `~/.local/bin/stack-cli`. It links `~/.local/bin/stack` only when no other `stack` (such as Haskell Stack) is already there or on `PATH`. If the release asset is missing it falls back to `npm install -g`.
+`install.sh` (macOS/Linux) and `install.ps1` (Windows) check Node, download the release tarball from GitHub Releases, verify its SHA-256, install into `~/.local/share/stack-cli` (or `%LOCALAPPDATA%\stack-cli` on Windows), and link `stack-cli`. They link `stack` only when no other `stack` (such as Haskell Stack) is already on `PATH`. If the release asset is missing they fall back to `npm install -g`.
 
 If Haskell's `stack` is already on your `PATH`, use `stack-cli`; every command works the same.
 

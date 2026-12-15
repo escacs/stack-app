@@ -1,6 +1,6 @@
 # Stack
 
-> Stack is a shared catalog for AI agent skills, UI components, styles and templates. It keeps them in one Git repository and ships two clients: a native desktop app for Linux (v0.3.0) and a zero-dependency Node.js CLI, @escacs/stack-cli (0.1.0).
+> Stack is a shared catalog for AI agent skills, UI components, styles and templates. It keeps them in one Git repository and ships two clients: a native desktop app for macOS, Windows and Linux (v0.3.0) and a zero-dependency Node.js CLI, @escacs/stack-cli (0.1.0).
 
 Stack is free and MIT licensed. The CLI needs Node.js 22 or newer and every command accepts `--json` for structured output, so agents can call `stack list --json`, `stack import <id>`, `stack repo curate`, `stack repo publish` and `stack t3 inject` directly. `stack skill install` copies the Stack SKILL.md into seven agent harnesses it detects: Claude Code, Codex, Cursor, OpenCode, Antigravity, Windsurf and Universal Agents. Catalog edits are published by direct push, pull request, fork pull request or not at all, based on the user's GitHub role, branch protection and repository rulesets. Skills can be imported from Claude Skill Marketplaces (`.claude-plugin/marketplace.json`) and components from shadcn/ui registries (`registry.json`), with provenance recorded in `stack.toml`.
 

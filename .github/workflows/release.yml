@@ -2,9 +2,9 @@ name: release
 
 # Cut a release by bumping `version` in package.json, src-tauri/tauri.conf.json
 # and src-tauri/Cargo.toml to the same number, then pushing a matching tag:
-#   git tag v0.2.0 && git push origin v0.2.0
+#   git tag v0.3.0 && git push origin v0.3.0
 # A nightly is the same with a `+nightly.N` version on top of the last stable
-# one (v0.2.0+nightly.1; RPM versions cannot contain `-`, so not 0.2.1-nightly.1).
+# one (v0.3.0+nightly.1; RPM versions cannot contain `-`, so not 0.3.1-nightly.1).
 # It is published as a GitHub pre-release, so `releases/latest` (what every
 # install polls) keeps pointing at the last stable release.
 # See docs/UPDATES.md. Needs the TAURI_SIGNING_PRIVATE_KEY repo secret.
@@ -17,19 +17,15 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    # Linux only, on the oldest supported runner image so the bundles keep
-    # working on older glibc (same reason distro builds lag the toolchain).
-    # Do NOT bump this to a newer ubuntu without a portability review:
-    # the glibc here is the minimum the bundles will run on.
+  verify:
+    # Typecheck + UI/CLI/Rust tests before anything is built or signed:
+    # a red tree must never become the "latest" release every install polls.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # The updater compares the tag against the baked-in version, so a
-      # mismatch ships a release no install will ever pick up. Fail fast.
       - name: check tag matches versions
         run: |
           python3 - <<'EOF'
@@ -46,29 +42,60 @@ jobs:
           print(f'versions match {tag}')
           EOF
       - run: npm ci
-      # Pinned: this job holds TAURI_SIGNING_PRIVATE_KEY, so its third-party
-      # steps must not move under us. Refresh with:
-      #   gh api repos/dtolnay/rust-toolchain/commits/stable --jq .sha
+      # Pinned: refresh with `gh api repos/dtolnay/rust-toolchain/commits/stable --jq .sha`
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - name: install webview deps
+      - name: install Linux webview deps
         run: >
           sudo apt-get update &&
           sudo apt-get install -y
           libwebkit2gtk-4.1-dev build-essential curl wget file
           libxdo-dev libssl-dev libayatana-appindicator3-dev
           librsvg2-dev patchelf
-      # Typecheck + tests before anything is signed: a red tree must never
-      # become the "latest" release every install polls.
       - name: typecheck and test
         run: |
           npm run check
           npm run test:ui
+          npm run test:cli
           cargo test --manifest-path src-tauri/Cargo.toml
-      # Builds the deb/rpm/appimage bundles plus the updater artifacts
-      # (.sig files and latest.json) and creates the GitHub release with
-      # everything attached. The app polls latest.json for updates.
-      # Pinned (see above); refresh with:
-      #   gh api repos/tauri-apps/tauri-action/commits/v0 --jq .sha
+
+  release:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Ubuntu so Linux bundles keep working on older glibc.
+          - platform: ubuntu-22.04
+            args: ''
+          - platform: macos-14
+            args: '--target aarch64-apple-darwin'
+          - platform: macos-13
+            args: '--target x86_64-apple-darwin'
+          - platform: windows-latest
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      # Pinned: this job holds TAURI_SIGNING_PRIVATE_KEY, so third-party steps
+      # must not move under us.
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.platform == 'macos-14' && 'aarch64-apple-darwin' || (matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || '') }}
+      - name: install Linux webview deps
+        if: matrix.platform == 'ubuntu-22.04'
+        run: >
+          sudo apt-get update &&
+          sudo apt-get install -y
+          libwebkit2gtk-4.1-dev build-essential curl wget file
+          libxdo-dev libssl-dev libayatana-appindicator3-dev
+          librsvg2-dev patchelf
+      # Builds native bundles (Linux deb/rpm/AppImage, macOS dmg/app, Windows
+      # nsis/msi) plus signed updater artifacts (.sig + merged latest.json).
+      # Pinned: refresh with `gh api repos/tauri-apps/tauri-action/commits/v0 --jq .sha`
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -76,7 +103,8 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: ${{ contains(github.ref_name, 'nightly') && format('Stack {0} (nightly)', github.ref_name) || format('Stack {0}', github.ref_name) }}
-          releaseBody: ${{ contains(github.ref_name, 'nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'See the assets below to download and install this version.' }}
+          releaseBody: ${{ contains(github.ref_name, 'nightly') && 'Nightly build from main, ahead of the next stable release; expect rough edges. It updates itself to the next stable release. See the assets below to download and install it.' || 'Desktop installers for macOS (Apple Silicon & Intel), Windows (.exe / .msi), and Linux (AppImage / .deb / .rpm). See the assets below to download and install this version.' }}
           releaseDraft: false
           # A nightly must never become the "latest" release every install polls.
           prerelease: ${{ contains(github.ref_name, 'nightly') }}
+          args: ${{ matrix.args }}
