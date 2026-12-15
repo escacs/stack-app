@@ -81,10 +81,18 @@ The proof inventory decides the hero. The world list decides the metaphor and th
 3. Pick a type pairing from the verified pairings table in the same file. Use a free substitute when the original is licensed.
 4. Derive the accent (if any) from a World artifact, not from "brand blue". Write 4-6 hex/oklch values: canvas, sheet, ink, muted ink, hairline, accent.
 5. Name **one concrete domain-native material cue** from the World list (e.g. archival paper & ruled hairlines, matte chassis & micro LED slit, atmospheric horizon plate behind crisp chrome) and apply it to at least one interactive surface without adding canvas chroma > 0.02.
+6. **Upfront effects decision (design around it, don't bolt it on):** if the user hasn't already stated whether they want shaders, physics, liquid/glass surfaces, or bespoke motion, ask once before locking Step 3 (*"Include a `web-effects-craft` signature effects layer?"*). When **yes**, load `web-effects-craft` *now* so the hero framing, surface contrast, and interactive slots are architected around the signature effect from the start.
 
-### Step 3. Pick section archetypes
+### Step 3. Pick section archetypes & site routes
 
-Pick exactly one archetype ID per slot (the Stage slot may be `none` or a pair) and sketch the page as an ASCII wireframe in `.taste/plan.md`.
+A real product website is more than one landing page. Before wireframing, list the **essential site routes** in `.taste/plan.md` so every primary nav and footer destination resolves to a real, matching page (shared header, footer, CSS tokens, theme toggle, and `sitemap.xml` entries):
+- `/` — Main landing page
+- `/download/` (or `/downloads/`) — Dedicated installers page whenever the product ships desktop/mobile binaries or multiple CLI channels (OS matrix, direct links, verification/requirements, package managers)
+- `/docs/` or `/cli/` — Quickstart, core commands/API, or integration guide when no external docs site exists
+- `/pricing/` — Dedicated pricing & FAQ page when the product has paid tiers
+- `/changelog/` — Release notes when version history is part of the proof
+
+For the main landing page (`/`), pick exactly one archetype ID per slot (the Stage slot may be `none` or a pair) and sketch the page as an ASCII wireframe in `.taste/plan.md`.
 
 | Slot | Pick from | File |
 |---|---|---|
@@ -128,15 +136,16 @@ T1 leads whenever it exists. T2 never renders UI, text, logos or real people. If
 5. Score with the 8-dimension rubric in `references/anti-slop-and-critique.md`. **Ship gate: total ≥ 26/32, no dimension ≤ 1, zero P0 findings.**
 6. Fix P0 and P1 findings, do one "remove one accessory" pass, re-shoot, re-score.
 7. Append the direction, hero and surface IDs to `.taste/history.json` in the shape from Step 2. Record user corrections as rules with reasons in `.taste/DESIGN.md`, which §2 reads on the next run.
-8. **Optional effects pass (ask the user):** unless the user already requested shaders/effects up front (or explicitly asked for zero effects), offer one concise follow-up question once the base page passes the ship gate — e.g. *"Would you like to run an optional `web-effects-craft` pass (shaders, interactive lighting, GSAP/Motion choreography, or React Bits primitives)?"* If they say yes, load `web-effects-craft` in the same session without touching locked layout, copy, or tokens.
+8. **Fallback effects offer:** if effects were not decided up front in Step 2 (and the user didn't ask for zero effects), offer one concise follow-up question once the base site passes the ship gate (*"Would you like to add a `web-effects-craft` pass?"*).
 
-## 4. What every page ships
+## 4. What every site ships
 
-- One `<h1>`, landmarks, skip link, a working theme (light, dark, or both with instant swap).
+- All essential routes from Step 3 (e.g. `/`, `/download/`, `/cli/` or `/docs/`, `/pricing/` when paid) sharing one token sheet, header, footer, and theme toggle — zero dead internal links.
+- One `<h1>` per page, landmarks, skip link, a working theme (light, dark, or both with instant swap).
 - Primary CTA reachable in the first viewport at 390 px. Secondary path (docs, GitHub, install command) next to it.
 - The real product visible in the first or second viewport.
-- `<head>` complete, JSON-LD `@graph`, a 1200×630 OG image, `/robots.txt`, `/sitemap.xml`, `/llms.txt`.
-- `.taste/plan.md` with brief summary, picked IDs, distinctness answers and the final rubric score.
+- `<head>` complete on every route, JSON-LD `@graph`, a 1200×630 OG image, `/robots.txt`, `/sitemap.xml` (listing every canonical HTML route), `/llms.txt`.
+- `.taste/plan.md` with brief summary, site map, picked IDs, distinctness answers and the final rubric score.
 
 ## 5. Fixed craft floor (non-negotiable)
 
