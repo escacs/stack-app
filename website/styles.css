@@ -311,7 +311,7 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   position: absolute; top: 0; left: 0; z-index: 0;
   width: 0; height: 0;
   border-radius: var(--r-ctl);
-  background: var(--bg-card); box-shadow: 0 0 0 1px var(--border-strong);
+  background: var(--bg-card); box-shadow: inset 0 0 0 1px var(--border-strong);
   pointer-events: none;
   will-change: transform;
 }
@@ -370,7 +370,7 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .install--pill .install__tabs [role="tab"] { min-height: 38px; padding: 0 11px; border-radius: 999px; }
 .install--pill .install__tabs [aria-selected="true"], .install--pill .tab-pill {
   border-radius: 999px; background: var(--surface-1);
-  box-shadow: var(--bevel), 0 0 0 1px color-mix(in srgb, var(--signal) 45%, var(--ring));
+  box-shadow: var(--bevel), inset 0 0 0 1px color-mix(in srgb, var(--signal) 45%, var(--ring));
 }
 .install--pill .install__body {
   flex: 1; min-width: 0; min-height: 38px; padding: 0 0 0 14px;
@@ -430,7 +430,7 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .stage__tabs [role="tab"] { min-height: 34px; padding: 0 15px; border-radius: 999px; white-space: nowrap; }
 .stage__tabs [aria-selected="true"], .stage__tabs .tab-pill {
   border-radius: 999px; background: var(--surface-1);
-  box-shadow: var(--bevel), 0 0 0 1px color-mix(in srgb, var(--signal) 45%, var(--ring));
+  box-shadow: var(--bevel), inset 0 0 0 1px color-mix(in srgb, var(--signal) 45%, var(--ring));
 }
 .stage__frame {
   position: relative;
@@ -450,22 +450,22 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 }
 :root[data-theme="light"] .showcase__halo { left: 8%; right: 8%; bottom: -12px; height: 96px; transform: translateY(24px); }
 
-/* Cross-document View Transitions (/ <-> /download/) */
+/* Cross-document View Transitions (/ <-> /download/): clean fade-out -> fade-in */
 @view-transition { navigation: auto; }
 .site-header { view-transition-name: site-header; }
 ::view-transition-old(root) {
-  animation: vt-out 220ms cubic-bezier(.23, 1, .32, 1) both;
+  animation: vt-out 160ms ease-out both;
 }
 ::view-transition-new(root) {
-  animation: vt-in 320ms cubic-bezier(.23, 1, .32, 1) both;
+  animation: vt-in 220ms ease-out 110ms both;
 }
 @keyframes vt-out {
-  from { opacity: 1; transform: translateY(0) scale(1); }
-  to   { opacity: 0; transform: translateY(-6px) scale(.994); }
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 @keyframes vt-in {
-  from { opacity: 0; transform: translateY(10px) scale(.994); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ---------- Sections ---------- */
