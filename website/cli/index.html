@@ -105,7 +105,7 @@
         <span class="brand__word">stack</span>
       </a>
       <div class="nav__links" id="nav-links">
-        <a href="../download/">Download</a>
+        <a href="../">Overview</a>
         <a href="./" aria-current="page">CLI</a>
         <a href="https://github.com/escacs/stack-app">GitHub</a>
       </div>
@@ -114,6 +114,7 @@
           <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/></svg>
           <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>
         </button>
+        <a class="nav__cta" href="../download/">Download</a>
         <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
       </div>
     </nav>
@@ -130,7 +131,7 @@
       <div class="hero__grid" aria-hidden="true"></div>
       <div class="wrap">
         <h1 id="cli-h" data-rise style="--d:0ms">CLI reference</h1>
-        <p class="hero__sub" data-rise style="--d:120ms">Zero-dependency Node.js CLI with structured <code>--json</code> on every command.</p>
+        <p class="hero__sub" data-rise style="--d:120ms">Node.js 22+, zero dependencies, <code>--json</code> on every command.</p>
         <div class="page-hero__actions" data-rise style="--d:240ms">
           <div class="install" role="group" aria-label="Install the Stack CLI">
             <div class="install__body">
@@ -162,13 +163,12 @@
         <div class="docs__body">
         <section id="quickstart" aria-labelledby="h-quick">
           <h2 id="h-quick">Quickstart</h2>
-          <p>Install the CLI, create or connect a stack repository, then import entries into a project. Node.js 22 or newer is the only requirement.</p>
+          <p>Create or connect a stack repo, then import entries into any project.</p>
           <div class="code"><pre><code id="code-1"><span class="c"># Create a new stack repo, or connect an existing one</span>
 stack repo init ~/my-stack
 stack repo connect owner/my-stack --dir ~/my-stack
 stack repo info</code></pre><button class="copy" type="button" data-copy-target="code-1" aria-label="Copy repository setup commands"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div>
           <h3>Browse and import</h3>
-          <p>Run these inside the project that should receive the files. <code>stack init</code> writes <code>stack.toml</code>, which records every import.</p>
           <div class="code"><pre><code id="code-2">stack list
 stack search testing
 stack show skill/starter
@@ -181,7 +181,7 @@ stack status</code></pre><button class="copy" type="button" data-copy-target="co
 
         <section id="project" aria-labelledby="h-project">
           <h2 id="h-project">Catalog &amp; project</h2>
-          <p>Read the catalog, then import entries into the current project. Kinds are <code>skill</code>, <code>component</code>, <code>style</code>, <code>worker</code>, <code>template</code> and <code>library</code>.</p>
+          <p>Kinds: <code>skill</code>, <code>component</code>, <code>style</code>, <code>worker</code>, <code>template</code>, <code>library</code>.</p>
           <div class="cmds" role="group" aria-label="Catalog and project commands">
             <dl>
               <div><dt><code>stack list [--kind &lt;kind&gt;]</code></dt><dd>List entries in the configured stack repo</dd></div>
@@ -206,7 +206,7 @@ stack preset apply starter</code></pre><button class="copy" type="button" data-c
 
         <section id="repo" aria-labelledby="h-repo">
           <h2 id="h-repo">Repository &amp; curation</h2>
-          <p>Manage the stack repository itself. Edits land on a branch, and <code>repo publish</code> pushes them or opens a pull request, depending on your <a href="#permissions">GitHub permissions</a>.</p>
+          <p>Curate entries and publish according to your <a href="#permissions">GitHub permissions</a>.</p>
           <div class="cmds" role="group" aria-label="Repository commands">
             <dl>
               <div><dt><code>stack repo init &lt;dir&gt;</code></dt><dd>Scaffold a new standalone stack repository</dd></div>
@@ -223,7 +223,7 @@ stack preset apply starter</code></pre><button class="copy" type="button" data-c
 
         <section id="json" aria-labelledby="h-json">
           <h2 id="h-json"><code>--json</code> output &amp; exit codes</h2>
-          <p>Every command accepts <code>--json</code>. The result is one JSON document on stdout, with no colour codes, prompts or hints to strip. A failure prints <code>{"ok":false,"error":"…","code":N}</code> on stdout and exits with that code.</p>
+          <p>Structured JSON on stdout; failures return <code>{"ok":false,"error":"…","code":N}</code>.</p>
           <div class="code"><pre><code id="code-4">stack list --color=rainbow --json
 {&quot;ok&quot;:false,&quot;error&quot;:&quot;Invalid --color value \&quot;rainbow\&quot;. Expected one of: auto, always, never.&quot;,&quot;code&quot;:2}
 
@@ -248,7 +248,7 @@ echo $?<span class="c">   # 2</span></code></pre><button class="copy" type="butt
 
         <section id="marketplaces" aria-labelledby="h-market">
           <h2 id="h-market">Marketplaces</h2>
-          <p>Pull skills from Claude Skill Marketplaces (a GitHub repo with <code>.claude-plugin/marketplace.json</code> or <code>skills/*/SKILL.md</code>) and components from shadcn/ui registries (<code>registry.json</code>). Each install records where it came from in <code>stack.toml</code>.</p>
+          <p>Import from Claude Skill Marketplaces (<code>.claude-plugin/marketplace.json</code>) and shadcn/ui registries (<code>registry.json</code>).</p>
           <div class="code"><pre><code id="code-5"><span class="c"># Add a Claude Skills marketplace and a shadcn/ui registry</span>
 stack marketplace add anthropic anthropics/skills --type claude-skills
 stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn
@@ -273,7 +273,7 @@ stack marketplace install anthropic:pdf</code></pre><button class="copy" type="b
 
         <section id="t3" aria-labelledby="h-t3">
           <h2 id="h-t3">T3 Code</h2>
-          <p>Stack drives the <code>t3</code> CLI directly. It sends an entry into a new or existing thread over stdin and keeps <code>stack.toml</code> in step across every git worktree of the project.</p>
+          <p>Inject skills into T3 threads and sync <code>stack.toml</code> across git worktrees.</p>
           <div class="cmds" role="group" aria-label="T3 Code commands">
             <dl>
               <div><dt><code>stack t3 status</code></dt><dd>T3 CLI version, worktrees and threads</dd></div>
@@ -287,7 +287,7 @@ stack marketplace install anthropic:pdf</code></pre><button class="copy" type="b
 
         <section id="skills" aria-labelledby="h-skills">
           <h2 id="h-skills">Agent skills</h2>
-          <p><code>stack skill install</code> copies Stack's own <code>SKILL.md</code> into every harness it detects, so your agents know how to call the CLI. Target one harness with <code>--harness &lt;id&gt;</code>.</p>
+          <p><code>stack skill install</code> copies <code>SKILL.md</code> into detected harnesses (or one via <code>--harness &lt;id&gt;</code>).</p>
           <div class="spec-wrap">
             <table class="spec">
               <caption class="sr-only">Agent harnesses Stack installs its skill into</caption>
@@ -316,7 +316,7 @@ stack skill uninstall</code></pre><button class="copy" type="button" data-copy-t
 
         <section id="permissions" aria-labelledby="h-perm">
           <h2 id="h-perm">GitHub permissions</h2>
-          <p>Before it publishes, Stack reads your GitHub role, branch protection and repository rulesets, then picks the one workflow GitHub will accept. It never tries a push that will be rejected.</p>
+          <p>Reads your GitHub role, branch protection, and rulesets to pick the right publish workflow.</p>
           <div class="spec-wrap">
             <table class="spec">
               <caption class="sr-only">Publish workflow by GitHub access</caption>

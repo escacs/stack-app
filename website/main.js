@@ -108,35 +108,38 @@
     return { tabs: tabs, select: select };
   }
 
-  /* ---------- OS detection: labels, primary download card, "Your system" badge ---------- */
+  /* ---------- OS detection: labels + download OS switcher ---------- */
   var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
   var os = /mac/i.test(ua) ? 'macOS' : (/win/i.test(ua) ? 'Windows' : (/linux|x11/i.test(ua) ? 'Linux' : ''));
   if (/android|iphone|ipad/i.test(navigator.userAgent || '')) os = '';
   var osKey = os.toLowerCase();
   if (os) {
     document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = 'Download for ' + os; });
-    var variant = document.querySelector('[data-dlp="' + osKey + '"]');
-    if (variant) {
-      document.querySelectorAll('[data-dlp]').forEach(function (v) { v.hidden = v !== variant; });
-    }
-    var card = document.querySelector('.os-card[data-os="' + osKey + '"]');
-    if (card) {
-      card.classList.add('is-detected');
-      var badge = card.querySelector('.badge');
-      if (badge) badge.hidden = false;
+  }
+  var dlTabs = document.querySelector('.dl-tabs');
+  if (dlTabs) {
+    var dt = tablist(dlTabs, function (tab) {
+      dt.tabs.forEach(function (t) {
+        var panel = document.getElementById(t.getAttribute('aria-controls'));
+        if (panel) panel.hidden = t !== tab;
+      });
+    });
+    if (osKey) {
+      var osTab = dlTabs.querySelector('[data-os="' + osKey + '"]');
+      if (osTab) {
+        osTab.setAttribute('data-detected', 'true');
+        dt.select(osTab, false);
+      }
     }
   }
-  // Intel Macs: Chromium exposes the CPU architecture; promote the Intel .dmg.
+  // Intel Macs: Chromium exposes the CPU architecture; promote Intel row first.
   if (osKey === 'macos' && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
     navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (v) {
       if (v.architecture !== 'x86') return;
-      document.querySelectorAll('[data-arch-pair]').forEach(function (row) {
-        var arm = row.querySelector('[data-arch="arm"]'), x86 = row.querySelector('[data-arch="x86"]');
-        if (!arm || !x86) return;
-        arm.classList.replace('btn--primary', 'btn--ghost');
-        x86.classList.replace('btn--ghost', 'btn--primary');
-        row.insertBefore(x86, arm);
-      });
+      var macPanel = document.getElementById('dl-macos');
+      if (!macPanel) return;
+      var arm = macPanel.querySelector('[data-arch="arm"]'), x86 = macPanel.querySelector('[data-arch="x86"]');
+      if (arm && x86) macPanel.insertBefore(x86, arm);
     }, function () {});
   }
 

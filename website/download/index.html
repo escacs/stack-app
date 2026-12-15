@@ -183,99 +183,95 @@
       <div class="hero__grid" aria-hidden="true"></div>
       <div class="wrap">
         <h1 id="dl-h" data-rise style="--d:0ms">Download Stack</h1>
-        <p class="hero__sub" data-rise style="--d:120ms">Desktop app v0.3.0 and CLI 0.1.0. Free, signed, and MIT licensed.</p>
+        <p class="hero__sub" data-rise style="--d:100ms">v0.3.0 · macOS, Windows, and Linux · MIT</p>
 
-        <div class="os-grid" id="platforms" data-rise style="--d:220ms">
-          <article class="os-card" data-os="macos" aria-labelledby="os-mac">
-            <div class="os-card__head"><h2 class="os-card__name" id="os-mac">macOS</h2><span class="badge" hidden>Your system</span></div>
-            <ul class="files" role="list">
-              <li><span class="files__k">Apple Silicon</span><span class="files__v">aarch64.dmg</span></li>
-              <li><span class="files__k">Intel</span><span class="files__v">x64.dmg</span></li>
-            </ul>
-            <div class="btn-row" data-arch-pair>
-              <a class="btn btn--primary btn--sm" data-arch="arm" href="https://github.com/escacs/stack-app/releases/latest">Apple Silicon</a>
-              <a class="btn btn--ghost btn--sm" data-arch="x86" href="https://github.com/escacs/stack-app/releases/latest">Intel</a>
-            </div>
-          </article>
-          <article class="os-card" data-os="windows" aria-labelledby="os-win">
-            <div class="os-card__head"><h2 class="os-card__name" id="os-win">Windows</h2><span class="badge" hidden>Your system</span></div>
-            <ul class="files" role="list">
-              <li><span class="files__k">64-bit installer</span><span class="files__v">x64-setup.exe</span></li>
-            </ul>
-            <div class="btn-row">
-              <a class="btn btn--primary btn--sm" href="https://github.com/escacs/stack-app/releases/latest">Download .exe</a>
-            </div>
-          </article>
-          <article class="os-card" data-os="linux" aria-labelledby="os-linux">
-            <div class="os-card__head"><h2 class="os-card__name" id="os-linux">Linux</h2><span class="badge" hidden>Your system</span></div>
-            <ul class="files" role="list">
-              <li><span class="files__k">AppImage</span><span class="files__v">amd64.AppImage</span></li>
-              <li><span class="files__k">Debian, Ubuntu</span><span class="files__v">amd64.deb</span></li>
-              <li><span class="files__k">Fedora, RHEL</span><span class="files__v">x86_64.rpm</span></li>
-            </ul>
-            <div class="btn-row">
-              <a class="btn btn--primary btn--sm" href="https://github.com/escacs/stack-app/releases/latest">AppImage</a>
-              <a class="btn btn--ghost btn--sm" href="https://github.com/escacs/stack-app/releases/latest">.deb</a>
-              <a class="btn btn--ghost btn--sm" href="https://github.com/escacs/stack-app/releases/latest">.rpm</a>
-            </div>
-          </article>
+        <div class="dl-box" data-rise style="--d:200ms">
+          <div class="dl-tabs" role="tablist" aria-label="Operating system">
+            <button role="tab" type="button" id="dt-mac" data-os="macos" aria-selected="true" aria-controls="dl-macos"><span class="dl-tabs__dot" aria-hidden="true"></span>macOS</button>
+            <button role="tab" type="button" id="dt-win" data-os="windows" aria-selected="false" tabindex="-1" aria-controls="dl-windows"><span class="dl-tabs__dot" aria-hidden="true"></span>Windows</button>
+            <button role="tab" type="button" id="dt-linux" data-os="linux" aria-selected="false" tabindex="-1" aria-controls="dl-linux"><span class="dl-tabs__dot" aria-hidden="true"></span>Linux</button>
+          </div>
+
+          <div class="dl-panel" role="tabpanel" id="dl-macos" aria-labelledby="dt-mac">
+            <a class="dl-row" data-arch="arm" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">Apple Silicon <span class="dl-row__tag">M1–M4</span></span>
+                <span class="dl-row__file">Stack_0.3.0_aarch64.dmg</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+            <a class="dl-row" data-arch="x86" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">Intel</span>
+                <span class="dl-row__file">Stack_0.3.0_x64.dmg</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+          </div>
+
+          <div class="dl-panel" role="tabpanel" id="dl-windows" aria-labelledby="dt-win" hidden>
+            <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">Windows 64-bit <span class="dl-row__tag">Installer</span></span>
+                <span class="dl-row__file">Stack_0.3.0_x64-setup.exe</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+          </div>
+
+          <div class="dl-panel" role="tabpanel" id="dl-linux" aria-labelledby="dt-linux" hidden>
+            <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">AppImage <span class="dl-row__tag">Auto-updates</span></span>
+                <span class="dl-row__file">Stack_0.3.0_amd64.AppImage</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+            <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">Debian / Ubuntu</span>
+                <span class="dl-row__file">Stack_0.3.0_amd64.deb</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+            <a class="dl-row" href="https://github.com/escacs/stack-app/releases/latest">
+              <span class="dl-row__info">
+                <span class="dl-row__title">Fedora / RHEL</span>
+                <span class="dl-row__file">Stack-0.3.0-1.x86_64.rpm</span>
+              </span>
+              <span class="dl-row__act" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.75 8 11l3.25-3.25M3 13.5h10"/></svg></span>
+            </a>
+          </div>
+
+          <div class="dl-foot">
+            <span>Signed updates · SHA-256 verified</span>
+            <a href="https://github.com/escacs/stack-app/releases">All releases ↗</a>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="section" id="cli" aria-labelledby="cli-h">
       <div class="wrap">
-        <h2 class="two-tone" id="cli-h">Install the CLI. <span>Zero dependencies. Requires Node.js 22+.</span></h2>
-        <div class="chan">
-          <div class="chan__inner">
-            <table>
-              <caption class="sr-only">Stack CLI install channels</caption>
-              <colgroup><col class="c-name"><col><col class="c-out"></colgroup>
-              <thead><tr><th scope="col">Channel</th><th scope="col">Command</th><th scope="col">Installs</th></tr></thead>
-              <tbody>
-                <tr>
-                  <th scope="row">curl<span>macOS, Linux</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh</code></pre><button class="copy copy--sm" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh" aria-label="Copy curl install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack-cli</code>, <code>stack</code> if free</td>
-                </tr>
-                <tr>
-                  <th scope="row">PowerShell<span>Windows</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex</code></pre><button class="copy copy--sm" type="button" data-copy="irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex" aria-label="Copy PowerShell install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack-cli</code>, <code>stack</code> if free</td>
-                </tr>
-                <tr>
-                  <th scope="row">npm<span>Global</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>npm install -g @escacs/stack-cli</code></pre><button class="copy copy--sm" type="button" data-copy="npm install -g @escacs/stack-cli" aria-label="Copy npm install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack</code>, <code>stack-cli</code></td>
-                </tr>
-                <tr>
-                  <th scope="row">pnpm<span>Global</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>pnpm add -g @escacs/stack-cli</code></pre><button class="copy copy--sm" type="button" data-copy="pnpm add -g @escacs/stack-cli" aria-label="Copy pnpm install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack</code>, <code>stack-cli</code></td>
-                </tr>
-                <tr>
-                  <th scope="row">bun<span>Global</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>bun add -g @escacs/stack-cli</code></pre><button class="copy copy--sm" type="button" data-copy="bun add -g @escacs/stack-cli" aria-label="Copy bun install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack</code>, <code>stack-cli</code></td>
-                </tr>
-                <tr>
-                  <th scope="row">npx<span>Run once</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>npx @escacs/stack-cli list</code></pre><button class="copy copy--sm" type="button" data-copy="npx @escacs/stack-cli list" aria-label="Copy npx install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out">No install</td>
-                </tr>
-                <tr>
-                  <th scope="row">Homebrew<span>Checkout</span></th>
-                  <td class="cmd"><div class="cmdbox"><pre><code>git clone --depth 1 https://github.com/escacs/stack-app &amp;&amp; brew install --formula ./stack-app/Formula/stack-cli.rb</code></pre><button class="copy copy--sm" type="button" data-copy="git clone --depth 1 https://github.com/escacs/stack-app &amp;&amp; brew install --formula ./stack-app/Formula/stack-cli.rb" aria-label="Copy Homebrew install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button></div></td>
-                  <td class="out"><code>stack-cli</code></td>
-                </tr>
-              </tbody>
-            </table>
+        <h2 class="two-tone" id="cli-h">Install the CLI. <span>Node.js 22+, zero dependencies.</span></h2>
+        <div class="cli-dl">
+          <div class="install" id="install" role="group" aria-label="Install the Stack CLI">
+            <div class="install__tabs" role="tablist" aria-label="Install method">
+              <button role="tab" type="button" id="tab-curl" aria-selected="true" aria-controls="install-cmd" data-cmd="curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh">curl</button>
+              <button role="tab" type="button" id="tab-ps" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex">PowerShell</button>
+              <button role="tab" type="button" id="tab-npm" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npm install -g @escacs/stack-cli">npm</button>
+              <button role="tab" type="button" id="tab-pnpm" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="pnpm add -g @escacs/stack-cli">pnpm</button>
+              <button role="tab" type="button" id="tab-bun" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="bun add -g @escacs/stack-cli">bun</button>
+              <button role="tab" type="button" id="tab-npx" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="npx @escacs/stack-cli list">npx</button>
+              <button role="tab" type="button" id="tab-brew" aria-selected="false" tabindex="-1" aria-controls="install-cmd" data-cmd="brew install --formula https://raw.githubusercontent.com/escacs/stack-app/main/Formula/stack-cli.rb">brew</button>
+            </div>
+            <div class="install__body" id="install-cmd" role="tabpanel" aria-labelledby="tab-curl" tabindex="0">
+              <pre><code><span class="prompt" aria-hidden="true">$ </span><span id="install-text">curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh</span></code></pre>
+              <button class="copy" type="button" id="copy-btn" aria-label="Copy install command"><span class="copy__label" data-state="idle">Copy</span><span class="copy__label" data-state="done" aria-hidden="true">Copied</span></button>
+            </div>
           </div>
+          <p class="cli-dl__note">Auto-installs <code>SKILL.md</code> into detected harnesses (<code>STACK_NO_AUTO_SKILL=1</code> to skip). Use <code>stack-cli</code> if <code>stack</code> is taken.</p>
         </div>
-        <ul class="facts facts--note" role="list">
-          <li>Auto-installs <code>SKILL.md</code> into detected agent harnesses; opt out with <code>STACK_NO_AUTO_SKILL=1</code>.</li>
-          <li>Every release ships verified <code>.sha256</code> checksums and signed app updates.</li>
-        </ul>
       </div>
     </section>
 
@@ -283,21 +279,11 @@
       <div class="wrap">
         <h2 class="two-tone" id="faq-h">FAQ.</h2>
         <dl class="faq">
-          <div><dt>Is Stack free?</dt><dd>Yes. Both the desktop app and CLI are MIT licensed with no account required.</dd></div>
-          <div><dt>Which macOS build should I pick?</dt><dd>Apple Silicon (<code>aarch64.dmg</code>) for M-series Macs; Intel (<code>x64.dmg</code>) for older Macs.</dd></div>
-          <div><dt>How do updates work?</dt><dd>Signed updates are checked against GitHub Releases at startup; AppImage, macOS, and Windows update in place.</dd></div>
-          <div><dt>What if <code>stack</code> is already taken?</dt><dd>If Haskell Stack is on your <code>PATH</code>, use <code>stack-cli</code> — every command is identical.</dd></div>
+          <div><dt>Is Stack free?</dt><dd>Yes — MIT licensed, no account required.</dd></div>
+          <div><dt>How do updates work?</dt><dd>Signed updates install in place on macOS, Windows, and Linux AppImage.</dd></div>
+          <div><dt>Do I need the desktop app for the CLI?</dt><dd>No. The CLI is standalone and reads the same Git repository.</dd></div>
+          <div><dt>What if <code>stack</code> is already on my PATH?</dt><dd>Every command works identically under <code>stack-cli</code>.</dd></div>
         </dl>
-      </div>
-    </section>
-
-    <section class="closer" aria-labelledby="closer-h">
-      <div class="wrap">
-        <h2 id="closer-h">Ready to connect a catalog?</h2>
-        <div class="btn-row btn-row--center">
-          <a class="btn btn--primary" href="../cli/#quickstart">Read the quickstart</a>
-          <a class="btn btn--ghost" href="https://github.com/escacs/stack-app">View on GitHub</a>
-        </div>
       </div>
     </section>
   </main>
