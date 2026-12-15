@@ -6,8 +6,8 @@
 class StackCli < Formula
   desc "Manage stack skills, components, styles, presets, and marketplaces"
   homepage "https://github.com/escacs/stack-app/tree/main/packages/cli"
-  url "https://registry.npmjs.org/@escacs/stack-cli/-/stack-cli-0.1.0.tgz"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  url "https://github.com/escacs/stack-app/releases/download/cli-v0.1.0/escacs-stack-cli-0.1.0.tgz"
+  sha256 "a7d2beb491588dd5f515c25149a1ad57c0c75a3e22d6c3e1057aa778def952f7"
   license "MIT"
 
   depends_on "node"
