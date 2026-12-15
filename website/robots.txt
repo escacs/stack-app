@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://escacs.github.io/stack-app/sitemap.xml
