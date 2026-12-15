@@ -29,6 +29,7 @@ import {
   type MarketplaceItemKind,
 } from '../marketplace';
 import { visibleTags } from '../tags';
+import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
 import { Alert, Button, CliErr, LinkButton } from '../ui';
 import { Icon } from '../icons';
@@ -51,8 +52,6 @@ export function resolveRepoTab(segs: string[]): RepoTab {
   if (sub === 'access') return 'access';
   return 'catalog';
 }
-
-const ENTRY_STATUSES = ['active', 'experimental', 'deprecated'] as const;
 
 function prStatusText(pr: RepoPrInfo): string {
   const parts: string[] = [];
@@ -87,6 +86,8 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
   const [publishing, setPublishing] = createSignal(false);
   const [publishErr, setPublishErr] = createSignal<string | null>(null);
   const [publishTitle, setPublishTitle] = createSignal('');
+  const [pulling, setPulling] = createSignal(false);
+  const [pullErr, setPullErr] = createSignal<string | null>(null);
 
   async function refreshSync(): Promise<void> {
     if (!stack()?.valid) return;
@@ -120,6 +121,24 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
     });
   });
 
+  async function runPull(): Promise<void> {
+    if (pulling() || !stack()?.valid) return;
+    setPulling(true);
+    setPullErr(null);
+    try {
+      const msg = await pullStack(config()?.stackPath ?? undefined);
+      clearCatalogs();
+      await revalidateStack();
+      await Promise.all([ensureCatalog(config()), refreshSync()]);
+      pushToast({ tone: 'success', title: 'Pulled latest stack', description: msg || 'Catalog refreshed.' });
+    } catch (err) {
+      setPullErr(errText(err));
+      toastFailure('Could not pull stack repository', err);
+    } finally {
+      setPulling(false);
+    }
+  }
+
   async function publishChanges(message?: string): Promise<RepoPublishResult | null> {
     if (!canContribute() || publishing()) return null;
     setPublishing(true);
@@ -149,7 +168,7 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
         pushToast({
           tone: 'success',
           title: label,
-          description: res.prUrl || res.prCommand || res.branch,
+          description: res.prUrl?.replace(/^https?:\/\//, '') || res.prCommand || res.branch,
         });
       } else {
         pushToast({
@@ -195,11 +214,10 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
         {(st) => (
           <div class="repo-sync">
             <div class="repo-sync__bar">
-              <div class="repo-sync__branch">
+              <div class="repo-sync__branch" title={st().branch}>
                 <Icon name="branch" size={13} />
-                <span class="mono">{st().branch}</span>
-                <span class="dimtxt" aria-hidden="true">·</span>
-                <span class="dimtxt">
+                <span class="mono repo-sync__branch-name">{st().branch}</span>
+                <span class="repo-sync__state" data-state={st().dirtyCount > 0 ? 'dirty' : st().behind > 0 ? 'behind' : st().ahead > 0 ? 'ahead' : 'clean'}>
                   {st().dirtyCount > 0
                     ? `${st().dirtyCount} uncommitted ${st().dirtyCount === 1 ? 'change' : 'changes'}`
                     : st().behind > 0
@@ -218,11 +236,11 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
                       href={pr().url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={pr().title}
+                      title={[`PR #${pr().number}: ${pr().title}`, prStatusText(pr())].filter(Boolean).join('\n')}
                     >
-                      <span>PR #{pr().number}</span>
+                      <span class="repo-sync__pr-num">PR #{pr().number}</span>
                       <Show when={prStatusText(pr())}>
-                        <span class="dimtxt">· {prStatusText(pr())}</span>
+                        <span class="repo-sync__pr-status">{prStatusText(pr())}</span>
                       </Show>
                       <Icon name="arrowUpRight" size={12} />
                     </a>
@@ -236,7 +254,7 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
                     rel="noopener noreferrer"
                     title={st().openPrs[0].title}
                   >
-                    <span>
+                    <span class="repo-sync__pr-num">
                       {st().openPrs.length === 1
                         ? `PR #${st().openPrs[0].number}`
                         : `${st().openPrs.length} open PRs`}
@@ -244,9 +262,30 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
                     <Icon name="arrowUpRight" size={12} />
                   </a>
                 </Show>
-                <Button size="sm" variant="ghost" disabled={syncing()} onClick={() => void refreshSync()}>
-                  <Icon name="refresh" size={12} /> {syncing() ? 'Syncing…' : 'Sync'}
+                <Show when={st().currentPr || st().openPrs.length > 0}>
+                  <span class="repo-sync__divider" aria-hidden="true" />
+                </Show>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="repo-sync__pull"
+                  disabled={pulling()}
+                  title="Pull the latest catalog from origin"
+                  onClick={() => void runPull()}
+                >
+                  <Icon name="download" size={13} /> {pulling() ? 'Pulling…' : st().behind > 0 ? `Pull ${st().behind}` : 'Pull'}
                 </Button>
+                <button
+                  type="button"
+                  class="repo-quiet-icon"
+                  data-busy={syncing() ? '' : undefined}
+                  title="Refresh branch and PR status"
+                  aria-label="Refresh branch and PR status"
+                  disabled={syncing()}
+                  onClick={() => void refreshSync()}
+                >
+                  <Icon name="refresh" size={13} />
+                </button>
               </div>
             </div>
 
@@ -271,6 +310,7 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
                 </Button>
               </form>
             </Show>
+            <Show when={pullErr()}>{(m) => <CliErr text={m()} />}</Show>
             <Show when={publishErr()}>{(m) => <CliErr text={m()} />}</Show>
           </div>
         )}
@@ -292,6 +332,8 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
             workflow={workflow()}
             sync={sync()}
             publishing={publishing()}
+            pulling={pulling()}
+            onPull={runPull}
             onSyncRefresh={refreshSync}
             onPublish={publishChanges}
             onSuggestTitle={(t) => {
@@ -330,6 +372,8 @@ function RepoCatalogTab(props: {
   workflow: RepoWorkflow;
   sync: RepoSyncStatus | null;
   publishing: boolean;
+  pulling: boolean;
+  onPull: () => Promise<void>;
   onSyncRefresh: () => Promise<void>;
   onPublish: (message?: string) => Promise<RepoPublishResult | null>;
   onSuggestTitle: (title: string) => void;
@@ -341,7 +385,6 @@ function RepoCatalogTab(props: {
   const [statusDraft, setStatusDraft] = createSignal<string>('active');
   const [saving, setSaving] = createSignal(false);
   const [removing, setRemoving] = createSignal(false);
-  const [pulling, setPulling] = createSignal(false);
   const [opErr, setOpErr] = createSignal<string | null>(null);
 
   const usesPr = () => props.workflow === 'pull-request' || props.workflow === 'fork-pr';
@@ -371,7 +414,7 @@ function RepoCatalogTab(props: {
     return (
       summaryDraft().trim() !== (e.summary ?? '').trim() ||
       tagsDraft().trim() !== visibleTags(e.tags, e).join(', ').trim() ||
-      statusDraft() !== (e.status || 'active')
+      statusDraft() !== normalizeEntryStatus(e.status)
     );
   });
 
@@ -391,7 +434,7 @@ function RepoCatalogTab(props: {
     setSelectedId(e.id);
     setSummaryDraft(e.summary ?? '');
     setTagsDraft(visibleTags(e.tags, e).join(', '));
-    setStatusDraft(e.status || 'active');
+    setStatusDraft(normalizeEntryStatus(e.status));
     setOpErr(null);
   }
 
@@ -413,24 +456,6 @@ function RepoCatalogTab(props: {
     onCleanup(() => window.removeEventListener('keydown', onKey));
   });
 
-  async function runPull(): Promise<void> {
-    if (pulling()) return;
-    setPulling(true);
-    setOpErr(null);
-    try {
-      const msg = await pullStack(config()?.stackPath ?? undefined);
-      clearCatalogs();
-      await revalidateStack();
-      await Promise.all([ensureCatalog(config()), props.onSyncRefresh()]);
-      pushToast({ tone: 'success', title: 'Pulled latest stack', description: msg || 'Catalog refreshed.' });
-    } catch (err) {
-      setOpErr(errText(err));
-      toastFailure('Could not pull stack repository', err);
-    } finally {
-      setPulling(false);
-    }
-  }
-
   async function saveEntry(publishNow: boolean): Promise<void> {
     const e = selectedEntry();
     if (!e || !props.canContribute || saving() || props.publishing) return;
@@ -447,7 +472,8 @@ function RepoCatalogTab(props: {
         id: e.id,
         summary: summaryDraft().trim(),
         tags: parsedTags,
-        status: statusDraft(),
+        // Only send a status the user changed: a legacy `stable` entry keeps its value on a summary/tag edit.
+        status: statusDraft() !== normalizeEntryStatus(e.status) ? statusDraft() : null,
       });
       if (out.code !== 0) {
         throw new Error(out.stderr.trim() || out.stdout.trim() || `Update failed (exit ${out.code})`);
@@ -515,9 +541,12 @@ function RepoCatalogTab(props: {
           />
         </div>
         <span class="repo-catalog__count">{filtered().length} entries</span>
-        <Button size="sm" variant="ghost" disabled={pulling() || !stack()?.valid} onClick={() => void runPull()}>
-          <Icon name="refresh" size={13} /> {pulling() ? 'Pulling…' : 'Pull latest'}
-        </Button>
+        {/* With a sync strip above, Pull lives there; this is the fallback when git status is unavailable. */}
+        <Show when={!props.sync}>
+          <Button size="sm" variant="ghost" disabled={props.pulling || !stack()?.valid} onClick={() => void props.onPull()}>
+            <Icon name="refresh" size={13} /> {props.pulling ? 'Pulling…' : 'Pull latest'}
+          </Button>
+        </Show>
       </div>
 
       <Show when={opErr()}>{(m) => <CliErr text={m()} />}</Show>
@@ -582,9 +611,9 @@ function RepoCatalogTab(props: {
                 }}
               >
                 <div class="repo-editor-form__head">
-                  <div>
+                  <div class="repo-editor-form__heading">
                     <h2 class="repo-editor-form__title">{entry().name ?? entry().id}</h2>
-                    <span class="mono dimtxt">{entry().id} · {entry().kind}</span>
+                    <span class="repo-editor-form__sub mono">{entry().id} · {entry().kind}</span>
                   </div>
                   <button
                     type="button"
@@ -623,15 +652,22 @@ function RepoCatalogTab(props: {
 
                 <label class="repo-field">
                   <span class="repo-field__label">Status</span>
-                  <select
-                    value={statusDraft()}
-                    disabled={!props.canContribute || saving()}
-                    onChange={(ev) => setStatusDraft(ev.currentTarget.value)}
-                  >
-                    <For each={ENTRY_STATUSES}>
-                      {(st) => <option value={st}>{st}</option>}
-                    </For>
-                  </select>
+                  <span class="repo-select">
+                    <select
+                      value={statusDraft()}
+                      disabled={!props.canContribute || saving()}
+                      onChange={(ev) => setStatusDraft(ev.currentTarget.value)}
+                    >
+                      <For each={ENTRY_STATUSES}>
+                        {(st) => (
+                          <option value={st} selected={st === statusDraft()}>
+                            {st[0].toUpperCase() + st.slice(1)}
+                          </option>
+                        )}
+                      </For>
+                    </select>
+                    <Icon name="chevronDown" size={14} />
+                  </span>
                 </label>
 
                 <Show when={props.canContribute}>
@@ -658,6 +694,7 @@ function RepoCatalogTab(props: {
                       type="button"
                       variant="ghost"
                       size="sm"
+                      class="repo-editor-form__remove"
                       disabled={removing() || saving() || props.publishing}
                       onClick={() => void handleRemove(entry())}
                     >
@@ -858,12 +895,18 @@ function RepoMarketplacesTab(props: {
             <div class="repo-curate-sheet__grid">
               <label class="repo-field">
                 <span class="repo-field__label">Kind</span>
-                <select value={curateKind()} onChange={(ev) => setCurateKind(ev.currentTarget.value)}>
-                  <option value="skill">skill</option>
-                  <option value="component">component</option>
-                  <option value="style">style</option>
-                  <option value="template">template</option>
-                </select>
+                <span class="repo-select">
+                  <select value={curateKind()} onChange={(ev) => setCurateKind(ev.currentTarget.value)}>
+                    <For each={['skill', 'component', 'style', 'template']}>
+                      {(k) => (
+                        <option value={k} selected={k === curateKind()}>
+                          {k}
+                        </option>
+                      )}
+                    </For>
+                  </select>
+                  <Icon name="chevronDown" size={14} />
+                </span>
               </label>
               <label class="repo-field">
                 <span class="repo-field__label">Slug name</span>
