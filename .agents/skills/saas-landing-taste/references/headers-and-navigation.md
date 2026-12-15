@@ -1,7 +1,13 @@
 # Headers and navigation
 
 Read when: choosing or building the site header, mobile menu, theme toggle or marketing ⌘K.
-Summary: five measured header archetypes (NAV-1 to NAV-5), shared mechanics every header needs, and remix rules. `[M]` marks values measured from the live site; `[derived]` marks values composed from measured craft rules where no single source exists.
+Summary: five measured header archetypes (NAV-1 to NAV-5), ruthless minimalism ceiling, shared mechanics every header needs, and remix rules. `[M]` marks values measured from the live site; `[derived]` marks values composed from measured craft rules where no single source exists.
+
+## Header minimalism ceiling (applies to every NAV archetype)
+
+- **Left:** mark + wordmark (or mark alone at `<360px`).
+- **Nav links:** **3–4 quiet text links max** (`13–14px`, muted ink). Every link resolves to a real route or section.
+- **Right utilities:** **at most 1 action** (1 primary CTA button, OR 1 proof chip, OR 1 quiet icon link). **Never** crowd the right side with a version pill + theme toggle + GitHub icon + CTA button all together — move version badges to `/download/` or the footer, and keep theme toggles in the footer unless live theme switching is a core product showcase.
 
 ## Pick in 10 seconds
 

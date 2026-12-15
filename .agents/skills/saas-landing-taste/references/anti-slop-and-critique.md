@@ -42,6 +42,8 @@ A calibration default (SKILL.md §7) without a written "chosen because" is a P1.
 | S8 | Skewed or 3D-tilted product stage | P1 | True-scale STAGE-1/2 |
 | S9 | Two bold moves competing | P1 | Keep one, quiet the other |
 | S10 | Caption text under/above an image or stage | P3 (P1 if it duplicates visible UI or section copy; see C-Dedupe) | Let visible UI and tab labels carry the meaning; keep captions only for non-obvious facts |
+| S11 | Pseudo-SaaS hero clutter (stacking CTA buttons + boxed multi-tab install widget + disclaimer microcopy above the product stage) or widget-crowded header (>1 right utility: version pill + theme toggle + social icon + CTA) | P1 | Strip hero to 3 beats (H1, 1 sentence, 1 action row); move install tables/version pills to `/download/` or footer |
+| S12 | Mismatched editorial serif or cramped 4-line split hero on a dev tool / SaaS app (unless editorial/research brand explicitly requested) | P1 | Use crisp sans-serif display + balanced 1–2 line hero framing |
 | L-Coherence | "One Gorgeous Screen" drop: bespoke hero followed by generic symmetric cards in sections 2–4 | P1 | Carry the hero's material/spatial language down the page with ≥ 2 distinct spatial silhouettes below the hero |
 
 ### Copy

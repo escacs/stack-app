@@ -78,7 +78,7 @@ The proof inventory decides the hero. The world list decides the metaphor and th
 
 1. Shortlist **3** surface archetypes from `references/visual-systems-and-motion.md` (SURF-1 to SURF-7). When starting a new direction, skip any surface already listed in `.taste/history.json`. A polish pass on the current direction keeps its surface. The file is one JSON array on one line: `[{"date":"YYYY-MM-DD","surface":"SURF-x","hero":"HERO-x","direction":"..."}]`.
 2. Score each 1-5 for fit against Buyer, World and One memory. Pick the winner and write one sentence on why it beats the other two.
-3. Pick a type pairing from the verified pairings table in the same file. Use a free substitute when the original is licensed.
+3. Pick a type pairing from the verified pairings table in the same file. Use a free substitute when the original is licensed. **Category rule for one-shots:** modern SaaS apps, dev tools, CLIs, and AI products default to crisp geometric/neo-grotesque sans-serif display (Inter, Geist, Switzer, Satoshi, system) at tight 1–2 line hero framing. Reserve serif display (Newsreader, IBM Plex Serif, Instrument Serif) strictly for editorial, research, publishing, or explicitly requested warm-editorial brands — never auto-deal a serif onto a CLI or SaaS app just to feel "different".
 4. Derive the accent (if any) from a World artifact, not from "brand blue". Write 4-6 hex/oklch values: canvas, sheet, ink, muted ink, hairline, accent.
 5. Name **one concrete domain-native material cue** from the World list (e.g. archival paper & ruled hairlines, matte chassis & micro LED slit, atmospheric horizon plate behind crisp chrome) and apply it to at least one interactive surface without adding canvas chroma > 0.02.
 6. **Upfront effects decision (design around it, don't bolt it on):** if the user hasn't already stated whether they want shaders, physics, liquid/glass surfaces, or bespoke motion, ask once before locking Step 3 (*"Include a `web-effects-craft` signature effects layer?"*). When **yes**, load `web-effects-craft` *now* so the hero framing, surface contrast, and interactive slots are architected around the signature effect from the start.
@@ -105,8 +105,9 @@ For the main landing page (`/`), pick exactly one archetype ID per slot (the Sta
 
 Composition rules:
 - No section archetype twice on one page. At most one contrasting ground band, meaning one section that inverts the theme (a dark band on a light page or a light band on a dark page). Tonal surface steps within one theme, such as Anthropic's ivory 100/150/200 or Zed's cream to sand, do not count.
-- **Viewport-calibrated interactive hero:** when the hero includes a product artifact, compose the first `1440×900` viewport so the h1, primary CTA, and a live interactive control (clickable tab, filter, stepper, or copyable command with feedback) are visible together above the fold.
-- **Full-page coherence (no "One Gorgeous Screen" trap):** carry the hero's material and spatial language through sections 2–4 rather than dropping into generic symmetric cards; use at least two distinct spatial silhouettes below the hero (e.g. asymmetric split, full-bleed workbench, sticky-index + proof) with zero consecutive identical grid shapes.
+- **Minimalist SaaS hero (3-beat ceiling):** keep the hero radically clean — (1) tight 1–2 line H1 (4–8 words, never wrapping to 4 lines in a cramped split column), (2) one plain sentence (≤ 18 words, no inline code pills), and (3) **one** action row (either 1 primary button + 1 quiet link, or 1 single-line install command). Never stack a button row *and* a boxed multi-tab CLI widget *and* a multi-line disclaimer paragraph all above the product stage; put full OS/CLI channel matrices on `/download/`.
+- **Ruthless header minimalism:** mark/wordmark on the left, **3–4 quiet links max**, and **at most 1 right-side action** (1 CTA button or 1 icon). Never crowd the header with a version pill + theme toggle + GitHub icon + button all at once; move version chips and secondary theme toggles to the footer or `/download/`.
+- **Full-page coherence (no "One Gorgeous Screen" trap):** carry the hero's material and spatial language through sections 2–4 rather than dropping into generic symmetric cards; use at least two distinct spatial silhouettes below the hero with zero consecutive identical grid shapes.
 - Choose the hero by the proof you have: a great screenshot → HERO-1; dense UI rebuildable in DOM → HERO-2; a tryable action → HERO-3 or HERO-6; mission or brand as product → HERO-4; terminal or native medium → HERO-5.
 - Name the one bold move and which section owns it.
 
@@ -209,15 +210,15 @@ T1 leads whenever it exists. T2 never renders UI, text, logos or real people. If
 | Motion moment | What the hero stagger reveals; one micro-demo | Timings | §5 motion floor |
 | Assets | Tier mix | Tier per slot | Tier rules in visual-assets file |
 
-## 7. Calibration: defaults you will reach for
+## 7. Calibration: defaults to check (not ban)
 
-Each of these is the most likely output of a model asked for "a SaaS landing page". Each is allowed only when `.taste/plan.md` says "chosen because …" with a reason from the brief. Otherwise replace it.
+Clean sans-serif display and calm dark/light surfaces are *good* defaults for SaaS — never flee into awkward serifs or cramped split layouts just to avoid them. Check these only when they turn into generic template habits, and justify or replace them in `.taste/plan.md`:
 
-- Near-black canvas (`#09090b`, `#0a0a0a`) with one accent.
-- Inter for everything.
-- Hairline bento grid of equal cards.
+- Unjustified purple/indigo glow accents on `#09090b` when the product has its own domain color or belongs on light paper/alabaster.
+- Hairline bento grid of 3 equal icon-top cards.
 - Monospace for non-code labels; middle-dot meta strings (`v1.0 · Open Source · MIT`) above the h1.
 - Uppercase, widely tracked eyebrow above every h2.
+- Pseudo-SaaS hero clutter (stacking CTA buttons + multi-tab install box + disclaimer microcopy above the product stage) or widget-crowded headers (version pill + theme icon + social icon + CTA).
 - Purple-to-blue gradients, glow orbs, gradient text.
 - Three equal feature cards with icon tiles.
 - Parallel-couplet headlines ("Fast for people. Built for agents.").

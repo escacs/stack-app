@@ -14,15 +14,17 @@ Summary: hero copy anatomy, six measured hero archetypes (HERO-1 to HERO-6), six
 | A terminal, keyboard or native medium | HERO-5 | STAGE-4 (dark) |
 | An API, SDK or editor whose output can render live | HERO-6 | STAGE-6 + STAGE-5 |
 
-## Hero copy anatomy (all archetypes)
+## Hero copy anatomy (minimalist SaaS 3-beat ceiling)
 
-1. **Optional version pill** above the h1, only for a real recent release: hairline, 13px, links to the changelog ("v2.4: native split panes →"). Never "✨ New".
-2. **h1, 4-10 words.** States the category or the job in plain words: "Email for developers", "Tools for building software together", "Where your teams plan, build, and review software" (pattern only, never reuse verbatim). No metaphors you have to decode.
-3. **Subhead, 1-2 sentences, 16-19px.** Names the mechanism and the real integrations or platforms by name.
-4. **Actions.** One primary (OS-aware download, "Start building", "Install") + one honest secondary (install command with copy, docs, GitHub). Humor at most once ("Steal our code (legally) ↗").
-5. **Micro row (optional).** Platforms or secondary apps as text links: "Also on iOS and Android".
+Real high-craft SaaS heroes (T3 Code, Linear, Vercel, Raycast) are ruthlessly minimal so the product stage commands attention:
 
-**First-Viewport Calibration.** When the hero has a product artifact, compose the first `1440×900` viewport so the h1, primary CTA, and a live interactive artifact control (clickable tab, filter, stepper, or copyable command with feedback) are simultaneously visible above the fold. Never push the product below a tall centered text block.
+1. **h1, 4–8 words, 1–2 lines max.** States the category or the job in plain words: "Email for developers", "Tools for building software together", "Where your teams plan, build, and review software" (pattern only, never reuse verbatim). Never let a cramped split column wrap the h1 onto 4 lines.
+2. **Subhead, 1 sentence (≤ 18 words), 16–18px.** Names the mechanism cleanly — no inline `<code>` pills, no two-paragraph pitch.
+3. **ONE action row.** Either `1 primary CTA + 1 quiet secondary link` (e.g. `Download` + `CLI & Docs →`), OR `1 compact single-line install command with Copy`. **Never** stack a button row + a boxed multi-tab install widget + a 2-line platform disclaimer paragraph all above the product stage — that creates "pseudo-SaaS" clutter. Move OS matrices, multi-channel CLI tables, and caveats to `/download/`.
+
+*Optional:* a quiet 1-line release link above the h1 only for a major active launch (never "✨ New"), and never combine it with extra microcopy below the actions.
+
+**First-Viewport Framing.** At `1440×900`, the 3-beat hero stack stays compact (~260–340px tall) so the top of the real product stage (`STAGE-1`–`STAGE-6`) is immediately visible above the fold without cramming the headline into a narrow split column.
 
 Load stagger (the page's one orchestrated moment), from T3 Code [M]:
 ```css
@@ -57,7 +59,7 @@ h1 { font-size: clamp(38px, 5.6vw, 76px); font-weight: 600; line-height: 1.05; l
 
 **Pick when.** The UI itself is the pitch and reads at 1180px wide.
 **Never when.** The screenshot is mostly empty states, or the product has no UI.
-**Remix.** Replace the floating tiles with nothing (quieter). Replace the action column with HERO-5's install bar as the secondary action.
+**Remix.** Replace the floating tiles with nothing (quieter). If the product is CLI-only with no desktop binary, swap the primary button for a single-line install command — never stack both a button row and a boxed multi-tab install widget above the stage.
 
 ---
 
