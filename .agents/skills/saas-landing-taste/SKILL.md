@@ -17,7 +17,7 @@ This skill is a method, not a look. It turns a product's real proof into a page 
 6. **The user's explicit words and named references beat this skill.** Then upstream artifacts, in the precedence order of §2.
 7. **Copy is plain.** The h1 names the category or the job. Buttons are verb + object. No exclamation marks, no buzzwords.
 8. **Brand names are a quality bar, not a costume.** Copy how a reference is built (structure, ratios, restraint). Never copy its words, assets, logo, or signature effect verbatim.
-9. **Zero redundant narration.** Every fact appears once. Never write a caption above or below a screenshot, tab bar, or live UI that narrates what the artifact already shows. Cap non-artifact marketing copy to ≤ 350 words on a launch page (≤ 500 for editorial).
+9. **Zero narrating captions.** Never write a caption above or below a screenshot, tab bar, or live UI that merely narrates what the artifact already shows.
 
 ## 2. Pick the mode: interoperable or standalone
 
@@ -80,8 +80,7 @@ The proof inventory decides the hero. The world list decides the metaphor and th
 2. Score each 1-5 for fit against Buyer, World and One memory. Pick the winner and write one sentence on why it beats the other two.
 3. Pick a type pairing from the verified pairings table in the same file. Use a free substitute when the original is licensed. **Category rule for one-shots:** modern SaaS apps, dev tools, CLIs, and AI products default to crisp geometric/neo-grotesque sans-serif display (Inter, Geist, Switzer, Satoshi, system) at tight 1–2 line hero framing. Reserve serif display (Newsreader, IBM Plex Serif, Instrument Serif) strictly for editorial, research, publishing, or explicitly requested warm-editorial brands — never auto-deal a serif onto a CLI or SaaS app just to feel "different".
 4. Derive the accent (if any) from a World artifact, not from "brand blue". Write 4-6 hex/oklch values: canvas, sheet, ink, muted ink, hairline, accent.
-5. Name **one concrete domain-native material cue** from the World list (e.g. archival paper & ruled hairlines, matte chassis & micro LED slit, atmospheric horizon plate behind crisp chrome) and apply it to at least one interactive surface without adding canvas chroma > 0.02.
-6. **Upfront effects decision (design around it, don't bolt it on):** if the user hasn't already stated whether they want shaders, physics, liquid/glass surfaces, or bespoke motion, ask once before locking Step 3 (*"Include a `web-effects-craft` signature effects layer?"*). When **yes**, load `web-effects-craft` *now* so the hero framing, surface contrast, and interactive slots are architected around the signature effect from the start.
+5. **Upfront effects decision (design around it, don't bolt it on):** if the user hasn't already stated whether they want shaders, physics, liquid/glass surfaces, or bespoke motion, ask once before locking Step 3 (*"Include a `web-effects-craft` signature effects layer?"*). When **yes**, load `web-effects-craft` *now* so the hero framing, surface contrast, and interactive slots are architected around the signature effect from the start.
 
 ### Step 3. Pick section archetypes & site routes
 
@@ -105,9 +104,9 @@ For the main landing page (`/`), pick exactly one archetype ID per slot (the Sta
 
 Composition rules:
 - No section archetype twice on one page. At most one contrasting ground band, meaning one section that inverts the theme (a dark band on a light page or a light band on a dark page). Tonal surface steps within one theme, such as Anthropic's ivory 100/150/200 or Zed's cream to sand, do not count.
-- **Minimalist SaaS hero (3-beat ceiling):** keep the hero radically clean — (1) tight 1–2 line H1 (4–8 words, never wrapping to 4 lines in a cramped split column), (2) one plain sentence (≤ 18 words, no inline code pills), and (3) **one** action row (either 1 primary button + 1 quiet link, or 1 single-line install command). Never stack a button row *and* a boxed multi-tab CLI widget *and* a multi-line disclaimer paragraph all above the product stage; put full OS/CLI channel matrices on `/download/`.
-- **Ruthless header minimalism:** mark/wordmark on the left, **3–4 quiet links max**, and **at most 1 right-side action** (1 CTA button or 1 icon). Never crowd the header with a version pill + theme toggle + GitHub icon + button all at once; move version chips and secondary theme toggles to the footer or `/download/`.
-- **Full-page coherence (no "One Gorgeous Screen" trap):** carry the hero's material and spatial language through sections 2–4 rather than dropping into generic symmetric cards; use at least two distinct spatial silhouettes below the hero with zero consecutive identical grid shapes.
+- **Tactile button & control craft:** style primary/secondary buttons, segmented controls, install bars, and cards with real depth — concentric radii (`R_outer = R_inner + padding`), crisp hairline rings or subtle top bevels, and clear hover/active press feedback (`scale(0.98)`). Never leave controls looking like plain unstyled rectangles.
+- **Clean, intentional header & hero:** keep the header uncluttered (mark left, 3–4 links, quiet right utilities) and let the hero stay focused on the h1, crisp mechanism subhead, primary/secondary actions, and the real product stage without bloated disclaimers.
+- **Full-page coherence:** carry the hero's surface, typography, and control craft cleanly through every section and sub-page (`/download/`, `/cli/`, etc.).
 - Choose the hero by the proof you have: a great screenshot → HERO-1; dense UI rebuildable in DOM → HERO-2; a tryable action → HERO-3 or HERO-6; mission or brand as product → HERO-4; terminal or native medium → HERO-5.
 - Name the one bold move and which section owns it.
 
@@ -189,8 +188,8 @@ T1 leads whenever it exists. T2 never renders UI, text, logos or real people. If
 - Self-hosted WOFF2, preload at most 2 files, `font-display: swap` with metric-override fallbacks.
 
 **Copy**
-- Zero redundant narration: every fact appears once. Never write a caption above or below a screenshot, tab bar, or live UI that narrates what the artifact already shows, and never repeat the same claim across eyebrow, h1, and subhead.
-- Non-artifact marketing copy ≤ 350 words on a launch page (≤ 500 for editorial); section subheads ≤ 1 sentence (≤ 20 words); feature blurbs ≤ 1 clause (≤ 14 words).
+- Zero narrating captions: never write a caption above or below a screenshot, tab bar, or live UI that repeats what the visible artifact already shows.
+- Write concrete, informative product copy (real commands, real mechanics, real platforms) — never empty buzzwords and never starved skeleton stubs.
 
 **Honesty**
 - No fake proof, fake urgency, email gates on docs/pricing/binaries, pre-checked boxes, exit-intent popups or chat widgets covering content.

@@ -14,17 +14,13 @@ Summary: hero copy anatomy, six measured hero archetypes (HERO-1 to HERO-6), six
 | A terminal, keyboard or native medium | HERO-5 | STAGE-4 (dark) |
 | An API, SDK or editor whose output can render live | HERO-6 | STAGE-6 + STAGE-5 |
 
-## Hero copy anatomy (minimalist SaaS 3-beat ceiling)
+## Hero copy anatomy (all archetypes)
 
-Real high-craft SaaS heroes (T3 Code, Linear, Vercel, Raycast) are ruthlessly minimal so the product stage commands attention:
-
-1. **h1, 4–8 words, 1–2 lines max.** States the category or the job in plain words: "Email for developers", "Tools for building software together", "Where your teams plan, build, and review software" (pattern only, never reuse verbatim). Never let a cramped split column wrap the h1 onto 4 lines.
-2. **Subhead, 1 sentence (≤ 18 words), 16–18px.** Names the mechanism cleanly — no inline `<code>` pills, no two-paragraph pitch.
-3. **ONE action row.** Either `1 primary CTA + 1 quiet secondary link` (e.g. `Download` + `CLI & Docs →`), OR `1 compact single-line install command with Copy`. **Never** stack a button row + a boxed multi-tab install widget + a 2-line platform disclaimer paragraph all above the product stage — that creates "pseudo-SaaS" clutter. Move OS matrices, multi-channel CLI tables, and caveats to `/download/`.
-
-*Optional:* a quiet 1-line release link above the h1 only for a major active launch (never "✨ New"), and never combine it with extra microcopy below the actions.
-
-**First-Viewport Framing.** At `1440×900`, the 3-beat hero stack stays compact (~260–340px tall) so the top of the real product stage (`STAGE-1`–`STAGE-6`) is immediately visible above the fold without cramming the headline into a narrow split column.
+1. **Optional release pill** above the h1, only for a real recent release: hairline, 13px, links to the changelog ("v2.4: native split panes →"). Never "✨ New".
+2. **h1, 4–10 words, 1–2 lines.** States the category or the job in plain words: "Email for developers", "Tools for building software together", "Where your teams plan, build, and review software" (pattern only, never reuse verbatim). Never let a cramped split column wrap the h1 onto 4 lines.
+3. **Subhead, 1–2 crisp sentences, 16–19px.** Names the mechanism and the real integrations or platforms concretely.
+4. **Actions.** One tactile primary CTA (OS-aware download, "Start building", "Install") + one honest secondary path (docs, GitHub, or a clean concentric install bar with Copy when CLI/install is the product's core workflow). Move exhaustive OS/channel tables and caveats to `/download/`.
+5. **First-Viewport Framing.** At `1440×900`, the hero stack stays balanced so the top of the real product stage (`STAGE-1`–`STAGE-6`) rises cleanly into the first viewport without cramming the headline.
 
 Load stagger (the page's one orchestrated moment), from T3 Code [M]:
 ```css
