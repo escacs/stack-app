@@ -909,9 +909,26 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .page-hero .hero__sub { max-width: 560px; }
 .page-hero__actions { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: 28px; }
 
-/* Streamlined Download Box: OS segmented switcher + direct clickable rows */
+/* Streamlined two-card Download Grid (Desktop + CLI in one balanced viewport) */
+.dl-grid {
+  width: min(100%, 1020px); margin: 40px auto 0;
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 20px; text-align: left; align-items: stretch;
+}
+.dl-card {
+  position: relative; display: flex; flex-direction: column; gap: 18px; min-width: 0;
+  padding: 24px; border-radius: var(--r-bento, 18px);
+  background: var(--surface-1, var(--bg-elev));
+  box-shadow: var(--bevel), 0 0 0 1px var(--ring, var(--border-strong)), var(--card-shadow);
+}
+.dl-card__head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+.dl-card__head h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.dl-card__ver { font: 500 12px/1 var(--font-mono); color: var(--fg-dim); }
+.dl-card .install { width: 100%; }
+
 .dl-box {
-  width: min(100%, 600px); margin: 36px auto 0;
   padding: 4px; border-radius: var(--r-panel);
   background: var(--fill); box-shadow: 0 0 0 1px var(--border);
   text-align: left;
@@ -936,38 +953,39 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
 .dl-panel[hidden] { display: none; }
 .dl-row {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 16px 20px; border-top: 1px solid var(--border);
+  padding: 14px 16px; border-top: 1px solid var(--border);
   transition: background-color 160ms ease;
 }
 .dl-row:first-child { border-top: 0; }
 .dl-row:hover { background: var(--fill); }
 .dl-row__info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dl-row__title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; color: var(--fg); }
+.dl-row__title { display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 500; color: var(--fg); }
 .dl-row__tag {
   font: 500 11px/1 var(--font-sans); color: var(--fg-muted);
   padding: 3px 7px; border-radius: 999px;
   background: var(--fill-hover); box-shadow: inset 0 0 0 1px var(--border-strong);
 }
-.dl-row__file { font: 12.5px/1.4 var(--font-mono); color: var(--fg-dim); overflow-wrap: anywhere; }
+.dl-row__file { font: 12px/1.4 var(--font-mono); color: var(--fg-dim); overflow-wrap: anywhere; }
 .dl-row__act {
-  flex: none; width: 32px; height: 32px; border-radius: 999px;
+  flex: none; width: 30px; height: 30px; border-radius: 999px;
   display: inline-grid; place-items: center;
   color: var(--fg-muted); background: var(--fill); box-shadow: inset 0 0 0 1px var(--border);
   transition: color 160ms ease, background-color 160ms ease, transform 180ms var(--ease-out);
 }
 .dl-row:hover .dl-row__act { color: var(--btn-fg); background: var(--btn-bg); box-shadow: none; transform: translateY(1px); }
 .dl-row__act svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dl-notes { display: grid; gap: 8px; font-size: 13px; color: var(--fg-dim); }
+.dl-notes code { font-size: 11.5px; }
 .dl-foot {
+  margin-top: auto; padding-top: 14px; border-top: 1px solid var(--border);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
-  padding: 11px 16px 8px; font-size: 12.5px; color: var(--fg-dim);
+  font-size: 12.5px; color: var(--fg-dim);
 }
 .dl-foot a { color: var(--fg-muted); transition: color 160ms ease; }
 .dl-foot a:hover { color: var(--fg); }
-
-.cli-dl { display: flex; flex-direction: column; align-items: center; margin-top: 32px; gap: 16px; }
-.cli-dl .install { width: min(100%, 680px); }
-.cli-dl__note { font-size: 13.5px; color: var(--fg-dim); text-align: center; max-width: 64ch; }
-.cli-dl__note code { font-size: 12px; }
+@media (max-width: 860px) {
+  .dl-grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Two-up cards for requirements, skill install, etc. */
 .split { margin-top: 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
