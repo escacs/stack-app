@@ -15,7 +15,6 @@ import { ToastRegion } from './toast';
 import { Overlays } from './views/Palette';
 import TitleBar from './views/TitleBar';
 import { Destinations, HeaderTools, ScopeSwitcher } from './views/TopBar';
-import BrowseKinds from './views/BrowseKinds';
 import Marketplaces from './views/Marketplaces';
 import Home from './views/Home';
 import Browse from './views/Browse';
@@ -211,9 +210,6 @@ export default function App() {
         }
       />
       <div class="sa-shell__workspace">
-        <Show when={calm() && view() === 'browse'}>
-          <BrowseKinds scenario={hash().scenario} segs={segs()} />
-        </Show>
         <div class="sa-shell__sheet-wrap">
       <main id="app" class="sa-shell__sheet" tabindex="-1">
         <Switch>
