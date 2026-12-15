@@ -1,6 +1,8 @@
-// Stack site (/, /download/, /cli/): theme, OS detection, install tabs + copy buttons,
-// screenshot stage + lightbox, terminal format switch, sliding tab pill, pointer sheen,
-// footer wordmark light, docs table-of-contents spy, mobile menu.
+// Stack site (/, /download/): theme, OS detection, install tabs + copy buttons, app
+// stage tabs, terminal format switch, publish-workflow + sources tablists, harness hub
+// command switcher, T3 worktree sync demo, sliding tab pill, footer wordmark light,
+// docs table-of-contents spy, mobile menu, refresh-rate-synced smooth scrollbar.
+// Card glare/tilt, beams, magnet and decrypt belong to effects.js ([data-fx-*]).
 (function () {
   'use strict';
   var doc = document.documentElement;
@@ -344,34 +346,133 @@
     lb.addEventListener('close', function () { closing = false; doc.classList.remove('lb-open'); cancelAll(); });
   }
 
-  /* ---------- Terminal: Human vs --json (stacked panels, crossfade) ---------- */
+  /* ---------- Stacked tab panels: 180ms crossfade (instant without motion) ----------
+     Panels share one grid cell / absolute box, so both are visible during the swap. */
+  function swapPanels(from, to) {
+    if (!to || from === to) return;
+    [from, to].forEach(function (el) { el && el.getAnimations && el.getAnimations().forEach(function (an) { an.cancel(); }); });
+    to.hidden = false;
+    if (!from) return;
+    if (!motionOK() || !to.animate) { from.hidden = true; return; }
+    to.animate([
+      { opacity: 0, transform: 'translate3d(0,4px,0) scale(.988)' },
+      { opacity: 1, transform: 'none' }
+    ], { duration: 180, easing: 'ease-out' });
+    var out = from.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
+    out.onfinish = function () { from.hidden = true; out.cancel(); };
+  }
+  // A tablist whose tabs each control one panel ([aria-controls]); onSwap(tab) runs after.
+  function panelTabs(list, onSwap) {
+    var shown = null;
+    var api = tablist(list, function (tab) {
+      var next = document.getElementById(tab.getAttribute('aria-controls'));
+      if (!shown) {
+        api.tabs.forEach(function (t) {
+          var p = document.getElementById(t.getAttribute('aria-controls'));
+          if (p && !p.hidden && p !== next) shown = p;
+        });
+      }
+      swapPanels(shown, next);
+      shown = next;
+      if (onSwap) onSwap(tab);
+    });
+    return api;
+  }
+
+  /* ---------- Terminal: Human vs --json ---------- */
   var seg = document.querySelector('.seg');
   var termTitle = document.getElementById('term-title');
   if (seg) {
-    var swapPanels = function (from, to) {
-      if (!to || from === to) return;
-      [from, to].forEach(function (el) { el && el.getAnimations().forEach(function (an) { an.cancel(); }); });
-      to.hidden = false;
-      if (!from) return;
-      if (!motionOK()) { from.hidden = true; return; }
-      to.animate([
-        { opacity: 0, transform: 'translate3d(0,4px,0) scale(.988)' },
-        { opacity: 1, transform: 'none' }
-      ], { duration: 180, easing: 'ease-out' });
-      var out = from.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
-      out.onfinish = function () { from.hidden = true; out.cancel(); };
-    };
-    var termShown = null;
-    var tt = tablist(seg, function (tab) {
-      var next = document.getElementById(tab.getAttribute('aria-controls'));
-      if (!termShown) termShown = seg.closest('.term').querySelector('.term__panel:not([hidden])');
-      swapPanels(termShown, next);
-      termShown = next;
-      termTitle.textContent = tab.id === 'tt-json' ? '$ stack list --json' : '$ stack list';
+    panelTabs(seg, function (tab) {
+      if (termTitle) termTitle.textContent = tab.id === 'tt-json' ? '$ stack list --json' : '$ stack list';
     });
   }
 
-  /* ---------- Pointer-tracked light: card sheen + footer wordmark ----------
+  /* ---------- Bento: publish workflow (direct-push | pull-request | fork-pr | read-only) ---------- */
+  var wfTabs = document.querySelector('.pills[aria-label="Publish workflow"]');
+  var wfNote = document.getElementById('wf-note');
+  if (wfTabs) {
+    panelTabs(wfTabs, function (tab) {
+      if (wfNote) wfNote.textContent = tab.getAttribute('data-note') || '';
+    });
+  }
+
+  /* ---------- Bento: catalog sources (Git repo | Claude Skills | shadcn/ui) ---------- */
+  var srcTabs = document.querySelector('.pills[aria-label="Catalog source"]');
+  if (srcTabs) panelTabs(srcTabs);
+
+  /* ---------- Harness hub: hover/focus a harness to target it in the command ----------
+     The base command text never changes (effects.js may decrypt it); only the flag does. */
+  var hub = document.querySelector('[data-fx-beam-stage]');
+  var hubCmd = hub && hub.querySelector('.hub__cmd');
+  var hubFlag = hub && hub.querySelector('.hub__flag');
+  if (hub && hubCmd && hubFlag) {
+    var HUB_BASE = 'stack skill install';
+    var hubNodes = Array.prototype.slice.call(hub.querySelectorAll('[data-harness]'));
+    var hubCurrent = null;
+    var setHarness = function (id) {
+      if (id === hubCurrent) return;
+      hubCurrent = id;
+      var cmd = id ? HUB_BASE + ' --harness ' + id : HUB_BASE;
+      hubFlag.textContent = id ? ' --harness ' + id : '';
+      hubCmd.setAttribute('data-copy', cmd);
+      hubCmd.setAttribute('aria-label', 'Copy command: ' + cmd);
+      hub.classList.toggle('is-focus', !!id);
+      hubNodes.forEach(function (n) { n.classList.toggle('is-active', n.getAttribute('data-harness') === id); });
+    };
+    hubNodes.forEach(function (n) {
+      var id = n.getAttribute('data-harness');
+      n.addEventListener('pointerenter', function () { setHarness(id); });
+      n.addEventListener('pointerleave', function () { if (hubCurrent === id) setHarness(null); });
+      n.addEventListener('focus', function () { setHarness(id); });
+      n.addEventListener('blur', function () { if (hubCurrent === id) setHarness(null); });
+    });
+    // Copy is handled by the global [data-copy] listener; then fire all seven beams.
+    hubCmd.addEventListener('click', function () {
+      if (window.StackFX && typeof window.StackFX.fireAllBeams === 'function') window.StackFX.fireAllBeams();
+    });
+  }
+
+  /* ---------- Bento: T3 worktree sync demo (rows tick green in order) ---------- */
+  var wtList = document.querySelector('.wt__list');
+  var wtBtn = document.getElementById('wt-sync');
+  var wtStatus = document.getElementById('wt-status');
+  if (wtList && wtBtn) {
+    var wtRows = Array.prototype.slice.call(wtList.querySelectorAll('.wt__row'));
+    var wtTimers = [];
+    var wtBusy = false;
+    var wtDone = function () {
+      wtBusy = false;
+      wtBtn.removeAttribute('aria-busy');
+      wtBtn.textContent = 'Sync worktrees';
+      if (wtStatus) wtStatus.textContent = wtRows.length + ' worktrees synced';
+    };
+    var runSync = function () {
+      if (wtBusy) return;
+      wtBusy = true;
+      wtTimers.forEach(clearTimeout);
+      wtTimers = [];
+      wtBtn.setAttribute('aria-busy', 'true');
+      wtBtn.textContent = 'Syncing…';
+      if (wtStatus) wtStatus.textContent = '';
+      if (!motionOK()) {
+        wtRows.forEach(function (r) { r.setAttribute('data-state', 'ok'); });
+        wtDone();
+        return;
+      }
+      wtRows.forEach(function (r) { r.setAttribute('data-state', 'pending'); });
+      var STEP = 360;
+      wtRows.forEach(function (r, i) {
+        wtTimers.push(setTimeout(function () { r.setAttribute('data-state', 'syncing'); }, 160 + i * STEP));
+        wtTimers.push(setTimeout(function () { r.setAttribute('data-state', 'ok'); }, 160 + i * STEP + 300));
+      });
+      wtTimers.push(setTimeout(wtDone, 160 + wtRows.length * STEP + 120));
+    };
+    document.querySelectorAll('[data-wt-trigger]').forEach(function (b) { b.addEventListener('click', runSync); });
+  }
+
+  /* ---------- Pointer-tracked light: footer wordmark ----------
+     Bento cards carry [data-fx-spotlight] and are lit by effects.js only.
      pointermove only stores numbers; one rAF per frame reads rects, then writes vars. */
   function spotlight(group, targets, xVar, yVar) {
     var px = 0, py = 0, raf = 0, inside = false;
@@ -395,16 +496,6 @@
       group.classList.remove('is-lit');
     }, { passive: true });
   }
-  var strip = document.querySelector('.strip');
-  if (strip) {
-    var cells = Array.prototype.slice.call(strip.children);
-    cells.forEach(function (c) { c.classList.add('fx-sheen'); });
-    spotlight(strip, cells, '--mx', '--my');
-  }
-  document.querySelectorAll('.cmds, .diff, .term').forEach(function (card) {
-    card.classList.add('fx-sheen');
-    spotlight(card, [card], '--mx', '--my');
-  });
   var wordmark = document.querySelector('.footer__wordmark');
   if (wordmark) spotlight(wordmark, [wordmark], '--fx', '--fy');
 
