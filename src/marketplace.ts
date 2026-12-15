@@ -349,3 +349,15 @@ export async function fetchMarketplaceSource(
   marketplaceCache.set(source.url, items);
   return items;
 }
+
+/** Group items by source name, keeping the configured source order. */
+export function groupBySource(items: readonly MarketplaceItem[], order: readonly string[]): { name: string; items: MarketplaceItem[] }[] {
+  const by = new Map<string, MarketplaceItem[]>();
+  for (const it of items) {
+    const list = by.get(it.sourceName);
+    if (list) list.push(it);
+    else by.set(it.sourceName, [it]);
+  }
+  const names = [...order.filter((n) => by.has(n)), ...[...by.keys()].filter((n) => !order.includes(n))];
+  return names.map((name) => ({ name, items: by.get(name) ?? [] }));
+}

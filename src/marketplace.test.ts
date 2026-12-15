@@ -14,6 +14,7 @@ import {
   parseGitHubSkillsList,
   parseShadcnRegistryJson,
 } from './marketplace';
+import { groupBySource } from './marketplace';
 
 const claudeSrc: MarketplaceSource = {
   name: 'Anthropic Skills',
@@ -197,5 +198,17 @@ describe('fetchMarketplaceSource', () => {
     const items = await fetchMarketplaceSource(claudeSrc, { fetchImpl: fetchMock as unknown as typeof fetch });
     expect(items).toHaveLength(1);
     expect(items[0].name).toBe('webapp-testing');
+  });
+});
+
+describe('groupBySource', () => {
+  const it2 = (name: string, sourceName: string) => ({ id: `${sourceName}::${name}`, name, title: name, kind: 'skill' as const, description: '', sourceName, sourceUrl: '', sourceKind: 'claude-skills' as const, installRef: name, tags: [] });
+  it('keeps the configured source order, unknown sources last', () => {
+    const g = groupBySource([it2('a', 'B'), it2('b', 'Z'), it2('c', 'A'), it2('d', 'B')], ['A', 'B']);
+    expect(g.map((x) => [x.name, x.items.map((i) => i.name)])).toEqual([
+      ['A', ['c']],
+      ['B', ['a', 'd']],
+      ['Z', ['b']],
+    ]);
   });
 });

@@ -21,6 +21,7 @@ import './styles/stack-alabaster/command.css';
 import './styles/stack-alabaster/shell.css';
 import './styles/humanize.css';
 import './app.css';
+import './styles/calm.css';
 import './styles/stack-alabaster/dark-fixes.css';
 import { render } from 'solid-js/web';
 import App from './App';

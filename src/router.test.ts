@@ -1,6 +1,6 @@
 // Tests for hash routing (src/router.ts): scenario/route splitting.
 import { describe, expect, it } from 'vitest';
-import { href, legacyRedirect, parseHash, resolveView } from './router';
+import { destinationOf, href, legacyRedirect, parseHash, resolveSettingsTab, resolveView } from './router';
 
 describe('parseHash', () => {
   it('defaults an empty hash to populated + home', () => {
@@ -63,11 +63,48 @@ describe('resolveView', () => {
     expect(legacyRedirect(['project'])).toBeNull();
   });
 
+  it('maps the marketplaces destination', () => {
+    expect(resolveView(['marketplaces'])).toBe('marketplaces');
+  });
+
+  it('redirects moved marketplace, permissions and settings routes', () => {
+    expect(legacyRedirect(['browse', 'marketplaces'])).toEqual(['marketplaces']);
+    expect(legacyRedirect(['repo', 'marketplaces'])).toEqual(['marketplaces']);
+    expect(legacyRedirect(['repo', 'access'])).toEqual(['repo', 'catalog']);
+    expect(legacyRedirect(['repo', 'catalog', 'skills', 'x'])).toBeNull();
+    expect(legacyRedirect(['settings', 'settings-remotes'])).toEqual(['settings', 'integrations']);
+    expect(legacyRedirect(['settings', 'nope'])).toEqual(['settings']);
+    expect(legacyRedirect(['settings', 'stack'])).toBeNull();
+    expect(legacyRedirect(['settings'])).toBeNull();
+  });
+
   it('keeps the old installed route as a project alias', () => {
     expect(resolveView(['installed'])).toBe('project');
   });
 
   it('reports unknown routes as missing', () => {
     expect(resolveView(['nope'])).toBe('missing');
+  });
+});
+
+describe('destinationOf', () => {
+  it('lights one header tab per working view and none on Home or Settings', () => {
+    expect(destinationOf('project')).toBe('project');
+    expect(destinationOf('browse')).toBe('browse');
+    expect(destinationOf('marketplaces')).toBe('marketplaces');
+    expect(destinationOf('repo')).toBe('repo');
+    expect(destinationOf('home')).toBeNull();
+    expect(destinationOf('settings')).toBeNull();
+    expect(destinationOf('missing')).toBeNull();
+  });
+});
+
+describe('resolveSettingsTab', () => {
+  it('defaults to General and reads the tab from the route', () => {
+    expect(resolveSettingsTab(['settings'])).toBe('general');
+    expect(resolveSettingsTab(['settings', 'shortcuts'])).toBe('shortcuts');
+    expect(resolveSettingsTab(['settings', 'settings-appearance'])).toBe('general');
+    expect(resolveSettingsTab(['settings', 'settings-account'])).toBe('stack');
+    expect(resolveSettingsTab(['home'])).toBe('general');
   });
 });

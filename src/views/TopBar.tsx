@@ -1,12 +1,19 @@
-// The titlebar's two slots.
-// Center: ONLY the clean Project | Browse segmented switcher inside a project
-// (#/project, #/browse); completely empty on Home, Settings, and Stack Repo.
-// Right: busy indicator, node-missing badge, compact worktree pill + project
-// picker (only inside a project), the stack repo chrome (branch, Pull N, open
-// PR; only in Stack repo), and the clean avatar/account menu button.
+// The header's three slots (see TitleBar for the frame). The header is the
+// same on every working screen; only the active tab and the status text
+// change.
+// - ScopeSwitcher: `project · worktree ▾`, one neutral control for the open
+//   project, recent projects, worktrees and Switch project… (⌘O).
+// - Destinations: Project | Browse | Marketplaces | Repo text tabs; Project
+//   carries a count badge when imports need attention. Home and Settings are
+//   reached by the brand and the gear, so no tab is lit there.
+// - HeaderTools: a status slot (the running op, or "node missing"), the
+//   Settings gear, and the account menu (identity, command palette, workers,
+//   and Install update… when one is ready). Theme and Home are not in it:
+//   each already has one home (Settings › General, the brand).
 import { placeFixed } from '../menuPlace';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import {
+  appUpdate,
   attentionCount,
   authInfo,
   busy,
@@ -21,138 +28,56 @@ import {
   workerName,
   workers,
 } from '../store';
-import { href, resolveView } from '../router';
+import { DESTINATIONS, destinationOf, href, resolveView, type Destination } from '../router';
 import { Icon } from '../icons';
 import { openPalette } from '../overlays';
 import { parseBinding, shortcuts } from '../shortcuts';
 import { t3Info, worktreeLabel } from '../t3';
-import { theme, toggleTheme } from '../theme';
-import { SegmentedNav } from '../ui';
+import { rovingGroup } from '../roving';
+import { roleLabel } from '../repoAccess';
 import { Keys } from './Palette';
-import { canManageRepo, roleLabel } from './Home';
-import { prStatusText, pullRepo, repoPulling, repoSync } from '../repoSync';
-
-/** `stack/vikas/add-pdf-tags` → `…/add-pdf-tags` once it would crowd the toolbar. */
-function shortBranch(b: string): string {
-  if (b.length <= 24) return b;
-  const leaf = b.split('/').pop() ?? b;
-  return leaf.length <= 22 ? `…/${leaf}` : `${leaf.slice(0, 21)}…`;
-}
-
-/** Branch, `Pull N` when origin is ahead, and the branch's open PR: the Stack repo's git state, native-toolbar style. */
-function RepoChrome() {
-  return (
-    <Show when={repoSync()}>
-      {(st) => (
-        <div class="repochrome">
-          <span class="repochrome__branch" title={`On branch ${st().branch}`}>
-            <Icon name="branch" size={12} />
-            <span class="mono">{shortBranch(st().branch)}</span>
-          </span>
-          <Show when={st().behind > 0}>
-            <button
-              type="button"
-              class="repochrome__btn"
-              disabled={repoPulling()}
-              title={`Pull ${st().behind} new ${st().behind === 1 ? 'commit' : 'commits'} from origin`}
-              onClick={() => void pullRepo()}
-            >
-              <Icon name="download" size={12} />
-              {repoPulling() ? 'Pulling…' : `Pull ${st().behind}`}
-            </button>
-          </Show>
-          <Show when={st().currentPr}>
-            {(pr) => (
-              <a
-                class="repochrome__pr"
-                href={pr().url}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-checks={pr().checksState}
-                title={[`#${pr().number} ${pr().title}`, prStatusText(pr()), 'Open on GitHub'].filter(Boolean).join('\n')}
-              >
-                <span class="repochrome__dot" aria-hidden="true" />#{pr().number}
-              </a>
-            )}
-          </Show>
-        </div>
-      )}
-    </Show>
-  );
-}
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
-const PROJECT_VIEWS = [
-  { key: 'project', label: 'Project' },
-  { key: 'browse', label: 'Browse' },
-] as const;
+const DEST_LABEL: Record<Destination, string> = {
+  project: 'Project',
+  browse: 'Browse',
+  marketplaces: 'Marketplaces',
+  repo: 'Repo',
+};
 
-export function ViewSwitch(props: { scenario: string; segs: string[] }) {
-  const view = () => resolveView(props.segs);
-  const inProjectContext = () => view() === 'project' || view() === 'browse';
-
-  return (
-    <Show when={inProjectContext()}>
-      <div class="topbar-center">
-        <SegmentedNav
-          label="views"
-          current={view()}
-          items={PROJECT_VIEWS.map((v) => ({
-            key: v.key,
-            label: v.label,
-            href: href(props.scenario, v.key),
-            ...(v.key === 'project' && attentionCount() > 0
-              ? { badge: attentionCount(), badgeLabel: `Project, ${attentionCount()} ${attentionCount() === 1 ? 'needs' : 'need'} attention` }
-              : {}),
-          }))}
-        />
-      </div>
-    </Show>
-  );
-}
-
-type MenuKind = 'project' | 'user' | 'worktree';
-
-export function TitleTools(props: { scenario: string; segs: string[] }) {
-  const [open, setOpen] = createSignal<MenuKind | null>(null);
-  const [pos, setPos] = createSignal({ top: 0, right: 0 });
-  const [avatarFailed, setAvatarFailed] = createSignal(false);
-  createEffect(() => {
-    // Reset image error state whenever the synced avatar URL updates.
-    authInfo()?.avatarUrl;
-    setAvatarFailed(false);
-  });
+/** Menus share one keyboard model: arrows move, Home/End jump, Esc/Tab close. */
+function useMenu() {
+  const [open, setOpen] = createSignal(false);
+  const [pos, setPos] = createSignal({ top: 0, left: 0, right: 0 });
   let trigger: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
-
+  const items = (): HTMLElement[] => [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
   const onDoc = (ev: PointerEvent) => {
     const t = ev.target as Node;
     if (!menu?.contains(t) && !trigger?.contains(t)) close(false);
   };
-  function show(kind: MenuKind, btn: HTMLButtonElement) {
-    if (open() === kind) return close(true);
+  function close(refocus: boolean) {
+    setOpen(false);
+    document.removeEventListener('pointerdown', onDoc, true);
+    if (refocus) trigger?.focus();
+  }
+  function show(btn: HTMLButtonElement) {
+    if (open()) return close(true);
     trigger = btn;
     const r = btn.getBoundingClientRect();
-    setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
-    setOpen(kind);
+    setPos({ top: r.bottom + 6, left: r.left, right: Math.max(8, window.innerWidth - r.right) });
+    setOpen(true);
     document.addEventListener('pointerdown', onDoc, true);
     queueMicrotask(() => {
       if (menu) placeFixed(menu, r);
       items()[0]?.focus();
     });
   }
-  function close(refocus: boolean) {
-    setOpen(null);
-    document.removeEventListener('pointerdown', onDoc, true);
-    if (refocus) trigger?.focus();
-  }
   onCleanup(() => document.removeEventListener('pointerdown', onDoc, true));
-
-  const items = (): HTMLButtonElement[] => [...(menu?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])];
-  const onMenuKey = (ev: KeyboardEvent) => {
+  const onKey = (ev: KeyboardEvent) => {
     const list = items();
-    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const i = list.indexOf(document.activeElement as HTMLElement);
     const k = ev.key;
     if (k === 'ArrowDown') list[(i + 1) % list.length]?.focus();
     else if (k === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus();
@@ -166,88 +91,167 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
     ev.preventDefault();
     ev.stopPropagation();
   };
+  const pick = (fn: () => void) => () => {
+    close(false);
+    fn();
+  };
+  return { open, pos, show, close, onKey, pick, setMenu: (el: HTMLDivElement) => (menu = el) };
+}
 
-  const view = () => resolveView(props.segs);
-  const inProjectContext = () => view() === 'project' || view() === 'browse';
+/** `my-app · main ▾`: the open project and worktree, and the way to switch either. */
+export function ScopeSwitcher() {
+  const m = useMenu();
   const recents = () => (config()?.recentProjects ?? []).filter((p) => p !== project()).slice(0, 5);
   const worktrees = () => t3Info()?.worktrees ?? [];
-  const currentWorktree = () => worktrees().find((w) => w.isCurrent) ?? null;
+  const current = () => worktrees().find((w) => w.isCurrent) ?? null;
+  const wtName = (w: NonNullable<ReturnType<typeof current>>) => w.branch ?? (w.detached ? 'detached' : worktreeLabel(w));
 
+  return (
+    <>
+      <button
+        type="button"
+        class="scopepill"
+        title={project() ? `${project()}${current() ? `\nWorktree: ${current()?.path}` : ''}` : 'Open a project folder'}
+        aria-haspopup="menu"
+        aria-expanded={m.open()}
+        onClick={(e) => (project() ? m.show(e.currentTarget) : switchProject())}
+      >
+        <Show when={project()} fallback={<span class="scopepill__label">Open project…</span>}>
+          <span class="scopepill__label">{leaf(project() as string)}</span>
+          <Show when={current() && worktrees().length > 1}>
+            <span class="scopepill__sep" aria-hidden="true">·</span>
+            <span class="scopepill__wt">{wtName(current() as NonNullable<ReturnType<typeof current>>)}</span>
+          </Show>
+          <Icon name="chevronDown" size={11} class="scopepill__caret" />
+        </Show>
+      </button>
+      <Show when={m.open()}>
+        <div
+          ref={m.setMenu}
+          class="pillmenu"
+          role="menu"
+          aria-label="Project and worktree"
+          style={{ top: `${m.pos().top}px`, left: `${m.pos().left}px` }}
+          onKeyDown={m.onKey}
+        >
+          <p class="pillmenu__cur" title={project() ?? ''}>{project() ?? 'No project open'}</p>
+          <Show when={worktrees().length > 1}>
+            <p class="pillmenu__group">Worktrees</p>
+            <For each={worktrees()}>
+              {(w) => (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={w.isCurrent}
+                  class="pillmenu__item"
+                  title={w.path}
+                  onClick={m.pick(() => !w.isCurrent && void switchTargetDir(w.path))}
+                >
+                  <Icon name={w.isCurrent ? 'check' : 'branch'} size={14} />
+                  <span class="pillmenu__label">{wtName(w)}</span>
+                </button>
+              )}
+            </For>
+            <div class="pillmenu__sep" role="separator" />
+          </Show>
+          <Show when={recents().length}>
+            <p class="pillmenu__group">Recent projects</p>
+            <For each={recents()}>
+              {(p) => (
+                <button type="button" role="menuitem" class="pillmenu__item" title={p} onClick={m.pick(() => void chooseProject(p))}>
+                  <Icon name="folder" size={14} />
+                  <span class="pillmenu__label">{leaf(p)}</span>
+                  <span class="pillmenu__meta">{p.split(/[\\/]+/).filter(Boolean).slice(-3, -1).join('/')}</span>
+                </button>
+              )}
+            </For>
+            <div class="pillmenu__sep" role="separator" />
+          </Show>
+          <button type="button" role="menuitem" class="pillmenu__item" onClick={m.pick(switchProject)}>
+            <Icon name="search" size={14} />
+            <span class="pillmenu__label">Switch project…</span>
+            <Keys combo={{ mod: true, key: 'o' }} />
+          </button>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+/** Project | Browse | Marketplaces | Repo, the same on every screen. */
+export function Destinations(props: { scenario: string; segs: string[] }) {
+  const active = () => destinationOf(resolveView(props.segs));
+  const badge = () => attentionCount();
+  return (
+    <nav class="destinations" aria-label="Destinations" ref={(el) => rovingGroup('a.destinations__tab', 'horizontal')(el)}>
+      <For each={DESTINATIONS}>
+        {(d) => (
+          <a
+            class="destinations__tab"
+            href={href(props.scenario, d)}
+            data-active={active() === d ? '' : undefined}
+            aria-current={active() === d ? 'page' : undefined}
+            aria-label={d === 'project' && badge() > 0 ? `Project, ${badge()} ${badge() === 1 ? 'needs' : 'need'} attention` : undefined}
+          >
+            {DEST_LABEL[d]}
+            <Show when={d === 'project' && badge() > 0}>
+              <span class="destinations__badge" aria-hidden="true">{badge()}</span>
+            </Show>
+          </a>
+        )}
+      </For>
+    </nav>
+  );
+}
+
+/** Status slot, Settings gear, account menu. */
+export function HeaderTools(props: { scenario: string; segs: string[] }) {
+  const m = useMenu();
+  const [avatarFailed, setAvatarFailed] = createSignal(false);
+  createEffect(() => {
+    // Reset the image error whenever the synced avatar URL changes.
+    authInfo()?.avatarUrl;
+    setAvatarFailed(false);
+  });
+  const onSettings = () => resolveView(props.segs) === 'settings';
   const userInitial = () => {
     const name = authInfo()?.login || workerName();
     return name ? name.slice(0, 1).toUpperCase() : null;
   };
 
-  const pick = (fn: () => void) => () => {
-    close(false);
-    fn();
-  };
-
   return (
     <>
-      <Show when={busy()}>
-        <span class="busytxt" role="status">
-          {busy()}…
-        </span>
-      </Show>
-      <Show when={node()?.ok === false}>
-        <span class="topbar-warn" title={node()?.error ?? 'node missing'}>
-          node missing
-        </span>
-      </Show>
-      <Show when={inProjectContext() && currentWorktree()}>
-        {(wt) => (
-          <button
-            type="button"
-            class="wtpill"
-            title={worktrees().length > 1 ? `Active worktree: ${wt().path} (click to switch)` : wt().path}
-            aria-haspopup={worktrees().length > 1 ? 'menu' : undefined}
-            aria-expanded={worktrees().length > 1 ? open() === 'worktree' : undefined}
-            disabled={worktrees().length <= 1}
-            onClick={(e) => {
-              if (worktrees().length > 1) show('worktree', e.currentTarget);
-            }}
-          >
-            <Icon name="branch" size={12} />
-            <span class="wtpill__label">{wt().branch ?? (wt().detached ? 'detached' : worktreeLabel(wt()))}</span>
-          </button>
-        )}
-      </Show>
-      <Show when={inProjectContext() && config()}>
-        <button
-          type="button"
-          class="projpill"
-          title={project() ?? 'Choose a project'}
-          aria-haspopup="menu"
-          aria-expanded={open() === 'project'}
-          onClick={(e) => show('project', e.currentTarget)}
-        >
-          <Icon name="folder" size={12} />
-          <span class="projpill__label">{project() ? leaf(project() as string) : 'Project'}</span>
-          <Icon name="chevronDown" size={11} class="projpill__caret" />
-        </button>
-      </Show>
-      <Show when={view() === 'repo'}>
-        <RepoChrome />
-      </Show>
+      <span class="hstatus" role="status" aria-live="polite">
+        <Show when={busy()}>
+          <span class="hstatus__busy">
+            <span class="hstatus__spin" aria-hidden="true" />
+            {busy()}…
+          </span>
+        </Show>
+        <Show when={!busy() && node()?.ok === false}>
+          <span class="hstatus__warn" title={node()?.error ?? 'node missing'}>
+            node missing
+          </span>
+        </Show>
+      </span>
       <a
         href={href(props.scenario, 'settings')}
-        class="topbar-icon-btn"
+        class="hicon"
         aria-label="Settings"
-        aria-current={view() === 'settings' ? 'page' : undefined}
-        data-active={view() === 'settings' ? '' : undefined}
+        aria-current={onSettings() ? 'page' : undefined}
+        data-active={onSettings() ? '' : undefined}
         title="Settings"
       >
-        <Icon name="settings" size={14} />
+        <Icon name="settings" size={15} />
       </a>
       <button
         type="button"
         class="avatar-btn"
-        aria-label="Account and menu"
+        aria-label={appUpdate() ? 'Account and menu, an app update is ready' : 'Account and menu'}
         aria-haspopup="menu"
-        aria-expanded={open() === 'user'}
+        aria-expanded={m.open()}
         title={authInfo()?.login ? `@${authInfo()?.login}` : authInfo()?.name ?? workerName() ?? 'Account'}
-        onClick={(e) => show('user', e.currentTarget)}
+        onClick={(e) => m.show(e.currentTarget)}
       >
         <Show
           when={authInfo()?.avatarUrl && !avatarFailed()}
@@ -266,135 +270,66 @@ export function TitleTools(props: { scenario: string; segs: string[] }) {
             onError={() => setAvatarFailed(true)}
           />
         </Show>
+        <Show when={appUpdate()}>
+          <span class="avatar-btn__dot" aria-hidden="true" />
+        </Show>
       </button>
 
-      <Show when={open()}>
+      <Show when={m.open()}>
         <div
-          ref={menu}
+          ref={m.setMenu}
           class="pillmenu"
           role="menu"
-          aria-label={open() === 'project' ? 'project' : open() === 'worktree' ? 'worktree' : 'account'}
-          style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
-          onKeyDown={onMenuKey}
+          aria-label="Account"
+          style={{ top: `${m.pos().top}px`, right: `${m.pos().right}px` }}
+          onKeyDown={m.onKey}
         >
-          <Show when={open() === 'worktree'}>
-            <p class="pillmenu__cur">Active worktree</p>
-            <For each={worktrees()}>
+          <p class="pillmenu__cur">
+            <Show when={authInfo()?.login} fallback={<span>{workerName() ? `Worker: ${workerName()}` : 'Not signed in to GitHub'}</span>}>
+              <strong>@{authInfo()?.login}</strong> · {roleLabel(authInfo()?.role)}
+            </Show>
+          </p>
+          <button type="button" role="menuitem" class="pillmenu__item" onClick={m.pick(openPalette)}>
+            <Icon name="command" size={14} />
+            <span class="pillmenu__label">Command palette</span>
+            <Show when={parseBinding(shortcuts().palette)}>{(c) => <Keys combo={c()} />}</Show>
+          </button>
+          <Show when={appUpdate()}>
+            <button
+              type="button"
+              role="menuitem"
+              class="pillmenu__item"
+              onClick={m.pick(() => {
+                location.hash = href(props.scenario, 'settings', 'general');
+              })}
+            >
+              <Icon name="download" size={14} />
+              <span class="pillmenu__label">Install update…</span>
+              <span class="pillmenu__meta">v{appUpdate()}</span>
+            </button>
+          </Show>
+          <Show when={workers().length > 0}>
+            <div class="pillmenu__sep" role="separator" />
+            <p class="pillmenu__group">Worker</p>
+            <For each={workers()}>
               {(w) => (
                 <button
                   type="button"
                   role="menuitemradio"
-                  aria-checked={w.isCurrent}
+                  aria-checked={w.name === workerName()}
                   class="pillmenu__item"
-                  title={w.path}
-                  onClick={pick(() => !w.isCurrent && void switchTargetDir(w.path))}
+                  onClick={m.pick(() => w.name !== workerName() && void chooseWorker(w.name))}
                 >
-                  <Icon name={w.isCurrent ? 'check' : 'branch'} size={14} />
-                  <span class="pillmenu__label">{w.branch ?? (w.detached ? 'detached' : worktreeLabel(w))}</span>
+                  <Icon name={w.name === workerName() ? 'check' : 'user'} size={14} />
+                  <span class="pillmenu__label">{w.name}</span>
                 </button>
               )}
             </For>
-          </Show>
-
-          <Show when={open() === 'project'}>
-            <p class="pillmenu__cur" title={project() ?? ''}>{project() ?? 'No project open'}</p>
-            <For each={recents()}>
-              {(p) => (
-                <button type="button" role="menuitem" class="pillmenu__item" title={p} onClick={pick(() => void chooseProject(p))}>
-                  <Icon name="folder" size={14} />
-                  <span class="pillmenu__label">{leaf(p)}</span>
-                  <span class="pillmenu__meta">{p.split(/[\\/]+/).filter(Boolean).slice(-3, -1).join('/')}</span>
-                </button>
-              )}
-            </For>
-            <div class="pillmenu__sep" role="separator" />
-            <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(switchProject)}>
+            <button type="button" role="menuitem" class="pillmenu__item" onClick={m.pick(switchWorker)}>
               <Icon name="search" size={14} />
-              <span class="pillmenu__label">Switch project…</span>
-              <Keys combo={{ mod: true, key: 'o' }} />
+              <span class="pillmenu__label">Switch worker…</span>
+              <Keys combo={{ mod: true, shift: true, key: 'o' }} />
             </button>
-          </Show>
-
-          <Show when={open() === 'user'}>
-            <p class="pillmenu__cur">
-              <Show when={authInfo()?.login} fallback={<span>{workerName() ? `Worker: ${workerName()}` : 'Stack'}</span>}>
-                <strong>@{authInfo()?.login}</strong> · {roleLabel(authInfo()?.role)}
-              </Show>
-            </p>
-            <button
-              type="button"
-              role="menuitem"
-              class="pillmenu__item"
-              onClick={pick(openPalette)}
-            >
-              <Icon name="command" size={14} />
-              <span class="pillmenu__label">Command palette</span>
-              <Show when={parseBinding(shortcuts().palette)}>
-                {(c) => <Keys combo={c()} />}
-              </Show>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="pillmenu__item"
-              onClick={pick(() => {
-                location.hash = href(props.scenario, 'home');
-              })}
-            >
-              <Icon name="home" size={14} />
-              <span class="pillmenu__label">Home</span>
-            </button>
-            <Show when={canManageRepo(authInfo())}>
-              <button
-                type="button"
-                role="menuitem"
-                class="pillmenu__item"
-                onClick={pick(() => {
-                  location.hash = href(props.scenario, 'repo');
-                })}
-              >
-                <Icon name="shield" size={14} />
-                <span class="pillmenu__label">Manage stack repo</span>
-              </button>
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
-              class="pillmenu__item"
-              onClick={pick(() => {
-                location.hash = href(props.scenario, 'settings');
-              })}
-            >
-              <Icon name="settings" size={14} />
-              <span class="pillmenu__label">Settings</span>
-              <Keys combo={{ mod: true, key: ',' }} />
-            </button>
-            <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(toggleTheme)}>
-              <Icon name={theme() === 'dark' ? 'sun' : 'moon'} size={14} />
-              <span class="pillmenu__label">{theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}</span>
-            </button>
-            <Show when={workers().length > 0}>
-              <div class="pillmenu__sep" role="separator" />
-              <For each={workers()}>
-                {(w) => (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={w.name === workerName()}
-                    class="pillmenu__item"
-                    onClick={pick(() => w.name !== workerName() && void chooseWorker(w.name))}
-                  >
-                    <Icon name={w.name === workerName() ? 'check' : 'user'} size={14} />
-                    <span class="pillmenu__label">{w.name}</span>
-                  </button>
-                )}
-              </For>
-              <button type="button" role="menuitem" class="pillmenu__item" onClick={pick(switchWorker)}>
-                <Icon name="search" size={14} />
-                <span class="pillmenu__label">Switch worker…</span>
-                <Keys combo={{ mod: true, shift: true, key: 'o' }} />
-              </button>
-            </Show>
           </Show>
         </div>
       </Show>

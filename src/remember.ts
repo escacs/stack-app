@@ -93,3 +93,78 @@ export function recordImported(project: string | null, ids: readonly string[], a
     /* not remembered */
   }
 }
+
+// ------------------------------------------------------------------ collapsed sections
+
+const COLLAPSED_KEY = 'stack-app.collapsed';
+
+/** Parse the stored scope → keys map defensively: anything odd reads as empty. */
+export function parseCollapsed(raw: string | null): Record<string, string[]> {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, list] of Object.entries(v as Record<string, unknown>)) {
+      if (Array.isArray(list)) out[k] = list.filter((x): x is string => typeof x === 'string');
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Add `key` to the set when absent, drop it when present. Returns a new set. */
+export function toggleKey(set: ReadonlySet<string>, key: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+/** The collapsed section keys of one list (`repo-catalog`, `project`, …). */
+export function readCollapsed(scope: string): Set<string> {
+  try {
+    return new Set(parseCollapsed(localStorage.getItem(COLLAPSED_KEY))[scope] ?? []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeCollapsed(scope: string, keys: ReadonlySet<string>): void {
+  try {
+    const all = parseCollapsed(localStorage.getItem(COLLAPSED_KEY));
+    all[scope] = [...keys];
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(all));
+  } catch {
+    /* not remembered */
+  }
+}
+
+// ------------------------------------------------------------------ project workspace tab
+
+const PROJECT_TAB_KEY = 'stack-app.project-tab';
+
+export type ProjectTab = 'imports' | 'worktrees' | 'threads';
+
+export function readProjectTab(project: string | null): ProjectTab {
+  if (!project) return 'imports';
+  try {
+    const all = parseCollapsed(localStorage.getItem(PROJECT_TAB_KEY));
+    const v = all[project]?.[0];
+    return v === 'worktrees' || v === 'threads' ? v : 'imports';
+  } catch {
+    return 'imports';
+  }
+}
+
+export function writeProjectTab(project: string | null, tab: ProjectTab): void {
+  if (!project) return;
+  try {
+    const all = parseCollapsed(localStorage.getItem(PROJECT_TAB_KEY));
+    all[project] = [tab];
+    localStorage.setItem(PROJECT_TAB_KEY, JSON.stringify(all));
+  } catch {
+    /* not remembered */
+  }
+}

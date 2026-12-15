@@ -14,8 +14,8 @@
 // run whatever command the cursor happened to sit on.
 import { actionFor } from './actions';
 import { catalogEntries, ensureCatalog } from './catalog';
-import { go, goMarketplaces, goPresets, goSearch } from './nav';
-import { openHelp, sidebarCollapsed, toggleSidebar } from './overlays';
+import { go, goMarketplaces, goPresets, goSearch, toggleDetails } from './nav';
+import { openHelp } from './overlays';
 import { IMPORTS_GROUP, resultRows, type PaletteRow, type Rankable } from './palette';
 import type { IconName } from './icons';
 import { href, parseHash, resolveView } from './router';
@@ -75,7 +75,7 @@ function build(): Command[] {
   add({ id: 'go-project', title: 'Go to Project', group: 'Navigate', icon: 'folder', shortcut: { mod: true, key: '1' }, keywords: 'imports drift', run: () => go('project'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-browse', title: 'Go to Browse', group: 'Navigate', icon: 'layers', shortcut: { mod: true, key: '2' }, keywords: 'catalog skills styles components', run: () => go('browse'), disabled: hasProject ? null : NEED_PROJECT });
   add({ id: 'go-presets', title: 'Browse presets', group: 'Navigate', icon: 'list', shortcut: { mod: true, key: '3' }, keywords: 'bundles preset presets', run: goPresets, disabled: hasProject ? null : NEED_PROJECT });
-  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces, disabled: hasProject ? null : NEED_PROJECT });
+  add({ id: 'go-marketplaces', title: 'Browse marketplaces', group: 'Navigate', icon: 'globe', keywords: 'external skills shadcn registry marketplace', run: goMarketplaces });
   add({ id: 'go-repo', title: 'Manage stack repository', group: 'Navigate', icon: 'shield', keywords: 'admin catalog curate admins access stack repo', run: () => go('repo') });
   add({ id: 'go-settings', title: 'Open Settings', group: 'Navigate', icon: 'settings', shortcut: { mod: true, key: ',' }, keywords: 'preferences config stack repo scan roots marketplaces t3', run: () => go('settings') });
   add({ id: 'search-catalog', title: 'Search the catalog', group: 'Navigate', icon: 'search', shortcut: parseBinding(shortcuts().search) ?? { key: '/' }, keywords: 'find browse', run: goSearch, disabled: hasProject ? null : NEED_PROJECT });
@@ -132,9 +132,11 @@ function build(): Command[] {
     });
   }
 
-  add({ id: 'toggle-sidebar', title: sidebarCollapsed() ? 'Expand sidebar' : 'Collapse sidebar', group: 'App', icon: 'sidebar', shortcut: parseBinding(shortcuts().sidebar) ?? { mod: true, key: '\\' }, keywords: 'sidebar rail collapse expand navigation', run: toggleSidebar });
+  add({ id: 'toggle-details', title: 'Toggle details pane', group: 'App', icon: 'sidebar', shortcut: parseBinding(shortcuts().sidebar) ?? { mod: true, key: '\\' }, keywords: 'inspector details pane close open sidebar', run: toggleDetails });
   add({ id: 'toggle-theme', title: theme() === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', group: 'App', icon: theme() === 'dark' ? 'sun' : 'moon', keywords: 'appearance dark light mode', run: toggleTheme });
-  const chk = viaView('check-updates', 'Updates are not available here');
+  // The updater lives in Settings › General; from anywhere else the command goes there.
+  const chkView = actionFor('check-updates');
+  const chk = chkView ? viaView('check-updates', '') : { disabled: null, run: () => void (location.hash = href(parseHash(location.hash).scenario, 'settings', 'general')) };
   add({ id: 'check-updates', title: LABEL.checkAppUpdates, group: 'App', icon: 'download', keywords: 'upgrade app version release desktop', ...chk });
   add({ id: 'focus-toasts', title: 'Focus notifications', group: 'App', icon: 'info', keywords: 'toast undo messages stack', run: focusToasts, disabled: toastCount() ? null : 'No notifications' });
   add({ id: 'shortcuts', title: 'Keyboard shortcuts', group: 'App', icon: 'keyboard', shortcut: { key: '?' }, keywords: 'help keys hotkeys', run: openHelp });
