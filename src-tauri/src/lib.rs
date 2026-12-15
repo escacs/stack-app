@@ -9,6 +9,9 @@
 //! `@escacs/stack-cli` for stack curation and `repo_publish` (see `auth`).
 //! Release builds resolve that CLI only from `stack-cli` on PATH or
 //! `npx @escacs/stack-cli@0`, never from a script found near the CWD.
+//! Remote projects (see `remote`) run `ssh` with a fixed argv and
+//! `BatchMode=yes`, quote every value in the remote command, and stream
+//! entry files as a tar archive on stdin; no credentials are stored.
 //! `repo_publish` is the only command that pushes or opens a PR, and it runs
 //! only after `auth_status` confirms contribution access on GitHub (direct
 //! push or PR). GitHub clones whose access cannot be verified are read-only.
@@ -22,6 +25,7 @@ pub mod marketplace;
 pub mod paths;
 pub mod project;
 pub mod provision;
+pub mod remote;
 pub mod scan;
 pub mod stack;
 pub mod t3;
@@ -181,6 +185,11 @@ pub fn run() {
             commands::repo_sync_status,
             commands::repo_publish,
             commands::repo_diff,
+            commands::remote_list_t3_environments,
+            commands::remote_list_ssh_hosts,
+            commands::remote_test,
+            commands::remote_project_status,
+            commands::remote_push_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

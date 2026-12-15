@@ -271,6 +271,36 @@
     t3_start_thread: async ({ title }) => ({ threadId: "t3-mock-new", title: title ?? "Fixture thread", link: "t3://thread/t3-mock-new", status: "running" }),
     t3_register_project: async ({ projectDir } = {}) => projectDir || "/home/dev/projects/folio",
     t3_open_app: async () => null,
+    remote_list_t3_environments: async () => ({
+      t3Available: true,
+      environments: [
+        { environmentId: "env-mac-studio", name: "Mac Studio (office)", url: "https://mac-studio.tail0.ts.net:3773", reachable: true, access: "full" },
+        { environmentId: "env-prod-vps", name: "prod-vps", url: "https://prod-vps.example.net:3773", reachable: true, access: "full" },
+      ],
+      error: null,
+    }),
+    remote_list_ssh_hosts: async () => ["devbox", "prod-vps"],
+    remote_test: async ({ target }) => {
+      if (!target?.host) {
+        return { reachable: false, pathExists: false, hasStackToml: false, cliAvailable: false, nodeAvailable: false, nodeVersion: null, remoteOs: null, latencyMs: 0, error: "This T3 Connect environment has no SSH host yet." };
+      }
+      return { reachable: true, pathExists: true, hasStackToml: true, cliAvailable: false, nodeAvailable: true, nodeVersion: "v22.11.0", remoteOs: "Linux x86_64", latencyMs: 31, error: null };
+    },
+    remote_project_status: async ({ target }) => ({
+      reachable: Boolean(target?.host), pathExists: Boolean(target?.host), hasStackToml: Boolean(target?.host),
+      imported: target?.host ? ["skill/starter"] : [], cliAvailable: false,
+      source: target?.host ? "stack.toml" : "none", error: target?.host ? null : "This T3 Connect environment has no SSH host yet.",
+    }),
+    remote_push_entry: async ({ target, entryId }) => {
+      const [kind, ...rest] = String(entryId || "").split("/");
+      const name = rest.join("/");
+      if (!target?.host) {
+        return { ok: false, entryId, remotePath: "", filesTransferred: 0, message: "This T3 Connect environment has no SSH host yet." };
+      }
+      const dest = kind.startsWith("skill") ? `.agents/skills/${name}` : `${kind.replace(/s$/, "")}s/${name}`;
+      const remotePath = `${String(target.projectPath).replace(/\/+$/, "")}/${dest}`;
+      return { ok: true, entryId, remotePath, filesTransferred: 1, message: `Pushed 1 file to ${target.label || target.host}:${remotePath}` };
+    },
     marketplace_fetch: async () => JSON.stringify({ items: [] }),
     marketplace_install: async ({ source, to, dryRun } = {}) =>
       json({

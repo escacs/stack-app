@@ -19,6 +19,7 @@ import { Button, CliErr, LinkButton } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
+import { remoteMeta, remotesOf } from '../remotes';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
@@ -100,6 +101,8 @@ export default function Home(props: { scenario: string }) {
     }
     return list;
   });
+
+  const remotes = createMemo(() => remotesOf(config()));
 
   const repoDisplay = createMemo(() => {
     const slug = auth()?.repoSlug || config()?.stackRepo;
@@ -252,6 +255,33 @@ export default function Home(props: { scenario: string }) {
                   </button>
                 );
               }}
+            </For>
+          </div>
+        </Show>
+
+        <Show when={remotes().length > 0}>
+          <div class="home__remote-head">
+            <h3 class="home__remote-title">Remote</h3>
+            <a class="home__remote-manage" href={href(props.scenario, 'settings')}>Manage remotes</a>
+          </div>
+          <div class="home__projects" role="list" aria-label="Remote projects">
+            <For each={remotes()}>
+              {(r) => (
+                <a role="listitem" class="home__project-row" href={href(props.scenario, 'settings')} title={`${r.label} · ${remoteMeta(r)}`}>
+                  <span class="home__project-icon">
+                    <Icon name="server" size={15} />
+                  </span>
+                  <span class="home__project-info">
+                    <span class="home__project-name">
+                      <span>{r.label}</span>
+                    </span>
+                    <span class="home__project-path mono">{remoteMeta(r)}</span>
+                  </span>
+                  <span class="home__project-arrow" aria-hidden="true">
+                    <Icon name="arrowRight" size={14} />
+                  </span>
+                </a>
+              )}
             </For>
           </div>
         </Show>

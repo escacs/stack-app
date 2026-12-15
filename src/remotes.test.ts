@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import {
+  draftError,
+  draftForEnv,
+  draftToRemote,
+  emptyDraft,
+  hostError,
+  hostSuggestions,
+  newRemoteId,
+  pathError,
+  portError,
+  pushLine,
+  remoteMeta,
+  remotesOf,
+  testSummary,
+} from './remotes';
+import type { RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
+
+const devbox: RemoteTarget = { id: 'r1', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/app' };
+const env: T3LinkedEnv = { environmentId: 'env-prod', name: 'prod-vps', url: null, reachable: true, access: 'full' };
+
+describe('remote labels', () => {
+  it('renders quiet kind · host:path metadata', () => {
+    expect(remoteMeta(devbox)).toBe('SSH · devbox:~/code/app');
+    expect(remoteMeta({ ...devbox, port: 2222 })).toBe('SSH · devbox:2222:~/code/app');
+    expect(remoteMeta({ ...devbox, kind: 't3-connect', host: '' })).toBe('T3 Connect · ~/code/app');
+  });
+
+  it('reads remotes from any config', () => {
+    expect(remotesOf(null)).toEqual([]);
+    expect(remotesOf({ remotes: [devbox] } as never)).toEqual([devbox]);
+  });
+});
+
+describe('remote form validation', () => {
+  it('mirrors the Rust host rules', () => {
+    for (const ok of ['devbox', 'me@example.com', '10.0.0.2', '[fe80::1%eth0]']) expect(hostError(ok)).toBeNull();
+    for (const bad of ['', '-oProxyCommand=x', 'a b', 'a;b', '$(id)', 'a@b@c', 'user@']) expect(hostError(bad)).not.toBeNull();
+  });
+
+  it('mirrors the Rust path rules', () => {
+    for (const ok of ['~/code/app', '/srv/app', 'code/my app', '~']) expect(pathError(ok)).toBeNull();
+    for (const bad of ['', 'a\nb', 'C:\\x', '-rf', '~root/x']) expect(pathError(bad)).not.toBeNull();
+  });
+
+  it('checks ports and whole drafts', () => {
+    expect(portError('')).toBeNull();
+    expect(portError('22')).toBeNull();
+    expect(portError('0')).not.toBeNull();
+    expect(portError('70000')).not.toBeNull();
+    expect(portError('2x')).not.toBeNull();
+    expect(draftError(emptyDraft())).toMatch(/label/);
+    expect(draftError({ ...emptyDraft(), label: 'x', host: 'devbox', projectPath: '~/a' })).toBeNull();
+    expect(draftError({ ...emptyDraft(), label: 'x', kind: 't3-connect', projectPath: '~/a' })).toMatch(/environment/);
+    expect(draftError({ ...emptyDraft(), label: 'x', kind: 't3-connect', environmentId: 'e', projectPath: '~/a' })).toBeNull();
+  });
+});
+
+describe('remote drafts', () => {
+  it('saves trimmed targets and drops empty optionals', () => {
+    const t = draftToRemote({ label: ' devbox ', kind: 'ssh', host: ' devbox ', projectPath: '~/code/app/', port: '', environmentId: 'ignored' }, 'r9');
+    expect(t).toEqual({ id: 'r9', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/app' });
+    expect(draftToRemote({ ...emptyDraft(), label: 'r', host: 'h', projectPath: '/', port: '2222' }, 'x')).toMatchObject({ projectPath: '/', port: 2222 });
+  });
+
+  it('attaches to a T3 environment, pairing a same-named ssh alias', () => {
+    expect(draftForEnv(env, ['devbox', 'prod-vps'])).toMatchObject({ kind: 't3-connect', label: 'prod-vps', host: 'prod-vps', environmentId: 'env-prod' });
+    expect(draftForEnv({ ...env, name: 'Mac Studio (office)' }, ['devbox']).host).toBe('');
+  });
+
+  it('suggests ssh aliases then valid T3 names', () => {
+    expect(hostSuggestions(['devbox', 'prod-vps'], [env, { ...env, name: 'Mac Studio (office)' }])).toEqual(['devbox', 'prod-vps']);
+  });
+
+  it('makes distinct ids', () => {
+    expect(newRemoteId(1, () => 0.5)).toMatch(/^rmt-1-[0-9a-z]{4}$/);
+    expect(newRemoteId(1, () => 0.1)).not.toBe(newRemoteId(1, () => 0.9));
+  });
+});
+
+describe('remote feedback lines', () => {
+  const report: RemoteTestReport = {
+    reachable: true, pathExists: true, hasStackToml: true, cliAvailable: false,
+    nodeAvailable: true, nodeVersion: 'v22.11.0', remoteOs: 'Linux x86_64', latencyMs: 23, error: null,
+  };
+
+  it('summarizes tests', () => {
+    expect(testSummary(report)).toBe('Reachable · stack.toml · node v22.11.0 · 23 ms');
+    expect(testSummary({ ...report, reachable: false, error: 'devbox: Permission denied' })).toBe('devbox: Permission denied');
+    expect(testSummary({ ...report, pathExists: false, error: null })).toBe('Project folder not found');
+  });
+
+  it('names where a push landed', () => {
+    const ok = { ok: true, entryId: 'skill/foo', remotePath: '~/code/app/.agents/skills/foo', filesTransferred: 2, message: '' };
+    expect(pushLine(ok, devbox)).toBe('Pushed to devbox:~/code/app/.agents/skills/foo');
+    expect(pushLine({ ...ok, ok: false, message: 'no SSH host' }, devbox)).toBe('no SSH host');
+  });
+});

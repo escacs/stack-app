@@ -218,3 +218,36 @@ describe('mock stack repo working tree', () => {
     await expect(invoke('repo_publish', { branch: '-x', pr: true })).rejects.toMatch(/invalid branch/);
   });
 });
+
+describe('mock remote projects', () => {
+  type AnyInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  it('lists T3 Connect environments and ssh hosts, and seeds +remotes', async () => {
+    const invoke = (await loadBridge('populated+remotes')) as unknown as AnyInvoke;
+    const envs = await invoke('remote_list_t3_environments');
+    expect(envs.t3Available).toBe(true);
+    expect(envs.environments.map((e: { name: string }) => e.name)).toEqual(['Mac Studio (office)', 'prod-vps']);
+    expect(await invoke('remote_list_ssh_hosts')).toEqual(['devbox', 'prod-vps']);
+    const config = await invoke('get_config');
+    expect(config.remotes.map((r: { label: string }) => r.label)).toEqual(['devbox', 'prod-vps']);
+  });
+
+  it('pushes an entry to the default destination and reports it in status', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const target = { id: 'r', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/folio/' };
+    expect((await invoke('remote_test', { target })).reachable).toBe(true);
+    const pushed = await invoke('remote_push_entry', { target, entryId: 'skills/file-pr' });
+    expect(pushed).toMatchObject({ ok: true, entryId: 'skill/file-pr', remotePath: '~/code/folio/.agents/skills/file-pr' });
+    const status = await invoke('remote_project_status', { target });
+    expect(status.imported).toContain('skill/file-pr');
+  });
+
+  it('explains what an unpaired T3 Connect environment needs, and rejects unsafe hosts', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const t3 = { id: 'r', label: 'Mac', kind: 't3-connect', host: '', projectPath: '~/x', environmentId: 'env-mac-studio' };
+    const res = await invoke('remote_push_entry', { target: t3, entryId: 'skill/a' });
+    expect(res.ok).toBe(false);
+    expect(res.message).toMatch(/SSH host/);
+    await expect(invoke('remote_test', { target: { ...t3, kind: 'ssh', host: '-oProxyCommand=x' } })).rejects.toMatch(/not allowed/);
+  });
+});

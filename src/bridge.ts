@@ -23,8 +23,23 @@ export type AppConfig = {
   project: string | null;
   /** Optional external marketplaces (claude-skills, shadcn, github). */
   marketplaces?: MarketplaceSource[];
+  /** Saved remote projects (SSH hosts, T3 Connect environments). Hosts and paths only, no secrets. */
+  remotes?: RemoteTarget[];
   /** One-line notice when get_config recovered from a corrupt file, else null. Never persisted. */
   notice: string | null;
+};
+
+/** A project on another machine: an SSH host + folder, or a T3 Connect environment (optionally paired with an SSH host). */
+export type RemoteTarget = {
+  id: string;
+  label: string;
+  kind: 'ssh' | 't3-connect';
+  /** ~/.ssh/config alias or user@host; empty for a T3 Connect environment with no SSH pairing yet. */
+  host: string;
+  port?: number | null;
+  /** Project folder on the remote: /abs, ~/rel or login-relative. */
+  projectPath: string;
+  environmentId?: string | null;
 };
 
 export type ProjectReport = {
@@ -283,6 +298,83 @@ export function t3RegisterProject(projectDir: string, title?: string | null): Pr
 
 export const t3OpenApp = (projectDir: string): Promise<void> =>
   invoke('t3_open_app', { projectDir });
+
+/** A linked T3 Connect environment from `t3 environment list --json`. */
+export type T3LinkedEnv = {
+  environmentId: string;
+  name: string;
+  url: string | null;
+  reachable: boolean;
+  access: string | null;
+};
+
+export type T3EnvironmentsReport = {
+  t3Available: boolean;
+  environments: T3LinkedEnv[];
+  error: string | null;
+};
+
+export type RemoteTestReport = {
+  reachable: boolean;
+  pathExists: boolean;
+  hasStackToml: boolean;
+  cliAvailable: boolean;
+  nodeAvailable: boolean;
+  nodeVersion: string | null;
+  remoteOs: string | null;
+  latencyMs: number;
+  error: string | null;
+};
+
+export type RemoteStatusReport = {
+  reachable: boolean;
+  pathExists: boolean;
+  hasStackToml: boolean;
+  /** Entry ids imported in the remote project. */
+  imported: string[];
+  cliAvailable: boolean;
+  source: 'stack-cli' | 'stack.toml' | 'none';
+  error: string | null;
+};
+
+export type RemotePushResult = {
+  ok: boolean;
+  entryId: string;
+  /** `<projectPath>/<dest>` on the remote. */
+  remotePath: string;
+  filesTransferred: number;
+  message: string;
+};
+
+/** Linked T3 Connect environments; never rejects for a missing t3 (t3Available: false). */
+export const remoteListT3Environments = (): Promise<T3EnvironmentsReport> =>
+  invoke('remote_list_t3_environments');
+
+/** Concrete Host aliases from ~/.ssh/config (read-only). */
+export const remoteListSshHosts = (): Promise<string[]> => invoke('remote_list_ssh_hosts');
+
+/** SSH reachability plus project folder, stack.toml, stack-cli and node on the remote. */
+export const remoteTest = (target: RemoteTarget): Promise<RemoteTestReport> =>
+  invoke('remote_test', { target });
+
+/** What the remote project has imported (stack-cli status, else stack.toml). */
+export const remoteProjectStatus = (target: RemoteTarget): Promise<RemoteStatusReport> =>
+  invoke('remote_project_status', { target });
+
+/** Copy one stack entry's files into a remote project over SSH (no stack-cli needed there). */
+export function remotePushEntry(opts: {
+  target: RemoteTarget;
+  entryId: string;
+  stackPath?: string | null;
+  dest?: string | null;
+}): Promise<RemotePushResult> {
+  return invoke('remote_push_entry', {
+    target: opts.target,
+    entryId: opts.entryId,
+    ...(opts.stackPath ? { stackPathOverride: opts.stackPath } : {}),
+    ...(opts.dest ? { destOverride: opts.dest } : {}),
+  });
+}
 
 /** Fetch an external HTTPS marketplace catalog via the Rust shell (avoids loosening webview CSP). */
 export const marketplaceFetch = (url: string): Promise<string> =>

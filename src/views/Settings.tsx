@@ -1,5 +1,6 @@
 // Settings view (`#/settings`): Account, Stack repository, Appearance,
-// Shortcuts, Integrations (CLI, T3 Code), and Advanced (scan roots, custom repo URL).
+// Shortcuts, Integrations (CLI, T3 Code), Remote hosts (T3 Connect, SSH
+// remote projects), and Advanced (scan roots, custom repo URL).
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   errText,
@@ -46,6 +47,7 @@ import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { cliStatusText } from '../humanize';
 import { canManageRepo, roleLabel } from './Home';
+import { RemoteHosts } from './RemoteHosts';
 
 export const SETTINGS_SECTIONS = [
   { id: 'settings-account', label: 'Account', icon: 'user' },
@@ -53,6 +55,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'settings-appearance', label: 'Appearance', icon: 'sun' },
   { id: 'settings-shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { id: 'settings-integrations', label: 'Integrations', icon: 'terminal' },
+  { id: 'settings-remotes', label: 'Remote hosts', icon: 'server' },
   { id: 'settings-advanced', label: 'Advanced', icon: 'settings' },
 ] as const;
 
@@ -473,7 +476,13 @@ export default function Settings(props: { scenario: string }) {
         </div>
       </section>
 
-      {/* 5. Advanced (Scan roots & custom repo URL) */}
+      {/* 6. Remote hosts (T3 Connect environments, SSH remote projects) */}
+      <section id="settings-remotes" class="settings__section" aria-labelledby="set-remotes">
+        <h2 id="set-remotes" class="settings__head">Remote hosts</h2>
+        <RemoteHosts />
+      </section>
+
+      {/* 7. Advanced (Scan roots & custom repo URL) */}
       <section id="settings-advanced" class="settings__section" aria-labelledby="set-advanced">
         <h2 id="set-advanced" class="settings__head">Advanced</h2>
 

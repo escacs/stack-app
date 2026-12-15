@@ -1,0 +1,306 @@
+// Settings → Remote hosts: linked T3 Connect environments, saved remote
+// projects (test / remove) and the inline add form. Remotes live in the app
+// config (hosts and paths only); auth stays with the user's ssh agent.
+import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import {
+  errText,
+  remoteListSshHosts,
+  remoteListT3Environments,
+  remoteTest,
+  type RemoteTarget,
+  type T3EnvironmentsReport,
+} from '../bridge';
+import { config, saveAppConfig } from '../store';
+import {
+  draftError,
+  draftForEnv,
+  draftToRemote,
+  emptyDraft,
+  hostSuggestions,
+  newRemoteId,
+  remoteMeta,
+  remotesOf,
+  testOk,
+  testSummary,
+  type RemoteDraft,
+} from '../remotes';
+import { Button } from '../ui';
+import { Icon } from '../icons';
+import { pushToast } from '../toast';
+
+type TestState = { busy: boolean; ok?: boolean; text?: string };
+
+export function RemoteHosts() {
+  const [envs, setEnvs] = createSignal<T3EnvironmentsReport | null>(null);
+  const [envBusy, setEnvBusy] = createSignal(false);
+  const [sshHosts, setSshHosts] = createSignal<string[]>([]);
+  const [tests, setTests] = createSignal<Record<string, TestState>>({});
+  const [adding, setAdding] = createSignal(false);
+  const [draft, setDraft] = createSignal<RemoteDraft>(emptyDraft());
+  const [formErr, setFormErr] = createSignal<string | null>(null);
+  const [saving, setSaving] = createSignal(false);
+
+  const remotes = createMemo(() => remotesOf(config()));
+  const suggestions = createMemo(() => hostSuggestions(sshHosts(), envs()?.environments ?? []));
+  const patch = (p: Partial<RemoteDraft>) => {
+    setDraft((d) => ({ ...d, ...p }));
+    setFormErr(null);
+  };
+
+  async function refreshEnvs(): Promise<void> {
+    setEnvBusy(true);
+    try {
+      setEnvs(await remoteListT3Environments());
+    } catch (err) {
+      setEnvs({ t3Available: false, environments: [], error: errText(err) });
+    } finally {
+      setEnvBusy(false);
+    }
+  }
+
+  onMount(() => {
+    void refreshEnvs();
+    remoteListSshHosts()
+      .then(setSshHosts)
+      .catch(() => setSshHosts([]));
+  });
+
+  function openForm(d: RemoteDraft = emptyDraft()): void {
+    setDraft(d);
+    setFormErr(null);
+    setAdding(true);
+  }
+
+  async function saveDraft(): Promise<void> {
+    const d = draft();
+    const problem = draftError(d);
+    if (problem) {
+      setFormErr(problem);
+      return;
+    }
+    setSaving(true);
+    const target = draftToRemote(d, newRemoteId());
+    const err = await saveAppConfig({ remotes: [...remotes(), target] });
+    setSaving(false);
+    if (err) {
+      setFormErr(err);
+      return;
+    }
+    setAdding(false);
+    setDraft(emptyDraft());
+    pushToast({ tone: 'success', title: 'Remote project saved', description: remoteMeta(target), ttl: 2500 });
+  }
+
+  async function remove(t: RemoteTarget): Promise<void> {
+    const err = await saveAppConfig({ remotes: remotes().filter((r) => r.id !== t.id) });
+    if (!err) pushToast({ tone: 'info', title: 'Remote project removed', description: t.label, ttl: 2500 });
+  }
+
+  async function test(t: RemoteTarget): Promise<void> {
+    setTests((s) => ({ ...s, [t.id]: { busy: true } }));
+    try {
+      const r = await remoteTest(t);
+      setTests((s) => ({ ...s, [t.id]: { busy: false, ok: testOk(r), text: testSummary(r) } }));
+    } catch (err) {
+      setTests((s) => ({ ...s, [t.id]: { busy: false, ok: false, text: errText(err) } }));
+    }
+  }
+
+  return (
+    <>
+      {/* T3 Connect linked environments */}
+      <div class="settings__subgroup">
+        <div class="remote-head">
+          <h3 class="settings__subhead">T3 Connect</h3>
+          <div class="settings__row-actions">
+            <Button size="sm" variant="ghost" disabled={envBusy()} onClick={() => void refreshEnvs()}>
+              <Icon name="refresh" size={13} /> {envBusy() ? 'Checking…' : 'Refresh'}
+            </Button>
+          </div>
+        </div>
+        <Show when={envs()} fallback={<p class="dimtxt">Looking for linked environments…</p>}>
+          {(r) => (
+            <Show
+              when={r().environments.length > 0}
+              fallback={
+                <p class="dimtxt">
+                  {r().t3Available
+                    ? 'No linked environments. Link one with t3 environment link.'
+                    : r().error
+                      ? `T3 Connect unavailable · ${r().error}`
+                      : 'T3 Code CLI not found. Install T3 Code to list linked environments.'}
+                </p>
+              }
+            >
+              <ul class="settings__list remote-list">
+                <For each={r().environments}>
+                  {(env) => (
+                    <li class="remote-item">
+                      <span class="remote-dot" data-on={env.reachable ? '' : undefined} title={env.reachable ? 'Reachable' : 'Not answering'} />
+                      <span class="remote-item__main">
+                        <span class="remote-item__name">{env.name}</span>
+                        <span class="remote-item__meta">
+                          {env.reachable ? 'Reachable' : 'Not answering'}
+                          <Show when={env.access}> · {env.access}</Show>
+                          <Show when={env.url}> · <span class="mono">{env.url}</span></Show>
+                        </span>
+                      </span>
+                      <Button size="sm" variant="ghost" onClick={() => openForm(draftForEnv(env, sshHosts()))}>
+                        Attach project…
+                      </Button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
+      </div>
+
+      {/* Saved remote projects */}
+      <div class="settings__subgroup">
+        <div class="remote-head">
+          <h3 class="settings__subhead">Remote projects</h3>
+          <div class="settings__row-actions">
+            <Show when={!adding()}>
+              <Button size="sm" variant="ghost" onClick={() => openForm()}>
+                <Icon name="plus" size={13} /> Add remote project
+              </Button>
+            </Show>
+          </div>
+        </div>
+        <Show
+          when={remotes().length > 0}
+          fallback={
+            <Show when={!adding()}>
+              <p class="dimtxt">Push skills, styles and components to a project on another machine over SSH.</p>
+            </Show>
+          }
+        >
+          <ul class="settings__list remote-list">
+            <For each={remotes()}>
+              {(t) => {
+                const st = () => tests()[t.id];
+                return (
+                  <li class="remote-item">
+                    <Icon name="server" size={14} class="remote-item__icon" />
+                    <span class="remote-item__main">
+                      <span class="remote-item__name">{t.label}</span>
+                      <span class="remote-item__meta mono" title={remoteMeta(t)}>{remoteMeta(t)}</span>
+                      <Show when={st()?.text}>
+                        {(text) => (
+                          <span class="remote-item__status" data-tone={st()?.ok ? 'ok' : 'err'} role="status">
+                            {text()}
+                          </span>
+                        )}
+                      </Show>
+                    </span>
+                    <span class="settings__row-actions">
+                      <Button size="sm" variant="ghost" disabled={st()?.busy} onClick={() => void test(t)}>
+                        {st()?.busy ? 'Testing…' : 'Test'}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => void remove(t)}>
+                        Remove
+                      </Button>
+                    </span>
+                  </li>
+                );
+              }}
+            </For>
+          </ul>
+        </Show>
+
+        <Show when={adding()}>
+          <form
+            class="remote-form"
+            aria-label="Add remote project"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              void saveDraft();
+            }}
+          >
+            <label class="remote-form__field">
+              <span>Label</span>
+              <input
+                type="text"
+                value={draft().label}
+                onInput={(ev) => patch({ label: ev.currentTarget.value })}
+                placeholder="devbox"
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </label>
+            <label class="remote-form__field remote-form__field--narrow">
+              <span>Kind</span>
+              <select
+                value={draft().kind}
+                onChange={(ev) => patch({ kind: ev.currentTarget.value === 't3-connect' ? 't3-connect' : 'ssh' })}
+              >
+                <option value="ssh">SSH</option>
+                <option value="t3-connect">T3 Connect</option>
+              </select>
+            </label>
+            <Show when={draft().kind === 't3-connect'}>
+              <label class="remote-form__field">
+                <span>Environment</span>
+                <select value={draft().environmentId} onChange={(ev) => patch({ environmentId: ev.currentTarget.value })}>
+                  <option value="">None</option>
+                  <For each={envs()?.environments ?? []}>
+                    {(env) => <option value={env.environmentId}>{env.name}</option>}
+                  </For>
+                </select>
+              </label>
+            </Show>
+            <label class="remote-form__field">
+              <span>{draft().kind === 't3-connect' ? 'SSH host (for file pushes)' : 'Host'}</span>
+              <input
+                type="text"
+                list="remote-host-suggestions"
+                value={draft().host}
+                onInput={(ev) => patch({ host: ev.currentTarget.value })}
+                placeholder="devbox or me@host"
+                autocomplete="off"
+                spellcheck={false}
+              />
+              <datalist id="remote-host-suggestions">
+                <For each={suggestions()}>{(h) => <option value={h} />}</For>
+              </datalist>
+            </label>
+            <label class="remote-form__field remote-form__field--wide">
+              <span>Remote project path</span>
+              <input
+                type="text"
+                class="mono"
+                value={draft().projectPath}
+                onInput={(ev) => patch({ projectPath: ev.currentTarget.value })}
+                placeholder="~/code/app"
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </label>
+            <label class="remote-form__field remote-form__field--port">
+              <span>Port</span>
+              <input
+                type="text"
+                inputmode="numeric"
+                value={draft().port}
+                onInput={(ev) => patch({ port: ev.currentTarget.value })}
+                placeholder="22"
+                autocomplete="off"
+              />
+            </label>
+            <div class="remote-form__actions">
+              <Show when={formErr()}>{(m) => <span class="settings__status-err" role="alert">{m()}</span>}</Show>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="obsidian" disabled={saving()}>
+                {saving() ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </form>
+        </Show>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,142 @@
+// Saved remote projects (SSH hosts and T3 Connect environments): pure
+// helpers for labels, the add form and push feedback. The Rust side
+// (src-tauri/src/remote.rs) re-validates everything; these checks only keep
+// the form honest before a round trip.
+import type { AppConfig, RemotePushResult, RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
+
+export type RemoteKind = RemoteTarget['kind'];
+
+export type RemoteDraft = {
+  label: string;
+  kind: RemoteKind;
+  host: string;
+  projectPath: string;
+  /** Free text from the form; empty means ssh's default (22). */
+  port: string;
+  environmentId: string;
+};
+
+export const emptyDraft = (): RemoteDraft => ({
+  label: '',
+  kind: 'ssh',
+  host: '',
+  projectPath: '',
+  port: '',
+  environmentId: '',
+});
+
+/** Saved remotes from the config (always an array). */
+export const remotesOf = (c: AppConfig | null | undefined): RemoteTarget[] => c?.remotes ?? [];
+
+export const remoteKindLabel = (kind: RemoteKind): string => (kind === 't3-connect' ? 'T3 Connect' : 'SSH');
+
+/** `host:path` (with `:port` when set); just the path for an unpaired T3 environment. */
+export function remoteWhere(t: RemoteTarget): string {
+  const host = t.host.trim();
+  if (!host) return t.projectPath;
+  return `${host}${t.port ? `:${t.port}` : ''}:${t.projectPath}`;
+}
+
+/** Quiet one-line metadata: `SSH · devbox:~/code/app`. */
+export const remoteMeta = (t: RemoteTarget): string => `${remoteKindLabel(t.kind)} · ${remoteWhere(t)}`;
+
+/** Mirrors validate_ssh_host in remote.rs. */
+export function hostError(host: string): string | null {
+  const h = host.trim();
+  if (!h) return 'Enter a host: an alias from ~/.ssh/config or user@host.';
+  if (h.length > 255) return 'Host is too long.';
+  if (h.startsWith('-')) return "Host can't start with '-'.";
+  if (!/^[A-Za-z0-9._@:%[\]-]+$/.test(h)) return 'Host can only use letters, digits and . _ - @ : [ ] %.';
+  const ats = h.split('@').length - 1;
+  if (ats > 1 || h.startsWith('@') || h.endsWith('@')) return 'Use user@host.';
+  return null;
+}
+
+/** Mirrors validate_remote_path in remote.rs. */
+export function pathError(path: string): string | null {
+  const p = path.trim();
+  if (!p) return 'Enter the project folder on the remote, like ~/code/app.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000\r\n]/.test(p)) return 'Path has a control character.';
+  if (p.includes('\\')) return "Path can't contain a backslash.";
+  if (p.startsWith('-')) return "Path can't start with '-'.";
+  if (p.startsWith('~') && p !== '~' && !p.startsWith('~/')) return 'Only ~/ paths are supported.';
+  return null;
+}
+
+export function portError(port: string): string | null {
+  const p = port.trim();
+  if (!p) return null;
+  if (!/^\d+$/.test(p)) return 'Port must be a number.';
+  const n = Number(p);
+  return n >= 1 && n <= 65535 ? null : 'Port must be between 1 and 65535.';
+}
+
+/** First problem with the add form, or null when it can be saved. */
+export function draftError(d: RemoteDraft): string | null {
+  if (!d.label.trim()) return 'Give the remote a label.';
+  if (d.kind === 't3-connect') {
+    if (!d.environmentId.trim() && !d.host.trim()) return 'Pick a T3 Connect environment or enter an SSH host.';
+    if (d.host.trim()) {
+      const h = hostError(d.host);
+      if (h) return h;
+    }
+  } else {
+    const h = hostError(d.host);
+    if (h) return h;
+  }
+  return pathError(d.projectPath) ?? portError(d.port);
+}
+
+export function newRemoteId(now: number = Date.now(), rand: () => number = Math.random): string {
+  return `rmt-${now.toString(36)}-${Math.floor(rand() * 36 ** 4).toString(36).padStart(4, '0')}`;
+}
+
+/** The saved shape of a valid draft (trimmed; optional fields dropped when empty). */
+export function draftToRemote(d: RemoteDraft, id: string): RemoteTarget {
+  const t: RemoteTarget = {
+    id,
+    label: d.label.trim(),
+    kind: d.kind,
+    host: d.host.trim(),
+    projectPath: d.projectPath.trim().replace(/(.)\/+$/, '$1'),
+  };
+  if (d.port.trim()) t.port = Number(d.port.trim());
+  if (d.kind === 't3-connect' && d.environmentId.trim()) t.environmentId = d.environmentId.trim();
+  return t;
+}
+
+/** A draft that attaches a project to a linked T3 environment, pairing the SSH alias of the same name when there is one. */
+export function draftForEnv(env: T3LinkedEnv, sshHosts: readonly string[]): RemoteDraft {
+  const alias = sshHosts.find((h) => h.toLowerCase() === env.name.toLowerCase()) ?? '';
+  return { ...emptyDraft(), kind: 't3-connect', label: env.name, environmentId: env.environmentId, host: alias };
+}
+
+/** Host suggestions for the form's datalist: ssh aliases first, then T3 environment names, deduplicated. */
+export function hostSuggestions(sshHosts: readonly string[], envs: readonly T3LinkedEnv[]): string[] {
+  const out: string[] = [];
+  for (const h of [...sshHosts, ...envs.map((e) => e.name)]) {
+    if (h && !out.includes(h) && hostError(h) === null) out.push(h);
+  }
+  return out;
+}
+
+/** One quiet line for a finished remote test. */
+export function testSummary(r: RemoteTestReport): string {
+  if (!r.reachable) return r.error ?? 'Unreachable';
+  if (!r.pathExists) return r.error ?? 'Project folder not found';
+  const parts = ['Reachable'];
+  parts.push(r.hasStackToml ? 'stack.toml' : 'no stack.toml');
+  if (r.cliAvailable) parts.push('stack-cli');
+  if (r.nodeVersion) parts.push(`node ${r.nodeVersion}`);
+  if (r.latencyMs > 0) parts.push(`${r.latencyMs} ms`);
+  return parts.join(' · ');
+}
+
+export const testOk = (r: RemoteTestReport): boolean => r.reachable && r.pathExists;
+
+/** Inline feedback after a push: `Pushed to devbox:~/code/app/.agents/skills/foo`. */
+export function pushLine(r: RemotePushResult, t: RemoteTarget): string {
+  if (!r.ok) return r.message;
+  return `Pushed to ${t.label || t.host}:${r.remotePath}`;
+}

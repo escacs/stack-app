@@ -11,7 +11,9 @@
 use tauri::AppHandle;
 
 use crate::auth::{AuthReport, RepoSyncStatus};
+use crate::config::RemoteTarget;
 use crate::provision::ProvisionReport;
+use crate::remote::{RemotePushResult, RemoteStatusReport, RemoteTestReport, T3EnvironmentsReport};
 use crate::stack::{NodeStatus, StackReport, StackRunOutput};
 use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
 
@@ -208,4 +210,38 @@ pub async fn repo_publish(
 #[tauri::command]
 pub async fn repo_diff(stack_dir: Option<String>, path: Option<String>) -> Result<String, String> {
     blocking(move || crate::auth::repo_diff(stack_dir, path)).await?
+}
+
+#[tauri::command]
+pub async fn remote_list_t3_environments() -> Result<T3EnvironmentsReport, String> {
+    blocking(crate::remote::remote_list_t3_environments).await
+}
+
+#[tauri::command]
+pub async fn remote_list_ssh_hosts() -> Result<Vec<String>, String> {
+    blocking(crate::remote::remote_list_ssh_hosts).await
+}
+
+#[tauri::command]
+pub async fn remote_test(target: RemoteTarget) -> Result<RemoteTestReport, String> {
+    blocking(move || crate::remote::remote_test(target)).await?
+}
+
+#[tauri::command]
+pub async fn remote_project_status(target: RemoteTarget) -> Result<RemoteStatusReport, String> {
+    blocking(move || crate::remote::remote_project_status(target)).await?
+}
+
+/// Invoke as `{ stackPathOverride?, target, entryId, destOverride? }`.
+#[tauri::command]
+pub async fn remote_push_entry(
+    stack_path_override: Option<String>,
+    target: RemoteTarget,
+    entry_id: String,
+    dest_override: Option<String>,
+) -> Result<RemotePushResult, String> {
+    blocking(move || {
+        crate::remote::remote_push_entry(stack_path_override, target, entry_id, dest_override)
+    })
+    .await?
 }

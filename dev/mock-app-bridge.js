@@ -26,6 +26,9 @@
 // `window.__mockFailLists()`, which fails later catalog lists, for the
 // refresh error state. `+t3` populates mock T3 Code branch worktrees and
 // threads (for testing worktree switching, sync-all, and thread injection).
+// `+remotes` seeds two saved remote projects (an SSH devbox and a T3
+// Connect prod-vps paired with its SSH alias) so Home, Browse and Settings
+// show their remote controls; the remote_* handlers work in every scenario.
 // `+member` switches `auth_status` to a contributor (`pull-request` workflow),
 // `+readonly` switches it to a read-only reader, and `+offline` switches it
 // to an offline local-owner.
@@ -841,6 +844,30 @@
     }
   };
   const presets = () => fx.presets ?? PRESETS;
+  if (flags.includes('remotes')) {
+    fx.config.remotes ??= [
+      { id: 'rmt-devbox', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/folio' },
+      { id: 'rmt-prod', label: 'prod-vps', kind: 't3-connect', host: 'prod-vps', projectPath: '/srv/folio', environmentId: 'env-prod-vps' },
+    ];
+  }
+  // Remote projects: mock T3 Connect links, ~/.ssh/config aliases and the
+  // imports each remote project holds (pushes add to them).
+  const MOCK_T3_ENVS = [
+    { environmentId: 'env-mac-studio', name: 'Mac Studio (office)', url: 'https://mac-studio.tail0.ts.net:3773', reachable: true, access: 'full' },
+    { environmentId: 'env-prod-vps', name: 'prod-vps', url: 'https://prod-vps.example.net:3773', reachable: true, access: 'full' },
+  ];
+  const MOCK_SSH_HOSTS = ['devbox', 'prod-vps'];
+  const remoteImports = new Map();
+  const remoteKey = (t) => `${t?.host ?? ''}:${t?.projectPath ?? ''}`;
+  const mockRemoteCheck = (t) => {
+    if (!t || (t.kind !== 'ssh' && t.kind !== 't3-connect')) throw `unknown remote kind '${t?.kind}' (expected ssh or t3-connect)`;
+    if (!t.host) return 'This T3 Connect environment has no SSH host yet. Add the machine\'s SSH host to this remote in Settings → Remote hosts, then push again.';
+    if (/^-|[\s;|&$`'"<>\\]/.test(t.host)) throw `host '${t.host}' contains characters that are not allowed`;
+    if (!String(t.projectPath || '').trim()) throw 'remote project path cannot be empty';
+    if (!MOCK_SSH_HOSTS.includes(t.host.replace(/^.*@/, ''))) return `${t.host}: ssh: Could not resolve hostname ${t.host}: Name or service not known`;
+    return null;
+  };
+  const MOCK_DEST = { skill: '.agents/skills', component: 'src/components', style: 'src/styles', worker: '.agents/workers', library: 'src/lib' };
   // Provision + stack-command fixtures default to the settled state (a kept
   // checkout, the command linked); scenarios above override what they need.
   fx.provision ??= { status: 'kept', path: '/home/dev/escacs/stack', message: 'already at ~/escacs/stack' };
@@ -1730,6 +1757,56 @@
       return projectDir || '/home/dev/projects/folio';
     },
     t3_open_app: async () => null,
+    remote_list_t3_environments: async () => {
+      await sleep(250);
+      return { t3Available: true, environments: structuredClone(MOCK_T3_ENVS), error: null };
+    },
+    remote_list_ssh_hosts: async () => [...MOCK_SSH_HOSTS],
+    remote_test: async ({ target }) => {
+      await sleep(450);
+      const blocked = mockRemoteCheck(target);
+      const base = { reachable: false, pathExists: false, hasStackToml: false, cliAvailable: false, nodeAvailable: false, nodeVersion: null, remoteOs: null, latencyMs: 0, error: null };
+      if (blocked) return { ...base, reachable: target.kind === 't3-connect' && !target.host, error: blocked };
+      const prod = target.host.endsWith('prod-vps');
+      return {
+        ...base,
+        reachable: true,
+        pathExists: true,
+        hasStackToml: !prod,
+        cliAvailable: !prod,
+        nodeAvailable: true,
+        nodeVersion: prod ? 'v20.18.0' : 'v22.11.0',
+        remoteOs: 'Linux x86_64',
+        latencyMs: prod ? 84 : 23,
+      };
+    },
+    remote_project_status: async ({ target }) => {
+      await sleep(300);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) return { reachable: false, pathExists: false, hasStackToml: false, imported: [], cliAvailable: false, source: 'none', error: blocked };
+      const prod = target.host.endsWith('prod-vps');
+      const key = remoteKey(target);
+      if (!remoteImports.has(key)) remoteImports.set(key, prod ? [] : ['skill/file-pr']);
+      return { reachable: true, pathExists: true, hasStackToml: !prod || remoteImports.get(key).length > 0, imported: [...remoteImports.get(key)], cliAvailable: !prod, source: prod ? 'stack.toml' : 'stack-cli', error: null };
+    },
+    remote_push_entry: async ({ target, entryId, destOverride }) => {
+      await sleep(700);
+      const id = String(entryId || '');
+      const [kindRaw, ...rest] = id.split('/');
+      const name = rest.join('/');
+      const kind = kindRaw.replace(/ies$/, 'y').replace(/s$/, '');
+      if (!name || id.split('/').some((s) => !s || s === '.' || s === '..')) throw `invalid entry id '${id}'`;
+      const blocked = mockRemoteCheck(target);
+      if (blocked) return { ok: false, entryId: `${kind}/${name}`, remotePath: '', filesTransferred: 0, message: blocked };
+      const dest = destOverride || (kind === 'template' ? name : `${MOCK_DEST[kind] ?? `.stack/${kind}`}/${name}`);
+      const remotePath = `${String(target.projectPath).replace(/\/+$/, '')}/${dest}`;
+      const key = remoteKey(target);
+      const list = remoteImports.get(key) ?? [];
+      if (!list.includes(`${kind}/${name}`)) list.push(`${kind}/${name}`);
+      remoteImports.set(key, list);
+      const files = kind === 'skill' ? 2 : 3;
+      return { ok: true, entryId: `${kind}/${name}`, remotePath, filesTransferred: files, message: `Pushed ${files} files to ${target.label || target.host}:${remotePath}` };
+    },
     marketplace_fetch: async ({ url }) => {
       if (String(url || '').includes('registry.json')) {
         return JSON.stringify({

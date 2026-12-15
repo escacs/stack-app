@@ -28,6 +28,27 @@ pub struct MarketplaceSource {
     pub enabled: Option<bool>,
 }
 
+/// A saved remote project: an SSH host (alias from `~/.ssh/config` or
+/// `user@host`) plus the project folder on that machine, or a T3 Connect
+/// linked environment (optionally paired with an SSH host for file pushes).
+/// Holds no secrets: authentication is the user's own ssh agent / keys.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTarget {
+    pub id: String,
+    pub label: String,
+    /// `"ssh"` or `"t3-connect"`.
+    pub kind: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub project_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -53,6 +74,10 @@ pub struct AppConfig {
     pub worker: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
+    /// Saved remote projects (SSH hosts and T3 Connect environments). Hosts
+    /// and paths only: credentials stay with the user's ssh agent.
+    #[serde(default)]
+    pub remotes: Vec<RemoteTarget>,
     /// One-line notice for the UI, set only when `get_config` recovered from
     /// a corrupt file (which it renames aside to `config.json.bad`). Never
     /// persisted: `save_config` drops whatever the frontend sends and
@@ -256,6 +281,27 @@ mod tests {
         write_config_to(&path, &empty_mkts).unwrap();
         let back_empty = load_config_from(&path).unwrap();
         assert_eq!(back_empty.marketplaces, Some(vec![]));
+        assert!(back_empty.remotes.is_empty());
+
+        // Remote projects round-trip with camelCase keys and no extras.
+        let with_remotes = AppConfig {
+            remotes: vec![RemoteTarget {
+                id: "r1".to_string(),
+                label: "devbox".to_string(),
+                kind: "ssh".to_string(),
+                host: "devbox".to_string(),
+                port: Some(2222),
+                project_path: "~/code/app".to_string(),
+                environment_id: None,
+            }],
+            ..AppConfig::default()
+        };
+        write_config_to(&path, &with_remotes).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"projectPath\""), "camelCase keys: {raw}");
+        assert!(!raw.contains("environmentId"), "None is skipped: {raw}");
+        let back_remotes = load_config_from(&path).unwrap();
+        assert_eq!(back_remotes.remotes, with_remotes.remotes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

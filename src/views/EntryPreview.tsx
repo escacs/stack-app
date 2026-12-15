@@ -1,6 +1,7 @@
 // The Browse preview pane: the entry card (breadcrumb, title, description,
 // Overview / Files tabs, facts, the entry doc excerpt) with the T3 tray pinned
-// to the bottom and Preview plan / Import top right. It follows the list
+// to the bottom and Preview plan / Import (plus Push to remote, once a
+// remote project is saved) top right. It follows the list
 // cursor without navigating. An import plan, when one is open, replaces the
 // facts under the header (single entry) or the whole card (batch).
 import type { JSX } from 'solid-js';
@@ -28,6 +29,7 @@ import { Icon } from '../icons';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
 import { href } from '../router';
 import { T3Inject } from './T3Inject';
+import { RemotePush } from './RemotePush';
 
 type Doc = ReturnType<typeof toShowDoc>;
 type FileBody = ReturnType<typeof toShowFile>;
@@ -280,6 +282,7 @@ export function EntryPreview(props: {
                               </Button>
                             </Show>
                         </Show>
+                        <RemotePush entryId={id()} disabled={props.busy} />
                       </div>
                       <Show when={!props.entryPlan}>
                         <div class="sub-bar epv__subbar">

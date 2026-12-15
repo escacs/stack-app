@@ -91,7 +91,7 @@ const KIND_PLURALS: &[&str] = &[
 ];
 
 /// Accept a singular or plural kind, normalizing to singular for the CLI.
-fn normalize_kind(v: &str) -> Option<&'static str> {
+pub(crate) fn normalize_kind(v: &str) -> Option<&'static str> {
     if let Some(k) = KINDS.iter().find(|k| **k == v) {
         return Some(k);
     }
@@ -113,7 +113,7 @@ fn timeout_for(sub: &str) -> Duration {
     }
 }
 
-fn is_id(s: &str) -> bool {
+pub(crate) fn is_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 200
         && s.bytes()
