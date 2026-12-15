@@ -525,4 +525,29 @@ describe('GitHub-native auth & repo curation', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('treats unverified GitHub remotes as read-only (parity with auth.rs)', () => {
+    const offlineUnauth = resolveGitHubAccess({
+      hasGithubRemote: true,
+      signedIn: false,
+      repoMeta: null,
+      stackWritable: true,
+    });
+    assert.equal(offlineUnauth.role, 'reader');
+    assert.equal(offlineUnauth.source, 'offline');
+    assert.equal(offlineUnauth.recommendedWorkflow, 'read-only');
+    assert.equal(offlineUnauth.canPushDirect, false);
+    assert.equal(offlineUnauth.canOpenPr, false);
+
+    const hiddenMeta = resolveGitHubAccess({
+      hasGithubRemote: true,
+      signedIn: true,
+      repoMeta: null,
+      stackWritable: true,
+    });
+    assert.equal(hiddenMeta.role, 'reader');
+    assert.equal(hiddenMeta.source, 'offline');
+    assert.equal(hiddenMeta.recommendedWorkflow, 'read-only');
+    assert.equal(hiddenMeta.canPushDirect, false);
+  });
 });

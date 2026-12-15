@@ -745,7 +745,7 @@ function RepoChanges(props: { scenario: string; canContribute: boolean; workflow
       okOrThrow(out, 'Publish');
       const res = parsePublishResult(out.stdout);
       resetComposer();
-      setLastPush(res && res.mode === 'push' ? res : null);
+      setLastPush(res && (res.mode === 'push' || (res.mode === 'pr' && !res.prUrl && res.prCommand)) ? res : null);
       await Promise.all([reloadCatalog(config()), refreshRepoSync()]);
     } catch (err) {
       setPublishErr(errText(err));
@@ -922,10 +922,16 @@ function CleanState(props: { scenario: string; lastPush: RepoPublishResult | nul
               }
             >
               {(p) => (
-                <p class="dimtxt">
-                  {p().pushed ? 'Pushed' : 'Committed'} <span class="mono">{p().commit.slice(0, 7)}</span> to{' '}
-                  <span class="mono">{p().branch}</span>.
-                </p>
+                <>
+                  <p class="dimtxt">
+                    {p().pushed ? 'Pushed' : 'Committed'} <span class="mono">{p().commit.slice(0, 7)}</span> to{' '}
+                    <span class="mono">{p().branch}</span>.
+                  </p>
+                  <Show when={p().prCommand}>
+                    <p class="dimtxt">Run this command in your stack repo to open the pull request:</p>
+                    <pre class="raw repo-clean__cmd">{p().prCommand}</pre>
+                  </Show>
+                </>
               )}
             </Show>
           </>

@@ -269,13 +269,14 @@ export function resolveGitHubAccess({
     };
   }
 
-  // Local-only or offline fallback
-  const source = !hasGithubRemote && stackWritable ? 'local-owner' : 'offline';
-  if (stackWritable) {
+  // Local-only checkout (no GitHub remote) is writable by its local owner.
+  // An unverified GitHub remote (offline, not signed in, or metadata hidden)
+  // stays read-only so we never attempt a doomed direct push.
+  if (stackWritable && !hasGithubRemote) {
     return {
       role: 'local-owner',
-      roleReason: hasGithubRemote ? 'offline-local-writable' : 'local-writable',
-      source,
+      roleReason: 'local-writable',
+      source: 'local-owner',
       defaultBranch: localDefaultBranch || null,
       defaultBranchProtected: false,
       requiresPullRequest: false,
@@ -533,6 +534,8 @@ export function requireCanContribute(stackPath, opts = {}) {
     let reason;
     if (auth.archived) {
       reason = `repository ${auth.repoSlug || auth.stackPath} is archived on GitHub (read-only).`;
+    } else if (auth.repoSlug && auth.source === 'offline') {
+      reason = `cannot verify GitHub permissions for ${auth.repoSlug} while offline or unauthenticated. Run \`gh auth login\` and check your network connection.`;
     } else if (auth.repoSlug) {
       reason = `GitHub access to ${auth.repoSlug} is read-only (role: ${auth.role}, allowForking: ${auth.allowForking}). Ask a repository admin for write access or enable forking in GitHub repository settings.`;
     } else {

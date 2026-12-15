@@ -2835,6 +2835,14 @@ html[data-square], html[data-square] body { background: var(--background); }
 .repo-clean .repo-prline {
   justify-content: center;
 }
+.repo-clean__cmd {
+  max-width: 100%;
+  margin: var(--space-1) 0 0;
+  text-align: left;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 900px) {
   #app.sa-shell__sheet:has(> .repo-manage[data-canvas]) {
     overflow-y: auto;
