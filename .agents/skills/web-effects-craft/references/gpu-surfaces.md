@@ -1,6 +1,6 @@
 # GPU surfaces: shaders, WebGL2, WebGPU, 3D
 
-Read when: picking a shader or GPU library (SKILL.md §4, tiers T1, T2, T4), writing a fragment shader, or wiring a canvas to theme tokens.
+Read when: picking a shader or GPU library (SKILL.md §4, tiers T1, T2, T4), writing a fragment shader, wiring a canvas to theme tokens, choosing between WebGPU + TSL and `postprocessing`, or adding kinetic WebGL type or GPGPU particles. Physics, fluid, glass refraction and audio live in `references/physics-and-fluid.md`.
 
 Versions and licenses were checked with `npm view` in late 2026. Re-check with `npm view <pkg> version license` before pinning.
 
@@ -250,6 +250,17 @@ import { GrainGradient, StaticMeshGradient, Dithering } from '@paper-design/shad
 - Every shader exports presets (`meshGradientPresets`, etc.). Start from `{...meshGradientPresets[0].params}` and override colors with token values from `tokenRGB` converted to hex or CSS strings.
 - Tasteful picks: `GrainGradient` or `MeshGradient` at speed 0.1-0.3 behind a hero; `Dithering` or `HalftoneDots` for developer tools; `StaticMeshGradient` as a zero-runtime poster or reduced-motion frame; `PulsingBorder` on one CTA or AI input.
 - Avoid as a default: `LiquidMetal`, `GemSmoke`, `SmokeRing` unless the product noun is literally metal, gems or smoke.
+- Noun-gated highlights (full recipes and fallbacks in `references/physics-and-fluid.md` §4-5):
+
+| Shader | What it does | Honest use |
+|---|---|---|
+| `LiquidMetal` | Chrome over an SVG/image mask (`u_image`: R edge gradient, G opacity) or a built-in `u_shape` (0 none, 1 circle, 2 daisy, 3 diamond, 4 metaballs); `u_shiftRed`/`u_shiftBlue` for dispersion | The product's logomark polished into chrome; hardware products |
+| `Metaballs` | Merging SDF blobs | Merge, sync, join, queue-coalescing nouns |
+| `FlutedGlass` | Ribbed-glass refraction over an image | Cross-browser glass panel over a product shot or field |
+| `LensDistortion` | Lens bulge and chromatic split over an image | Magnifier over a real dashboard metric |
+| `Water` | Caustic water surface | Preset alternative to the height-field ripple |
+
+Full shader list in 0.0.84: `color-panels dithering dot-grid dot-orbit fluted-glass gem-smoke god-rays grain-gradient halftone-cmyk halftone-dots image-dithering lens-distortion liquid-metal mesh-gradient metaballs neuro-noise paper-texture perlin-noise pulsing-border simplex-noise smoke-ring spiral static-mesh-gradient static-radial-gradient swirl voronoi warp water waves`.
 - Pin the exact version (`"@paper-design/shaders-react": "0.0.84"`). 0.0.x ships breaking prop changes.
 - Apache-2.0: keep LICENSE and NOTICE if you vendor source.
 - Check whether your pinned version pauses offscreen and honors reduced motion. If it does not, wrap the shader in a component that sets `speed={0}` (or swaps to the `Static*` variant) when an `IntersectionObserver` reports hidden and when `prefers-reduced-motion: reduce` matches.
@@ -289,7 +300,7 @@ const [dpr, setDpr] = useState(1.5);
 - Use `frameloop="demand"` plus `invalidate()` for scenes that only move on interaction.
 - R3F 9 targets React 19; use R3F 8 on React 18.
 - Compress GLTF with Draco or Meshopt; cap textures at 2048 px; use `<Environment preset>` only with a low-res HDR.
-- `WebGPURenderer` is opt-in; keep the WebGL2 path as default.
+- `WebGPURenderer` is opt-in; keep the WebGL2 path as default. Choosing it forks your post-processing stack (§9).
 
 ## 8. Unicorn Studio
 
@@ -310,3 +321,49 @@ const [dpr, setDpr] = useState(1.5);
 - Needs WebGL2 and touches `window` at load: client-only. React wrapper: community `unicornstudio-react`.
 - The scene is a black box. Its colors do not follow your tokens, so check both themes, and keep it to one hero.
 - Call `UnicornStudio.destroy()` on route change in SPAs.
+
+## 9. Three.js WebGPU + TSL vs `pmndrs/postprocessing`: pick one fork
+
+Measured 2026-12-15: `three` 0.187.0, `postprocessing` 6.39.6 (157 KB gz full build, tree-shakes per effect), `@react-three/postprocessing` 3.2.2. Browser-support notes are from knowledge, not re-checked; verify before quoting.
+
+| | Fork A: `WebGLRenderer` + `postprocessing` | Fork B: `WebGPURenderer` + TSL |
+|---|---|---|
+| Imports | `three`, `postprocessing` / `@react-three/postprocessing` | `three/webgpu`, `three/tsl` |
+| Materials | GLSL, `onBeforeCompile`, `three-custom-shader-material` | `MeshStandardNodeMaterial` etc. with `colorNode`, `positionNode`, `normalNode` node graphs |
+| Backend | WebGL2 | WGSL on WebGPU; auto-falls back to GLSL on its WebGL2 backend (force with `forceWebGL: true`) |
+| Post FX | `EffectComposer` + `EffectPass(camera, ...effects)`: `SelectiveBloomEffect`, `DepthOfFieldEffect`, `TiltShiftEffect`, `LensDistortionEffect`, `ChromaticAberrationEffect`, `NoiseEffect`, `ASCIIEffect`, custom `Effect` | `PostProcessing` + `pass()` + node effects from `three/addons/tsl/display/` (`bloom`, `dof`, `fxaa`, `film`, ...) |
+| Compute | None (FBO ping-pong only) | `Fn(() => {...})().compute(count)` + `renderer.computeAsync()`, **WebGPU backend only** |
+| Cost | Mature, smaller | `three.webgpu.js` ≈ 265 KB gz and `three.tsl.js` ≈ 211 KB gz before tree-shaking; budget ~1.5× a WebGL three page |
+
+**`postprocessing` and `@react-three/postprocessing` are WebGL-only and do not work with `WebGPURenderer`.** Never mix the forks in one scene.
+
+Rule: stay on Fork A by default. Take Fork B only when you need compute (§10 particles) or would otherwise write the same shader twice for two backends. WebGPU is on in desktop Chrome/Edge 113+, Android Chrome 121+, Safari 26 (macOS and iOS), and Firefox 141+ on Windows; other Firefox platforms lag. Always keep the WebGL2 backend or a poster, and feature-detect per `guardrails.md` §3.
+
+Post-FX discipline for either fork:
+
+- A 2D field with no 3D scene puts grain, dither and halftone inside its own fragment shader (§3). One pass beats any composer.
+- Never add a composer only for grain. Use in-shader `hash()` grain animated at 12-24 fps, or a 128 px tiled noise PNG with `mix-blend-mode: overlay` at ≤ 6%.
+- Composer passes multiply fill-rate: drop the composer on mobile and when `navigator.hardwareConcurrency <= 4`. Render one frame under reduced motion.
+- Signature uses: selective bloom only on a "live" status LED of a rendered device or rack; tilt-shift on an isometric infra diagram; an ASCII pass that uses the product's own monospace font for a CLI hero.
+
+## 10. Kinetic type and GPGPU particles
+
+### 10.1 SDF kinetic typography
+
+| Package | Version | Gzip | Use |
+|---|---|---|---|
+| `troika-three-text` | 0.54.0 | **59 KB** | Default. Generates SDF glyphs at runtime in a worker from any `.woff`; no build step. drei `<Text>` wraps it |
+| `three-msdf-text-utils` | 1.5.0 | small + atlas | Needs a pre-baked MSDF atlas (msdf-bmfont), but exposes per-glyph attributes to the vertex shader: per-letter physics or distortion |
+
+Put type in WebGL only when the letters must deform. Keep a real DOM `<h1>` (visually hidden if needed) for SEO, find-in-page and screen readers; the WebGL text is `aria-hidden`. Lazy-load with the scene, never above-the-fold JS.
+
+### 10.2 Particle tiers
+
+| Tier | Path | Count | Notes |
+|---|---|---|---|
+| Desktop WebGL2 | `GPUComputationRenderer` addon or own ping-pong: position/velocity in float RGBA textures, `curlNoise(pos * freq + time)` + attraction to a target texture from `MeshSurfaceSampler`; draw `THREE.Points` reading positions in the vertex shader | **65k-262k** (256²-512²) | Morph by lerping between baked target textures (logo → product → scattered). Feature-detect `EXT_color_buffer_float`; on iOS render to `HALF_FLOAT` |
+| Mobile / `lite` | Same FBO path, smaller texture | **≤ 16k** (128²), or a poster | Drop curl octaves; DPR 1 |
+| Desktop WebGPU (Fork B) | TSL `instancedArray(count, 'vec3')` storage buffers + `Fn(() => {...})().compute(count)` | 500k-1M | Compute runs only on the WebGPU backend, so the fallback must be the FBO path at a reduced count, or a poster |
+| `static` / reduced motion | none | 0 | The assembled silhouette as a still frame |
+
+Render with additive blending and `depthWrite: false`. Pause offscreen like every other surface. Signature use: a point cloud of the actual product (a scanner, a GPU, a vector database where the particles are embeddings) that assembles on load and scatters with cursor velocity. A generic particle galaxy fails SKILL.md §5.

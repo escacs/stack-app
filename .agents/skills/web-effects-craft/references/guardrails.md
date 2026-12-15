@@ -12,6 +12,9 @@ Read when: before you report any effect as done, or when reviewing a page that a
 | Hero text effects | ≤ 1 | Read the hero |
 | Scroll-scrubbed sections | ≤ 1, pin ≤ 1.5 viewports | ScrollTrigger `markers: true` in dev |
 | Signature moment | exactly 1, with a true product-noun sentence | The ledger (SKILL.md §5, §8) |
+| Physics WASM (`@dimforge/rapier2d-compat` ~1.29 MB gz, `@react-three/rapier` ~1.65 MB gz) | **Banned above the fold.** 0 KB in the initial chunk; load only behind interaction or visibility, desktop only. A hero toy uses `matter-js` (25.8 KB) or a 0 KB spring | Network panel, filter WASM, reload |
+| `backdrop-filter` layers | ≤ 3 per viewport; none on long scrolling lists on mobile Safari | `[...document.querySelectorAll('*')].filter(e => getComputedStyle(e).backdropFilter !== 'none').length` per screen |
+| Audio | Muted by default. `AudioContext` created or resumed only inside an opt-in toggle's user gesture; choice persisted in `localStorage`; discrete events only | Fresh profile load is silent; toggle is a `<button aria-pressed>` |
 
 ## 2. Rendering cost
 
@@ -67,6 +70,8 @@ export function effectsTier() {
 - [ ] The tier is re-evaluated when the reduced-motion media query fires `change`.
 - [ ] Motion apps use `<MotionConfig reducedMotion="user">`; GSAP code runs inside `gsap.matchMedia()` with a `(prefers-reduced-motion: no-preference)` condition.
 - [ ] Loops longer than 5 s that stay in view ship a visible pause control (WCAG 2.2.2).
+- [ ] Every physics or fluid toy has a settled-frame poster under `static`: physics pre-simulates (about 300 fixed steps) and paints the resting pile once; ropes draw at rest; fluid and ripple show one still frame; springs snap with no oscillation. The engine loop never starts. Recipes in `references/physics-and-fluid.md`.
+- [ ] `prefers-reduced-motion` does not mute audio; the opt-in sound toggle is the only audio control and starts off.
 
 ## 6. INP
 
@@ -131,6 +136,12 @@ Fixes, in order of preference:
 | Neon on black with bloom by default | Generic "AI" aesthetic | Token palette, low contrast field, grain |
 | Parallax ranges over 48 px, rotation on scroll | Nausea, vestibular triggers | ≤ 24-48 px translate, or none |
 | Effects that never pause offscreen | Battery and fan cost for nothing | IO + visibility pause (§3) |
+| Full-viewport rainbow splat fluid with default `SPLAT_RADIUS` and bloom | 2019 CodePen meme; random hues ignore tokens | Monochrome or single-accent token dye, driven by real events, at the tier resolutions in `physics-and-fluid.md` §4 |
+| Chrome or liquid-metal blob that follows the cursor | Decoration with no noun; a cursor effect in disguise | Paper `LiquidMetal` on the product's logomark, or no metal unless the noun is metal, hardware or a merge |
+| Magnetic sphere cluster around the cursor with no product noun | Codrops/Awwwards cliché, plus 1.6 MB of Rapier | Only when the spheres are the product (hardware nodes, sensor pucks); otherwise a 0 KB spring nudge |
+| `@react-three/cannon` (or new `cannon-es`) for new work | Maintenance mode / last publish 2022 | `@react-three/rapier` lazy on desktop, or no engine (spring + impulse) |
+| Physics or fluid toy that is blank or frozen mid-fall under reduced motion | Reads as broken | Settled-frame poster (§5) |
+| Sound on by default, on hover, or on scroll | Startles users; breaks autoplay policy | Muted-by-default toggle, discrete events only |
 
 ## 10. Copyable passover checklist
 
@@ -143,5 +154,7 @@ Fixes, in order of preference:
 [ ] Tiers: off / static / lite / full wired; reduced motion shows a deliberate frame; no Lenis or split under it
 [ ] pointermove writes refs only; no long tasks from effects at 4x throttle
 [ ] Worst-case contrast ≥ 4.5:1 for every overlapping text block, both themes
-[ ] Heavy runtimes lazy; nothing from the rejection list (§9)
+[ ] Heavy runtimes lazy; no physics WASM above the fold; nothing from the rejection list (§9)
+[ ] ≤ 3 backdrop-filter layers per viewport; physics/fluid toys show a settled frame under reduced motion
+[ ] Audio (if any) muted by default, opt-in toggle, discrete events only
 ```

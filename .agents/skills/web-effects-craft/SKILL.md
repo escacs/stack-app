@@ -1,6 +1,6 @@
 ---
 name: web-effects-craft
-description: Passover skill for adding signature effects to a website without breaking it. Use when asked to add or review shaders, WebGL/WebGL2/WebGPU surfaces, Paper Shaders, shaders.com, OGL, Three.js/R3F, Unicorn Studio, GSAP (ScrollTrigger, SplitText, Flip, DrawSVG, MorphSVG), Motion/Framer Motion, Lenis smooth scroll, React Bits, Cobe globes, Rive or Spline, or when a page needs "a wow moment", "more motion", "an animated hero background" or "a signature interaction". Runs as Pass 2 on top of saas-landing-taste, brand or stylized design-system skills, or standalone. Enforces hard GPU/JS budgets, a lowest-tier-first library decision tree, theme-token reading, reduced-motion and low-power degradation, and an anti-slop gate. Never overwrites layout, copy, palette/tokens, or model-management/orchestration loops owned by other skills.
+description: Passover skill for adding signature effects to a website without breaking it. Use when asked to add or review shaders, WebGL/WebGPU surfaces, Paper Shaders, shaders.com, OGL, Three.js/R3F, WebGPU TSL or postprocessing, GPGPU particles, troika text, Unicorn Studio, GSAP, Motion, Lenis, React Bits, Cobe globes, Rive or Spline, physics toys (matter-js, planck, Rapier, Verlet, springs), fluid or ripples, liquid metal, liquid glass refraction, or opt-in micro-audio (Web Audio, zzfx), or when a page needs "a wow moment", "more motion", "an animated hero background" or "a signature interaction". Runs as Pass 2 on top of saas-landing-taste, brand or design-system skills, or standalone. Enforces hard GPU/JS budgets, a lowest-tier-first library decision tree, theme-token reading, reduced-motion and low-power degradation, and an anti-slop gate. Never overwrites layout, copy, palette/tokens, or orchestration loops owned by other skills.
 ---
 
 # web-effects-craft
@@ -77,18 +77,27 @@ Start at T0. Climb a tier only when the tier below cannot do the job, and write 
 | **T1 One GPU surface** | One ambient gradient, noise field, dither, halftone, grain, caustic behind a hero or CTA band | Raw WebGL2 fragment shader (~3 KB, `references/gpu-surfaces.md` §2) | 1-3 KB |
 | | Same, from a designer preset | Paper Shaders `@paper-design/shaders-react` (import single components; pin exact 0.0.x version) | per-component; full barrel ~85 KB |
 | | Same, designed in an editor or by agent, WebGPU-first | `shaders` from shaders.com (TypeGPU) with a WebGL2 or CSS poster fallback | measure; client-only |
+| | Liquid metal on a logomark, merging metaballs (noun must be metal, hardware or merge) | Paper `LiquidMetal` / `Metaballs`, or a custom `smin` SDF shader (`references/physics-and-fluid.md` §5.1) | per-component |
+| | Glass or refraction panel | Frosted `backdrop-filter` base (≤ 3 per viewport) + Chromium-only `url(#svg)` enhancement, or cross-browser Paper `FlutedGlass` / `LensDistortion` inside the canvas (`physics-and-fluid.md` §5.2) | 0 KB CSS; per-component |
+| | Interactive fluid or ripple driven by real events | Vendored Dobryakov ping-pong FBO sim (token-tinted, never rainbow) or height-field ripple / Paper `Water` (`physics-and-fluid.md` §4) | ~20 KB; ripple 1-3 KB |
 | **T2 Light 3D** | A few meshes, instanced particles, post pass, no React tree | `ogl` (tree-shaken) | core well under 34 KB |
 | | "Global network / edge / regions" | `cobe` v2 (arcs, markers) | 7.2 KB |
 | **T3 Choreography** | Scroll storytelling, pinned sequence, line/word text reveal, SVG draw/morph, precise timelines, FLIP outside React state | `gsap` 3.15+ with ScrollTrigger, SplitText, DrawSVG, MorphSVG, Flip; `useGSAP` in React | 27.4 KB core + plugins |
 | | React UI state: tabs, layout reflow, shared element, exits, springs | `motion` (`motion/react`, `LazyMotion` + `m`) | ~5-6 KB start; 70 KB full |
 | | Narrative page that must feel weighted on wheel | `lenis` 1.3+ synced to ScrollTrigger | 6.3 KB |
+| | Float-and-nudge, magnetic hover, inertia drag, hanging rope/cable/lanyard | Zero-dep damped spring + Verlet (`physics-and-fluid.md` §3) | 0-2 KB |
+| | Tossable pills of real product nouns (integrations, languages) | `matter-js` 0.20 DOM-sync, lazy on visibility; `planck` 1.5 if stacks must settle cleanly (`physics-and-fluid.md` §1-2) | 25.8 KB / 55 KB, lazy |
+| | Tactile click on discrete events, muted by default | Raw Web Audio (~15 lines) or `zzfx` 1.4 behind an opt-in toggle (`physics-and-fluid.md` §6) | 0 KB / 3.6 KB |
 | **T4 Components & scenes** | A ready text/background/interactive primitive in React | React Bits, Keep list only (`references/component-libs.md` §1) | varies; check `ogl`/`three` imports |
 | | Interactive illustration or icon with real state logic | Rive `@rive-app/canvas-lite` state machines | 62 KB + WASM, lazy |
 | | Real 3D, GLTF product model, environment lighting | Three.js + `@react-three/fiber` 9 + `@react-three/drei` 10 | 186 KB+ gz, lazy |
+| | 3D post FX or compute. Pick one fork: `WebGLRenderer` + `postprocessing` (default, WebGL-only) or `WebGPURenderer` + TSL (`three/tsl`, needed for compute). Never mix | `references/gpu-surfaces.md` §9 | `postprocessing` tree-shakes; WebGPU build ~1.5× a WebGL page, lazy |
+| | Deforming WebGL type; product-silhouette particles | `troika-three-text` 0.54 (keep a DOM `<h1>`); GPGPU FBO particles (desktop 65k-262k, mobile ≤ 16k) or WebGPU `instancedArray` compute (`gpu-surfaces.md` §10) | 59 KB; lazy |
+| | 3D bodies that collide with each other | `@react-three/rapier` 2.2, desktop only, behind interaction. Rapier WASM (> 1 MB) is banned above the fold | ~1.65 MB WASM, lazy |
 | | Designer-built hero 3D object | Spline, `React.lazy` + static poster | heavy, lazy only |
 | | No-code WebGL scene from a designer | Unicorn Studio embed, one hero only | ~57 KB + scene, lazy |
 
-Never pick: Vanta (dated 2022 cliché on three r134), Theatre.js for new work (dormant since 2024), `@studio-freight/lenis` (deprecated name), `gsap-trial` (deprecated). Details in `references/component-libs.md` §3.
+Never pick: Vanta (dated 2022 cliché on three r134), Theatre.js for new work (dormant since 2024), `@studio-freight/lenis` (deprecated name), `gsap-trial` (deprecated), `@react-three/cannon` for new work (maintenance mode), `@dimforge/rapier2d-compat` for a landing toy (~1.29 MB gz). Details in `references/component-libs.md` §3 and `references/physics-and-fluid.md` §1.
 
 Quick routing questions, asked in order:
 
@@ -162,6 +171,8 @@ A paused or reduced-motion surface repaints one frame on theme change. A surface
 - A canvas as the LCP element, or a hero that is blank until JS runs.
 - Smooth scroll on docs, pricing, forms or app surfaces.
 - Effects that ignore `prefers-reduced-motion` or never pause offscreen.
+- Rainbow splat fluid, a cursor-following chrome blob, or a magnetic sphere cluster with no product noun.
+- Sound that plays without an opt-in toggle.
 
 Full list with fixes: `references/guardrails.md` §9.
 
@@ -179,7 +190,8 @@ Load only what the current decision needs. Each file stands alone.
 
 | Decision or task | Load |
 |---|---|
-| Shader or GPU library choice, WebGL2 starter, token-reading helper, FBM/dither/halftone/caustic/grain recipes, Paper Shaders, shaders.com, OGL, R3F, Unicorn Studio | `references/gpu-surfaces.md` |
+| Shader or GPU library choice, WebGL2 starter, token-reading helper, FBM/dither/halftone/caustic/grain recipes, Paper Shaders (incl. liquid metal, metaballs, fluted glass, lens distortion, water), shaders.com, OGL, R3F, Unicorn Studio, WebGPU + TSL vs `postprocessing` fork, troika SDF text, GPGPU / WebGPU compute particles | `references/gpu-surfaces.md` |
+| Physics engine choice (matter-js, planck, Rapier, cannon), matter-js DOM-sync, springs, inertia drag, Verlet ropes, fluid sim and ripple, liquid metal, cross-browser glass refraction matrix, opt-in micro-audio | `references/physics-and-fluid.md` |
 | GSAP + `useGSAP`, SplitText, ScrollTrigger, Flip; Motion with `LazyMotion`/`layoutId`/springs; Lenis setup, ScrollTrigger sync, when not to use it | `references/motion-libs.md` |
 | React Bits keep/skip lists and install; Cobe, Rive, Spline usage; dated libraries to replace | `references/component-libs.md` |
 | Performance, LCP/CLS/INP, low-power tiers, contrast over shaders, verification steps, anti-slop list | `references/guardrails.md` |
