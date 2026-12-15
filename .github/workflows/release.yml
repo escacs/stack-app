@@ -22,8 +22,8 @@ jobs:
     # a red tree must never become the "latest" release every install polls.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: check tag matches versions
@@ -75,8 +75,8 @@ jobs:
             args: ''
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
@@ -96,7 +96,7 @@ jobs:
       # Builds native bundles (Linux deb/rpm/AppImage, macOS dmg/app, Windows
       # nsis/msi) plus signed updater artifacts (.sig + merged latest.json).
       # Pinned: refresh with `gh api repos/tauri-apps/tauri-action/commits/v0 --jq .sha`
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
