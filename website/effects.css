@@ -598,15 +598,16 @@
 /* =====================================================================
    9. Reduced Motion, Low-Power, Touch & Forced Colors Fallbacks
    ===================================================================== */
-@media (max-width: 720px) {
-  /* Keep tall mobile bento cards crisp immediately on scroll (no stuck blur). */
+@media (max-width: 720px), (hover: none), (pointer: coarse) {
+  /* Keep mobile scrolling locked to 60/120fps: no blur reveals, no conic border-beam loops. */
   [data-fx-reveal],
   [data-fx-reveal].is-pending {
     opacity: 1 !important;
     filter: none !important;
     transform: none !important;
   }
-  .install--pill[data-fx-border-beam]::before { display: none; }
+  [data-fx-border-beam]::before { display: none !important; animation: none !important; }
+  .fx-progress { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

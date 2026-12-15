@@ -977,10 +977,22 @@ section[id], #install { scroll-margin-top: calc(var(--header-h) + 16px); }
   .wm--lit { display: none; }
   *, *::before, *::after { transition-duration: 0.01ms !important; }
 }
-/* Touch: no pointer-following light or desktop hover hints. */
+/* Touch: no pointer-following light, desktop hover hints, or heavy stacked backdrop blurs. */
 @media (hover: none), (pointer: coarse) {
   .wm--lit { display: none; }
   .hub__hint { display: none; }
+  .nav {
+    background: rgb(14 14 16 / .94);
+    -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+  }
+  :root[data-theme="light"] .nav { background: rgb(255 255 255 / .95); }
+  .install--pill, .stage__tabs {
+    background: var(--surface-1);
+    -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+  }
+  .showcase__halo { filter: none; opacity: .5; }
 }
 @media (forced-colors: active) {
   .install__tabs [aria-selected="true"], .seg [aria-selected="true"], .stage__tabs [aria-selected="true"], .pills [aria-selected="true"] { outline: 2px solid CanvasText; }
