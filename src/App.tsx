@@ -206,12 +206,12 @@ export default function App() {
       <TitleBar
         homeHref={calm() ? href(hash().scenario, 'home') : undefined}
         scope={
-          <Show when={calm()}>
+          <Show when={calm() && view() !== 'home'}>
             <ScopeSwitcher />
           </Show>
         }
         center={
-          <Show when={calm()}>
+          <Show when={calm() && view() !== 'home'}>
             <Destinations scenario={hash().scenario} segs={segs()} />
           </Show>
         }
