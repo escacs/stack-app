@@ -36,6 +36,7 @@ import { t3Info, worktreeLabel } from '../t3';
 import { rovingGroup } from '../roving';
 import { roleLabel } from '../repoAccess';
 import { Keys } from './Palette';
+import { slideIndicator } from '../layout';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
@@ -178,12 +179,19 @@ export function ScopeSwitcher() {
   );
 }
 
-/** Project | Browse | Marketplaces | Repo, the same on every screen. */
+/** Project | Browse | Marketplaces | Repo, the same on every screen; one pill glides to the active one. */
 export function Destinations(props: { scenario: string; segs: string[] }) {
   const active = () => destinationOf(resolveView(props.segs));
   const badge = () => attentionCount();
   return (
-    <nav class="destinations" aria-label="Destinations" ref={(el) => rovingGroup('a.destinations__tab', 'horizontal')(el)}>
+    <nav
+      class="destinations"
+      aria-label="Destinations"
+      ref={(el) => {
+        rovingGroup('a.destinations__tab', 'horizontal')(el);
+        slideIndicator(el, '.destinations__tab[data-active]');
+      }}
+    >
       <For each={DESTINATIONS}>
         {(d) => (
           <a

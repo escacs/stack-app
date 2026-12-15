@@ -230,6 +230,16 @@
   --ease-emphasized:            cubic-bezier(0.2, 0, 0, 1);
   --ease-spring:                cubic-bezier(0.25, 1.15, 0.4, 1);
   --ease-spring-soft:           cubic-bezier(0.22, 1, 0.36, 1);
+  /* Expressive spatial motion (Material 3): a slight overshoot for sliding
+     indicators and folder morphs, a long decelerate for panes and views, a
+     quick accelerate for exits. Transform and opacity only. */
+  --ease-morph:                 cubic-bezier(0.38, 1.21, 0.22, 1);
+  --ease-panel:                 cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit:                  cubic-bezier(0.3, 0, 0.8, 0.15);
+  --dur-morph:                  420ms;
+  --dur-panel:                  380ms;
+  --dur-exit:                   200ms;
+  --press-tactile:              0.97;
 
   /* Focus and selection */
   --focus-ring-color:           #1e62e0;

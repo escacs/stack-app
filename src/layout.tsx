@@ -4,7 +4,7 @@
 // one 48px header row, an optional single notice strip, and its own scroll.
 // Lists are `SectionHeader` groups of fixed-slot `ListRow`s. Nothing here
 // knows about stack data.
-import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup, onMount, untrack, type JSX } from 'solid-js';
 import { placeFixed } from './menuPlace';
 import { Icon, type IconName } from './icons';
 
@@ -37,8 +37,10 @@ export function Pane(props: {
 }
 
 /**
- * The one toolbar row of a pane: title, one meta string, tabs, controls.
- * `replace` swaps the controls for a selection bar at the same height.
+ * The one toolbar row of a pane: title and tabs anchored on the left, then a
+ * quiet right-aligned status (`meta`) beside the controls. Tabs never move
+ * when the meta text changes or disappears. `replace` swaps the controls for
+ * a selection bar at the same height.
  */
 export function PaneHeader(props: {
   title?: JSX.Element;
@@ -54,24 +56,101 @@ export function PaneHeader(props: {
       <Show when={props.title}>
         <h2 class="pane-head__title">{props.title}</h2>
       </Show>
-      <Show when={props.meta}>
-        <span class="pane-head__meta">{props.meta}</span>
-      </Show>
       <Show when={props.tabs}>
         <div class="pane-head__tabs">{props.tabs}</div>
       </Show>
-      <div class="pane-head__controls">
-        <Show when={props.replace} fallback={props.controls}>
-          {props.replace}
+      <div class="pane-head__end">
+        <Show when={props.meta}>
+          <span class="pane-head__meta">{props.meta}</span>
         </Show>
+        <div class="pane-head__controls">
+          <Show when={props.replace} fallback={props.controls}>
+            {props.replace}
+          </Show>
+        </div>
       </div>
     </header>
   );
 }
 
+const reducedMotion = (): boolean =>
+  document.documentElement.dataset.reduceMotion === 'true' ||
+  (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/** How long the sliding indicator glides (matches `--dur-morph` in calm.css). */
+const SLIDE_MS = 420;
+
+/**
+ * A sliding active indicator drawn by the container's `::after` (see
+ * `[data-slider]` in calm.css). The pseudo element keeps the width it had at
+ * rest and glides with `translateX` + `scaleX` only (compositor work, no
+ * layout); once it lands, it swaps to its real width at scale 1 in one frame,
+ * so a pill's corners are never left stretched. Positions follow the active
+ * child (`activeSel`) through tab switches, count changes and resizes.
+ */
+export function slideIndicator(el: HTMLElement, activeSel: string): void {
+  let base = 0;
+  let lastW = -1;
+  let lastX = -1;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let raf = 0;
+  el.dataset.slider = '';
+  const set = (k: string, v: string) => el.style.setProperty(k, v);
+  const snap = (w: number, x: number) => {
+    el.setAttribute('data-slider-snap', '');
+    base = w;
+    set('--ind-w', `${w}px`);
+    set('--ind-x', `${x}px`);
+    set('--ind-s', '1');
+    void el.offsetWidth;
+    el.removeAttribute('data-slider-snap');
+  };
+  const place = () => {
+    raf = 0;
+    const a = el.querySelector<HTMLElement>(activeSel);
+    if (!a || !a.offsetWidth) {
+      set('--ind-o', '0');
+      lastW = lastX = -1;
+      return;
+    }
+    const w = a.offsetWidth;
+    const x = a.offsetLeft;
+    // Unrelated mutations (a count, a badge) re-run this: a target that has not moved keeps its glide.
+    if (w === lastW && x === lastX) return;
+    lastW = w;
+    lastX = x;
+    const shown = el.style.getPropertyValue('--ind-o') === '1';
+    set('--ind-o', '1');
+    if (timer) clearTimeout(timer);
+    // First paint, a hidden indicator or reduced motion: land without gliding.
+    if (!base || !shown || reducedMotion() || !el.hasAttribute('data-slider-ready')) {
+      snap(w, x);
+      if (!el.hasAttribute('data-slider-ready')) requestAnimationFrame(() => el.setAttribute('data-slider-ready', ''));
+      return;
+    }
+    set('--ind-x', `${x}px`);
+    set('--ind-s', String(w / base));
+    timer = setTimeout(() => snap(w, x), SLIDE_MS + 40);
+  };
+  const queue = () => {
+    if (!raf) raf = requestAnimationFrame(place);
+  };
+  const mo = new MutationObserver(queue);
+  mo.observe(el, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-active', 'aria-current', 'aria-checked', 'data-checked'] });
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(queue) : null;
+  ro?.observe(el);
+  queue();
+  onCleanup(() => {
+    mo.disconnect();
+    ro?.disconnect();
+    if (timer) clearTimeout(timer);
+    if (raf) cancelAnimationFrame(raf);
+  });
+}
+
 export type TabItem<T extends string> = { key: T; label: string; count?: number | string | null; href?: string; title?: string };
 
-/** Underline tabs on the pane header's line (a 2px ink indicator). Links when `href` is set. */
+/** Underline tabs on the pane header's line: one 2px ink indicator glides to the active tab. Links when `href` is set. */
 export function Tabs<T extends string>(props: { label: string; value: T; items: TabItem<T>[]; onChange?: (key: T) => void }) {
   const move = (ev: KeyboardEvent) => {
     if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
@@ -82,7 +161,7 @@ export function Tabs<T extends string>(props: { label: string; value: T; items: 
     ev.preventDefault();
   };
   return (
-    <nav class="tabs" aria-label={props.label} onKeyDown={move}>
+    <nav class="tabs" aria-label={props.label} onKeyDown={move} ref={(el) => slideIndicator(el, '.tabs__tab[data-active]')}>
       <For each={props.items}>
         {(it) => {
           const on = () => props.value === it.key;
@@ -331,10 +410,11 @@ function escOwnedElsewhere(t: EventTarget | null): boolean {
 }
 
 /**
- * The right-hand details pane: a kind crumb, the title, a summary line, the
- * one primary action and a ⋯, then the body (key/values, tabs), an optional
- * notice strip and a footer line. Esc closes it (route-driven: the host
- * clears the id from the hash); a "‹ Back" shows at narrow widths.
+ * The right-hand details pane: one compact header (kind eyebrow over the
+ * title, the one primary action, a ⋯ and close), a summary line, optional
+ * tabs, then the body, an optional notice strip and a footer line. Esc closes
+ * it (route-driven: the host clears the id from the hash). `leaving` is set
+ * by `Presence` while the pane slides out after it was closed.
  */
 export function DetailsPane(props: {
   crumb?: JSX.Element;
@@ -346,11 +426,12 @@ export function DetailsPane(props: {
   footer?: JSX.Element;
   onClose: () => void;
   label?: string;
+  leaving?: boolean;
   children: JSX.Element;
 }) {
   onMount(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+      if (ev.key !== 'Escape' || ev.defaultPrevented || props.leaving) return;
       if (document.querySelector('.modal-root')) return;
       if (escOwnedElsewhere(ev.target)) {
         (ev.target as HTMLElement).blur?.();
@@ -363,22 +444,24 @@ export function DetailsPane(props: {
     onCleanup(() => window.removeEventListener('keydown', onKey));
   });
   return (
-    <section class="pane details" aria-label={props.label ?? 'Details'}>
+    <section class="pane details" aria-label={props.label ?? 'Details'} data-leaving={props.leaving ? '' : undefined} inert={props.leaving || undefined}>
       <header class="details__head">
-        <div class="details__crumbrow">
-          <button type="button" class="details__back" onClick={() => props.onClose()}>
-            <span aria-hidden="true">‹</span> Back
-          </button>
-          <span class="details__crumb">{props.crumb}</span>
-          <button type="button" class="details__close" title="Close (Esc)" aria-label="Close details" onClick={() => props.onClose()}>
-            <Icon name="x" size={14} />
-          </button>
-        </div>
         <div class="details__titlerow">
-          <h2 class="details__title">{props.title}</h2>
+          <button type="button" class="details__back" title="Back to the list (Esc)" aria-label="Back to the list" onClick={() => props.onClose()}>
+            <Icon name="chevronLeft" size={16} />
+          </button>
+          <div class="details__heading">
+            <Show when={props.crumb}>
+              <span class="details__crumb">{props.crumb}</span>
+            </Show>
+            <h2 class="details__title">{props.title}</h2>
+          </div>
           <Show when={props.actions}>
             <div class="details__actions">{props.actions}</div>
           </Show>
+          <button type="button" class="details__close" title="Close (Esc)" aria-label="Close details" onClick={() => props.onClose()}>
+            <Icon name="x" size={14} />
+          </button>
         </div>
         <Show when={props.summary}>
           <p class="details__summary">{props.summary}</p>
@@ -395,6 +478,259 @@ export function DetailsPane(props: {
         <footer class="details__foot">{props.footer}</footer>
       </Show>
     </section>
+  );
+}
+
+/**
+ * Renders `children` for the last truthy `when`, keyed (a new value mounts
+ * fresh, so a details pane morphs in when it switches entries), and keeps it
+ * mounted for `ms` after `when` turns falsy with `leaving()` true, so the
+ * pane can slide out instead of vanishing. Reduced motion unmounts at once.
+ */
+export function Presence<T>(props: { when: T | null | undefined | false | ''; ms?: number; children: (v: T, leaving: () => boolean) => JSX.Element }) {
+  const [shown, setShown] = createSignal<T | null>((untrack(() => props.when) || null) as T | null);
+  const [leaving, setLeaving] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(
+      () => props.when,
+      (v) => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        if (v) {
+          setLeaving(false);
+          setShown(() => v as T);
+          return;
+        }
+        if (untrack(shown) == null) return;
+        if (reducedMotion()) {
+          setShown(null);
+          return;
+        }
+        setLeaving(true);
+        timer = setTimeout(() => {
+          timer = undefined;
+          setLeaving(false);
+          setShown(null);
+        }, props.ms ?? 200);
+      },
+      { defer: true },
+    ),
+  );
+  onCleanup(() => timer && clearTimeout(timer));
+  return (
+    <Show when={shown()} keyed>
+      {(v) => props.children(v as T, leaving)}
+    </Show>
+  );
+}
+
+export type MetaItem = { label: string; value: JSX.Element; copy?: string; mono?: boolean; title?: string; when?: boolean };
+
+/** One wrapping row of quiet facts (Path, Source, State …) for a details pane, in place of a tall key/value table. */
+export function MetaStrip(props: { items: MetaItem[] }) {
+  return (
+    <dl class="metastrip">
+      <For each={props.items.filter((it) => it.when !== false)}>
+        {(it) => {
+          const [copied, setCopied] = createSignal(false);
+          let t: ReturnType<typeof setTimeout> | undefined;
+          onCleanup(() => t && clearTimeout(t));
+          const copy = () => {
+            const text = it.copy;
+            if (!text) return;
+            void navigator.clipboard?.writeText(text).then(
+              () => {
+                setCopied(true);
+                if (t) clearTimeout(t);
+                t = setTimeout(() => setCopied(false), 1400);
+              },
+              () => undefined,
+            );
+          };
+          return (
+            <div class="metastrip__item" title={it.title}>
+              <dt class="metastrip__k">{it.label}</dt>
+              <dd class="metastrip__v" classList={{ mono: !!it.mono }}>
+                {it.value}
+              </dd>
+              <Show when={it.copy}>
+                <button type="button" class="metastrip__copy" aria-label={`Copy ${it.label.toLowerCase()}`} title={copied() ? 'Copied' : `Copy ${it.label.toLowerCase()}`} onClick={copy}>
+                  <Icon name={copied() ? 'tick' : 'copy'} size={12} />
+                </button>
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+    </dl>
+  );
+}
+
+export type FolderItem = {
+  key: string;
+  label: string;
+  /** The quiet line under the label ("12 entries · 3 imported"). */
+  meta?: JSX.Element;
+  icon?: IconName;
+  /** Attention cards lead with a state dot in this tone instead of an icon. */
+  tone?: Tone;
+  href?: string;
+  onOpen?: () => void;
+  /** One group action, outside the card's hit area (Update all N, Restore N). */
+  action?: JSX.Element;
+  title?: string;
+  dim?: boolean;
+};
+
+/** A calm grid of folder cards: borderless panel fills, one icon tile, a label and one quiet line. */
+export function FolderGrid(props: { label: string; items: FolderItem[]; variant?: 'attention' }) {
+  return (
+    <div class="fgrid" role="list" aria-label={props.label} data-variant={props.variant}>
+      <For each={props.items}>
+        {(it) => {
+          const body = (
+            <>
+              <span class="fcard__icon" aria-hidden="true">
+                <Show when={it.tone} fallback={<Icon name={it.icon ?? 'folder'} size={16} />}>
+                  <span class="statedot" data-tone={it.tone} />
+                </Show>
+              </span>
+              <span class="fcard__text">
+                <span class="fcard__label">{it.label}</span>
+                <Show when={it.meta}>
+                  <span class="fcard__meta">{it.meta}</span>
+                </Show>
+              </span>
+              <span class="fcard__chev" aria-hidden="true">
+                <Icon name="chevronRight" size={14} />
+              </span>
+            </>
+          );
+          return (
+            <div class="fcard" role="listitem" data-tone={it.tone} data-dim={it.dim ? '' : undefined} data-has-action={it.action ? '' : undefined}>
+              <Show
+                when={it.href}
+                fallback={
+                  <button type="button" class="fcard__hit" title={it.title} onClick={() => it.onOpen?.()}>
+                    {body}
+                  </button>
+                }
+              >
+                <a class="fcard__hit" href={it.href} title={it.title} onClick={() => it.onOpen?.()}>
+                  {body}
+                </a>
+              </Show>
+              <Show when={it.action}>
+                <span class="fcard__action">{it.action}</span>
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+    </div>
+  );
+}
+
+export type Crumb = { label: string; href?: string; onClick?: () => void; count?: number | null };
+
+/** A folder path (`Imports / Workers`) with a back button once it is deeper than the root. */
+export function Crumbs(props: { label: string; items: Crumb[]; back?: Crumb }) {
+  return (
+    <nav class="crumbs" aria-label={props.label}>
+      <Show when={props.back}>
+        {(b) => (
+          <Show
+            when={b().href}
+            fallback={
+              <button type="button" class="crumbs__back" aria-label={b().label} title={b().label} onClick={() => b().onClick?.()}>
+                <Icon name="chevronLeft" size={16} />
+              </button>
+            }
+          >
+            <a class="crumbs__back" href={b().href} aria-label={b().label} title={b().label} onClick={() => b().onClick?.()}>
+              <Icon name="chevronLeft" size={16} />
+            </a>
+          </Show>
+        )}
+      </Show>
+      <ol class="crumbs__list">
+        <For each={props.items}>
+          {(c, i) => {
+            const last = () => i() === props.items.length - 1;
+            return (
+              <>
+                <Show when={i() > 0}>
+                  <li class="crumbs__sep" aria-hidden="true">/</li>
+                </Show>
+                <li class="crumbs__item">
+                  <Show
+                    when={!last() && (c.href || c.onClick)}
+                    fallback={
+                      <span class="crumbs__here" aria-current={last() ? 'page' : undefined}>
+                        {c.label}
+                      </span>
+                    }
+                  >
+                    <Show
+                      when={c.href}
+                      fallback={
+                        <button type="button" class="crumbs__link" onClick={() => c.onClick?.()}>
+                          {c.label}
+                        </button>
+                      }
+                    >
+                      <a class="crumbs__link" href={c.href} onClick={() => c.onClick?.()}>
+                        {c.label}
+                      </a>
+                    </Show>
+                  </Show>
+                  <Show when={last() && c.count != null}>
+                    <span class="crumbs__count">{c.count}</span>
+                  </Show>
+                </li>
+              </>
+            );
+          }}
+        </For>
+      </ol>
+    </nav>
+  );
+}
+
+/** A quiet icon toggle between two or three views (Folders / List); one pill glides to the chosen one. */
+export function ViewToggle<T extends string>(props: { label: string; value: T; options: { value: T; label: string; icon: IconName }[]; onChange: (v: T) => void }) {
+  const move = (ev: KeyboardEvent, i: number) => {
+    const n = props.options.length;
+    const step = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    ev.preventDefault();
+    const next = (i + step + n) % n;
+    props.onChange(props.options[next].value);
+    queueMicrotask(() => ((ev.currentTarget as HTMLElement).parentElement?.children[next] as HTMLElement | undefined)?.focus());
+  };
+  return (
+    <div class="vtoggle" role="radiogroup" aria-label={props.label} ref={(el) => slideIndicator(el, '[aria-checked="true"]')}>
+      <For each={props.options}>
+        {(o, i) => (
+          <button
+            type="button"
+            role="radio"
+            class="vtoggle__opt"
+            aria-checked={props.value === o.value}
+            aria-label={o.label}
+            title={o.label}
+            tabindex={props.value === o.value ? 0 : -1}
+            onClick={() => props.onChange(o.value)}
+            onKeyDown={(ev) => move(ev, i())}
+          >
+            <Icon name={o.icon} size={14} />
+          </button>
+        )}
+      </For>
+    </div>
   );
 }
 

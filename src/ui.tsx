@@ -3,6 +3,7 @@ import { placeFixed, placePicker } from './menuPlace';
 import { For, Show, createSignal, createUniqueId, onCleanup, splitProps, type JSX } from 'solid-js';
 import { Icon, type IconName } from './icons';
 import { rovingGroup } from './roving';
+import { slideIndicator } from './layout';
 import type { OpSection } from './json';
 import { STATE_WORD } from './vocab';
 import { humanizeCliError, humanizeOp, nameIds, type Human } from './humanize';
@@ -343,7 +344,7 @@ export function SegmentedNav(props: { label: string; items: { key: string; label
   );
 }
 
-/** A small radio group of buttons (one choice of a few), in the segmented-control look. */
+/** A small radio group of buttons (one choice of a few), in the segmented-control look; the chosen pill glides. */
 export function Segmented<T extends string>(props: {
   label: string;
   value: T;
@@ -361,7 +362,7 @@ export function Segmented<T extends string>(props: {
     queueMicrotask(() => ((ev.currentTarget as HTMLElement).parentElement?.children[next] as HTMLElement | undefined)?.focus());
   };
   return (
-    <div class="sa-segmented-control sa-segmented-control--track segmented" role="radiogroup" aria-label={props.label}>
+    <div class="sa-segmented-control sa-segmented-control--track segmented" role="radiogroup" aria-label={props.label} ref={(el) => slideIndicator(el, '[data-checked]')}>
       <For each={props.options}>
         {(o, i) => (
           <button

@@ -31,6 +31,7 @@ import { pushToast } from '../toast';
 import { Alert, Button, CliErr, Empty, IconButton, LinkButton } from '../ui';
 import { LABEL } from '../vocab';
 import { Icon } from '../icons';
+import { slideIndicator } from '../layout';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
 import { href } from '../router';
 import { T3Inject } from './T3Inject';
@@ -83,13 +84,15 @@ export function EntryPreview(props: {
   /** Another operation is running. */
   busy: boolean;
   narrow: boolean;
-  /** Returns to the full-width list (narrow viewports). */
+  /** Returns to the list (kept for callers; the close button does the same). */
   onBack: () => void;
   /** Close the inspector pane. */
   onClose: () => void;
   onPlan: (e: JsonEntry) => void;
   onImported: () => void;
   onTagClick?: (tag: string) => void;
+  /** Sliding out after it was closed (layout.tsx Presence). */
+  leaving?: boolean;
 }) {
   const [doc, setDoc] = createSignal<Doc | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -293,21 +296,13 @@ export function EntryPreview(props: {
   const projectHref = () => href(props.scenario, 'project', ...id().split('/'));
 
   return (
-    <section id="entry-preview" class="epv" tabindex="-1" aria-label="Entry details">
+    <section id={props.leaving ? undefined : 'entry-preview'} class="epv" tabindex="-1" aria-label="Entry details" data-leaving={props.leaving ? '' : undefined} inert={props.leaving || undefined}>
       <header class="epv__top">
         <div class="epv__top-bar">
-          <Show
-            when={props.narrow}
-            fallback={
-              <a class="epv__crumb" href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>
-                {pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}
-              </a>
-            }
-          >
-            <button type="button" class="epv__back" title="Back to list (Esc)" onClick={() => props.onBack()}>
-              <Icon name="chevronDown" size={14} class="epv__back-icon" /> Back
-            </button>
-          </Show>
+          {/* The kind crumb and the close button read the same at every width: on a compact window the pane is a sheet over the list. */}
+          <a class="epv__crumb" href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>
+            {pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}
+          </a>
           <div class="epv__top-acts">
             <div class="epv__split" ref={menuWrap}>
               <Show
@@ -443,11 +438,9 @@ export function EntryPreview(props: {
                 </div>
               </Show>
             </div>
-            <Show when={!props.narrow}>
-              <IconButton label="Close details (Esc)" variant="ghost" class="epv__closebtn" onClick={() => props.onClose()}>
-                <Icon name="x" size={14} />
-              </IconButton>
-            </Show>
+            <IconButton label="Close details (Esc)" variant="ghost" class="epv__closebtn" onClick={() => props.onClose()}>
+              <Icon name="x" size={14} />
+            </IconButton>
           </div>
         </div>
         <div class="epv__titleblock">
@@ -462,7 +455,7 @@ export function EntryPreview(props: {
             <p class="epv__summary">{e()?.summary}</p>
           </Show>
         </div>
-        <div class="epv__tabs" role="tablist" aria-label="Entry sections">
+        <div class="epv__tabs" role="tablist" aria-label="Entry sections" ref={(el) => slideIndicator(el, '.epv__tab[data-active]')}>
           <button
             type="button"
             role="tab"

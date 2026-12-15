@@ -249,12 +249,34 @@ export function reviewHeadline(
 /** True when both sides changed something: updating needs a review first. */
 export const bothSides = (upstream: readonly string[], local: readonly string[]): boolean => upstream.length > 0 && local.length > 0;
 
-/** Plain-words caption for one file's diff, saying what the columns mean. */
+/** One short line on what a file's diff shows (the mode badge's tooltip). */
 export function modeCaption(mode: ReviewMode): string {
-  if (mode === 'missing') return 'This file was deleted from your project. The stack’s copy is shown as it would be restored; nothing of yours is lost.';
-  if (mode === 'upstream') return 'Upstream changed this file. + lines are what a merge adds, − lines are what it replaces.';
-  if (mode === 'local') return 'You edited this file. + lines are your edits, − lines are the original.';
-  return 'Both sides changed this file. The columns are the two versions — Yours is what is imported here, Upstream is the stack’s; a line that appears on one side only is one side’s change.';
+  if (mode === 'missing') return 'Deleted here: the stack copy is shown as a restore would put it back.';
+  if (mode === 'upstream') return 'Changed upstream: + lines arrive with the update.';
+  if (mode === 'local') return 'Edited here: + lines are your edits to the stack copy.';
+  return 'Changed on both sides: − lines are only in yours, + lines only upstream.';
+}
+
+/** What a − line and a + line are in one file's unified diff (null: that side has no lines). */
+export function diffLegend(mode: ReviewMode): { minus: string | null; plus: string } {
+  if (mode === 'both') return { minus: 'Yours', plus: 'Upstream' };
+  if (mode === 'local') return { minus: 'Stack', plus: 'Yours' };
+  if (mode === 'missing') return { minus: null, plus: 'Stack copy' };
+  return { minus: 'Current', plus: 'Upstream' };
+}
+
+/**
+ * A file's change counts as short parts, a zero side left out (`+3 −1`, `+2`).
+ * Empty when no line differs, which happens when both sides made the same
+ * change or only line endings differ: the panel says "Same lines" instead of
+ * printing zeros.
+ */
+export function statParts(ops: readonly DiffOp[]): string[] {
+  const { added, removed } = diffStats(ops);
+  const out: string[] = [];
+  if (added) out.push(`+${added}`);
+  if (removed) out.push(`−${removed}`);
+  return out;
 }
 
 /** Map an installed file (relative to the import folder) to the entry's own file path. */

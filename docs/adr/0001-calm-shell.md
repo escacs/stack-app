@@ -43,8 +43,27 @@ Marketplaces destination. Browse uses the same panes and tokens.
 
 Do not reintroduce a context sidebar or a second home for an action listed above.
 
+## Amendment: folder overview and motion (after v0.4.0)
+
+- Project › Imports, Browse and Repo › Entries open on folder cards, one per kind
+  (`layout.tsx` `FolderGrid`), with a Folders / List toggle (`ViewToggle`, remembered per
+  machine) and a crumb trail when drilled in (`Crumbs`: `Imports / Workers`,
+  `Catalog / Skills`, `Entries / Skills`). A search always lists matches across every kind.
+- Project's overview leads with "Needs you" cards, one per attention group. Each card is
+  that group's header in the overview, so Update all N and Restore N files sit on it; the
+  list view keeps them on the group header. These are not stat chips: every card opens
+  its rows.
+- Rows carry an icon, the name, at most one short state word and one action. Paths,
+  commit SHAs and summaries live in the details pane (`MetaStrip`), not on the row.
+- Pane headers keep title and tabs on the left and the quiet meta beside the controls on
+  the right, so tabs never move when the meta changes.
+- Motion is transform and opacity only, with the tokens `--ease-morph`, `--ease-panel`
+  and `--ease-exit`: a sliding indicator on the header destinations, pane tabs and
+  segmented controls (`slideIndicator`), a drill morph between folder levels, and a
+  details pane that slides in and out (`Presence`). At 960px and below the details pane
+  is a sheet over the list. Reduced motion turns all of it off.
+
 ## Transitional
 
-Browse keeps a quiet kind rail (`views/BrowseKinds.tsx`) until its pane header grows
-the Kind menu. Dead CSS from the removed views still sits in `app.css` and can be deleted
+Dead CSS from the removed views still sits in `app.css` and can be deleted
 in small, reviewed slices.

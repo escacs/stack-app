@@ -29,7 +29,7 @@ import { visibleTags } from '../tags';
 import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
 import { Button, CliErr, Empty, OverflowMenu, Picker } from '../ui';
-import { DetailsPane, EmptyState, KeyValue, ListRow, Pane, PaneHeader, Popover, SearchField, SectionHeader, Skeleton, StateWord, Tabs } from '../layout';
+import { Crumbs, DetailsPane, EmptyState, FolderGrid, KeyValue, ListRow, MetaStrip, Pane, PaneHeader, Popover, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, type Crumb } from '../layout';
 import { Icon, kindIcon } from '../icons';
 import { REFRESH_VIEW, useAction } from '../actions';
 import { modalOpen } from '../modal';
@@ -70,8 +70,8 @@ import {
   workflowLabel,
   type RepoWorkflow,
 } from '../repoAccess';
-import { REPO_SECTIONS, filterRepoEntries, groupChangedFiles, repoSections, tagLine } from '../repoGroups';
-import { readCollapsed, toggleKey, writeCollapsed } from '../remember';
+import { REPO_SECTIONS, filterRepoEntries, groupChangedFiles, repoSections } from '../repoGroups';
+import { readCollapsed, readViewMode, toggleKey, writeCollapsed, writeViewMode, type ViewMode } from '../remember';
 import { TagInput } from './TagInput';
 
 export type RepoTab = 'catalog' | 'changes';
@@ -156,7 +156,7 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
                 label="Stack repository"
                 value={tab()}
                 items={[
-                  { key: 'catalog', label: 'Catalog', count: catalogEntries().length || null, href: href(props.scenario, 'repo', 'catalog') },
+                  { key: 'catalog', label: 'Entries', count: catalogEntries().length || null, href: href(props.scenario, 'repo', 'catalog') },
                   { key: 'changes', label: 'Changes', count: changeCount() || null, href: href(props.scenario, 'repo', 'changes') },
                 ]}
               />
@@ -175,9 +175,9 @@ export default function RepoManage(props: { scenario: string; segs: string[] }) 
         </Switch>
       </Pane>
       {/* Keyed: each entry mounts its own details pane, so leaving one flushes its pending save. */}
-      <Show when={tab() === 'catalog' && openId()} keyed>
-        {(id) => <RepoEntryDetails scenario={props.scenario} id={id} canContribute={canContribute()} />}
-      </Show>
+      <Presence when={tab() === 'catalog' && openId()}>
+        {(id, leaving) => <RepoEntryDetails scenario={props.scenario} id={id} canContribute={canContribute()} leaving={leaving()} />}
+      </Presence>
     </div>
   );
 }
@@ -289,15 +289,30 @@ export function RoleDetails() {
 
 function RepoCatalogList(props: { scenario: string; openId: string }) {
   const [query, setQuery] = createSignal('');
-  const [section, setSection] = createSignal('all');
+  // The kind folder drilled into ('all' at the root); the Kind picker in list view sets the same thing.
+  const [section, setSectionSignal] = createSignal('all');
   const [status, setStatus] = createSignal('any');
   const [collapsed, setCollapsed] = createSignal(readCollapsed('repo-catalog'));
+  const [view, setViewSignal] = createSignal<ViewMode>(readViewMode('repo'));
+  const [drill, setDrill] = createSignal<'in' | 'out' | 'none'>('none');
+  const setSection = (k: string) => {
+    setDrill(k === section() ? 'none' : k === 'all' ? 'out' : 'in');
+    setSectionSignal(k);
+  };
+  const setView = (v: ViewMode) => {
+    setDrill('none');
+    setViewSignal(v);
+    writeViewMode('repo', v);
+  };
   const modified = createMemo(() => changedEntryIds(catalogEntries(), repoSync()?.changedFiles ?? []));
   const filtered = createMemo(() => filterRepoEntries(catalogEntries(), query(), section(), status(), (e) => normalizeEntryStatus(e.status)));
   const sections = createMemo(() => repoSections(filtered()));
   const allSections = createMemo(() => repoSections(catalogEntries()));
   const entryHref = (id: string) => href(props.scenario, 'repo', 'catalog', ...id.split('/'));
   const searching = () => query().trim().length > 0 || status() !== 'any';
+  /** The root as folder cards: no kind chosen, no filter. */
+  const gridMode = () => view() === 'folders' && section() === 'all' && !searching();
+  const sectionLabel = (k: string) => REPO_SECTIONS.find((x) => x.key === k)?.label ?? k;
 
   const toggle = (key: string) => {
     const next = toggleKey(collapsed(), key);
@@ -305,25 +320,40 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
     writeCollapsed('repo-catalog', next);
   };
 
+  const crumbs = (): Crumb[] => {
+    const k = section();
+    const root: Crumb = { label: 'Entries', count: k === 'all' ? catalogEntries().length : null, onClick: k === 'all' ? undefined : () => setSection('all') };
+    return k === 'all' ? [root] : [root, { label: sectionLabel(k), count: allSections().find((x) => x.key === k)?.entries.length ?? 0 }];
+  };
+
+  const folderMeta = (entries: { id: string }[]) => {
+    const n = entries.length;
+    const changed = entries.filter((e) => modified().has(e.id)).length;
+    return `${n} ${n === 1 ? 'entry' : 'entries'}${changed ? ` · ${changed} modified` : ''}`;
+  };
+
   return (
     <>
       <div class="pane__toolbar pane__toolbar--sticky">
-        <SearchField value={query()} onInput={setQuery} placeholder="Filter entries" />
-        <Picker
-          label="Kind"
-          variant="ghost"
-          placement="down"
-          value={section()}
-          onChange={setSection}
-          options={[
-            { value: 'all', label: 'All kinds', hint: String(catalogEntries().length) },
-            ...REPO_SECTIONS.filter((s) => allSections().some((x) => x.key === s.key)).map((s) => ({
-              value: s.key,
-              label: s.label,
-              hint: String(allSections().find((x) => x.key === s.key)?.entries.length ?? 0),
-            })),
-          ]}
-        />
+        <Crumbs label="Entries path" items={crumbs()} back={section() !== 'all' ? { label: 'Back to all entries', onClick: () => setSection('all') } : undefined} />
+        <SearchField value={query()} onInput={setQuery} placeholder={section() === 'all' ? 'Filter entries' : `Filter ${sectionLabel(section()).toLowerCase()}`} />
+        <Show when={view() === 'list'}>
+          <Picker
+            label="Kind"
+            variant="ghost"
+            placement="down"
+            value={section()}
+            onChange={setSection}
+            options={[
+              { value: 'all', label: 'All kinds', hint: String(catalogEntries().length) },
+              ...REPO_SECTIONS.filter((s) => allSections().some((x) => x.key === s.key)).map((s) => ({
+                value: s.key,
+                label: s.label,
+                hint: String(allSections().find((x) => x.key === s.key)?.entries.length ?? 0),
+              })),
+            ]}
+          />
+        </Show>
         <Picker
           label="Status"
           variant="ghost"
@@ -332,65 +362,96 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
           onChange={setStatus}
           options={[{ value: 'any', label: 'Any status' }, ...ENTRY_STATUSES.map((s) => ({ value: s, label: s[0].toUpperCase() + s.slice(1) }))]}
         />
-        <span class="toolbar__spacer" />
         <Show when={changeCount() > 0}>
-          <a class="textlink" href={href(props.scenario, 'repo', 'changes')}>
-            {changeCount()} changed in working tree ›
+          <a class="textlink" href={href(props.scenario, 'repo', 'changes')} title="Changed in the working tree">
+            {changeCount()} changed ›
           </a>
         </Show>
+        <ViewToggle
+          label="Show entries as"
+          value={view()}
+          onChange={setView}
+          options={[
+            { value: 'folders', label: 'Folders', icon: 'grid' },
+            { value: 'list', label: 'List', icon: 'list' },
+          ]}
+        />
       </div>
       <Show when={catalogLoaded() || catalogEntries().length} fallback={<Skeleton rows={8} label="Loading catalog" />}>
-        <Show
-          when={sections().length}
-          fallback={<EmptyState title="No entries match" body="Clear the filter, or pick another kind or status." />}
-        >
-          <For each={sections()}>
-            {(sec) => {
-              const isCollapsed = () => !searching() && collapsed().has(sec.key);
-              return (
-                <div class="group">
-                  <SectionHeader label={sec.label} count={sec.entries.length} collapsed={isCollapsed()} onToggle={() => toggle(sec.key)} />
-                  <Show when={!isCollapsed()}>
-                    <div class="list" role="list" aria-label={sec.label}>
-                      <For each={sec.entries}>
-                        {(e) => {
-                          const st = () => normalizeEntryStatus(e.status);
-                          const tags = () => tagLine(visibleTags(e.tags, e));
-                          return (
-                            <ListRow
-                              icon={kindIcon(e.kind)}
-                              name={e.name ?? e.id}
-                              meta={e.summary}
-                              title={e.id}
-                              href={entryHref(e.id)}
-                              selected={props.openId === e.id}
-                              aside={
-                                <>
-                                  <Show when={tags()}>
-                                    <span class="lrow__tags">{tags()}</span>
-                                  </Show>
-                                  <Show when={st() !== 'active'}>
-                                    <span class="pill" data-status={st()}>{st()}</span>
-                                  </Show>
-                                </>
-                              }
-                              state={
-                                <Show when={modified().has(e.id)}>
-                                  <StateWord tone="warning" title="Changed in the working tree">
-                                    Modified
-                                  </StateWord>
-                                </Show>
-                              }
-                            />
-                          );
-                        }}
-                      </For>
+        <Show when={`${section()}|${gridMode() ? 'grid' : 'list'}`} keyed>
+          {(_key) => (
+            <div class="morph" data-dir={drill()}>
+              <Show
+                when={!gridMode()}
+                fallback={
+                  <section class="fsection" aria-label="Entry folders">
+                    <div class="fsection__head">
+                      <span class="fsection__label">Folders</span>
+                      <span class="section__count">{allSections().length}</span>
                     </div>
-                  </Show>
-                </div>
-              );
-            }}
-          </For>
+                    <FolderGrid
+                      label="Entry folders"
+                      items={allSections().map((sec) => ({
+                        key: sec.key,
+                        label: sec.label,
+                        icon: sec.key === 'other' ? 'folder' : kindIcon(sec.key),
+                        meta: folderMeta(sec.entries),
+                        onOpen: () => setSection(sec.key),
+                      }))}
+                    />
+                  </section>
+                }
+              >
+                <Show
+                  when={sections().length}
+                  fallback={<EmptyState title="No entries match" body="Clear the filter, or pick another kind or status." />}
+                >
+                  <For each={sections()}>
+                    {(sec) => {
+                      const isCollapsed = () => !searching() && section() === 'all' && collapsed().has(sec.key);
+                      return (
+                        <div class="group">
+                          <Show when={section() === 'all'}>
+                            <SectionHeader label={sec.label} count={sec.entries.length} collapsed={isCollapsed()} onToggle={() => toggle(sec.key)} />
+                          </Show>
+                          <Show when={!isCollapsed()}>
+                            <div class="list" classList={{ 'list--flat': section() !== 'all' }} role="list" aria-label={sec.label}>
+                              <For each={sec.entries}>
+                                {(e) => {
+                                  const st = () => normalizeEntryStatus(e.status);
+                                  return (
+                                    <ListRow
+                                      icon={kindIcon(e.kind)}
+                                      name={e.name ?? e.id}
+                                      title={[e.id, e.summary].filter(Boolean).join(' · ')}
+                                      href={entryHref(e.id)}
+                                      selected={props.openId === e.id}
+                                      aside={
+                                        <Show when={st() !== 'active'}>
+                                          <span class="pill" data-status={st()}>{st()}</span>
+                                        </Show>
+                                      }
+                                      state={
+                                        <Show when={modified().has(e.id)}>
+                                          <StateWord tone="warning" title="Changed in the working tree">
+                                            Modified
+                                          </StateWord>
+                                        </Show>
+                                      }
+                                    />
+                                  );
+                                }}
+                              </For>
+                            </div>
+                          </Show>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
+              </Show>
+            </div>
+          )}
         </Show>
       </Show>
     </>
@@ -407,7 +468,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const SAVE_DEBOUNCE_MS = 400;
 
-function RepoEntryDetails(props: { scenario: string; id: string; canContribute: boolean }) {
+function RepoEntryDetails(props: { scenario: string; id: string; canContribute: boolean; leaving?: boolean }) {
   const entry = createMemo<JsonEntry | null>(() => catalogEntries().find((e) => e.id === props.id) ?? null);
   const back = () => {
     location.hash = href(props.scenario, 'repo', 'catalog');
@@ -621,7 +682,7 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
       label={`Entry ${props.id}`}
       crumb={kindLabel()}
       title={entry()?.name ?? props.id.split('/').pop()}
-      summary={<span class="mono">{entry() ? entryDirOf(entry() as JsonEntry) : props.id}</span>}
+      leaving={props.leaving}
       onClose={back}
       actions={
         <Show when={props.canContribute && entry()}>
@@ -667,6 +728,12 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
         <Switch>
           <Match when={pane() === 'details'}>
             <div class="propform" title={props.canContribute ? undefined : readOnlyReason}>
+              <MetaStrip
+                items={[
+                  { label: 'Kind', value: entry()?.kind ?? '…' },
+                  { label: 'Folder', value: entry() ? entryDirOf(entry() as JsonEntry) : '…', mono: true, copy: entry() ? entryDirOf(entry() as JsonEntry) : undefined },
+                ]}
+              />
               <Show when={saveErr()}>{(m) => <CliErr text={m()} />}</Show>
               <label class="propform__row">
                 <span class="propform__label">Summary</span>
@@ -717,12 +784,6 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
                   <Icon name="chevronDown" size={14} />
                 </span>
               </label>
-              <KeyValue
-                rows={[
-                  { label: 'Kind', value: <span class="mono">{entry()?.kind ?? '…'}</span> },
-                  { label: 'Folder', value: <span class="mono">{entry() ? entryDirOf(entry() as JsonEntry) : '…'}</span> },
-                ]}
-              />
             </div>
           </Match>
           <Match when={pane() === 'files'}>

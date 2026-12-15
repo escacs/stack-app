@@ -5,7 +5,9 @@ import {
   diffLines,
   diffStats,
   installedPathOf,
+  diffLegend,
   modeCaption,
+  statParts,
   reviewFiles,
   reviewHeadline,
   reviewMode,
@@ -179,5 +181,23 @@ describe('review labels', () => {
     expect(installedPathOf('.agents/skills/x', 'SKILL.md')).toBe('.agents/skills/x/SKILL.md');
     expect(installedPathOf('.', 'AGENTS.md')).toBe('AGENTS.md');
     expect(installedPathOf('a/b/', 'f')).toBe('a/b/f');
+  });
+});
+
+describe('statParts', () => {
+  it('leaves out a zero side and says nothing when no line differs', () => {
+    expect(statParts(diffLines('a\nb\n', 'a\nc\nd\n'))).toEqual(['+2', '−1']);
+    expect(statParts(diffLines('', 'x\ny\n'))).toEqual(['+2']);
+    expect(statParts(diffLines('x\n', ''))).toEqual(['−1']);
+    expect(statParts(diffLines('x\r\ny\r\n', 'x\ny\n'))).toEqual([]);
+  });
+});
+
+describe('diffLegend', () => {
+  it('names the two sides of each mode', () => {
+    expect(diffLegend('both')).toEqual({ minus: 'Yours', plus: 'Upstream' });
+    expect(diffLegend('upstream').plus).toBe('Upstream');
+    expect(diffLegend('local').plus).toBe('Yours');
+    expect(diffLegend('missing').minus).toBeNull();
   });
 });

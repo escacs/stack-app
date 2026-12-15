@@ -113,13 +113,15 @@ export default function Settings(props: { scenario: string; segs?: string[] }) {
               items={SETTINGS_TABS.map((t) => ({ key: t.key, label: t.label, href: href(props.scenario, 'settings', t.key) }))}
             />
           </div>
-          <div class="pane-head__controls">
-            {/* Recheck re-reads what the Stack and Integrations tabs show; elsewhere it has nothing to update. */}
-            <Show when={tab() === 'stack' || tab() === 'integrations'}>
-              <Button size="sm" disabled={rechecking() || authLoading()} title="Re-check GitHub access, the stack checkout and the CLI command" onClick={() => void recheck()}>
-                <Icon name="refresh" size={13} /> {rechecking() ? 'Checking…' : 'Recheck'}
-              </Button>
-            </Show>
+          <div class="pane-head__end">
+            <div class="pane-head__controls">
+              {/* Recheck re-reads what the Stack and Integrations tabs show; elsewhere it has nothing to update. */}
+              <Show when={tab() === 'stack' || tab() === 'integrations'}>
+                <Button size="sm" disabled={rechecking() || authLoading()} title="Re-check GitHub access, the stack checkout and the CLI command" onClick={() => void recheck()}>
+                  <Icon name="refresh" size={13} /> {rechecking() ? 'Checking…' : 'Recheck'}
+                </Button>
+              </Show>
+            </div>
           </div>
         </header>
         <div class="pane__body">

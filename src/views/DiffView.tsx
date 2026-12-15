@@ -1,24 +1,28 @@
 // A unified line diff: line numbers on both sides, a +/− gutter that is also
 // spoken (colour is only a second cue), long unchanged runs folded behind a
-// button, and horizontal scroll inside the diff alone. Files both sides
-// changed render `columns` instead — two labelled versions side by side
-// ("Yours" / "Upstream"), neutral styling, only the one-sided lines tinted:
-// there is no original text to diff against, so no line is framed as removed.
-// Logic lives in ../diff.
+// button, and horizontal scroll inside the diff alone. `legend` names what a
+// − and a + line are (Yours / Upstream for a file both sides changed), shown
+// once above the lines and spoken per line. The wide Expand view renders
+// `columns` instead: two labelled versions side by side, only the one-sided
+// lines tinted. Logic lives in ../diff.
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import { collapseDiff, diffStats, sideRows, sideStats, type DiffOp, type SideRow } from '../diff';
 
 const SPOKEN = { add: 'added', del: 'removed', eq: 'unchanged' } as const;
 const SIGN = { add: '+', del: '−', eq: ' ' } as const;
 
-function Line(props: { op: DiffOp }) {
+function Line(props: { op: DiffOp; legend?: { minus: string | null; plus: string } }) {
+  const spoken = () =>
+    props.legend && props.op.kind !== 'eq'
+      ? `only in ${props.op.kind === 'add' ? props.legend.plus : (props.legend.minus ?? 'the old copy')}`
+      : SPOKEN[props.op.kind];
   return (
     <tr class="diff__row" data-kind={props.op.kind}>
       <td class="diff__no" aria-hidden="true">{props.op.oldNo ?? ''}</td>
       <td class="diff__no" aria-hidden="true">{props.op.newNo ?? ''}</td>
       <td class="diff__sign">
         <span aria-hidden="true">{SIGN[props.op.kind]}</span>
-        <span class="visually-hidden">{SPOKEN[props.op.kind]}{props.op.text ? `, line ${props.op.newNo ?? props.op.oldNo}: ` : ', blank line'}</span>
+        <span class="visually-hidden">{spoken()}{props.op.text ? `, line ${props.op.newNo ?? props.op.oldNo}: ` : ', blank line'}</span>
       </td>
       <td class="diff__code"><code>{props.op.text || ' '}</code></td>
     </tr>
@@ -51,8 +55,10 @@ function SideLine(props: { row: SideRow; left: string; right: string }) {
 export function DiffView(props: {
   ops: DiffOp[];
   label: string;
-  /** Present (both sides changed): diff as "left | right" labelled columns. */
+  /** Present (the wide view): diff as "left | right" labelled columns. */
   columns?: { left: string; right: string };
+  /** What − and + lines are, shown once above a unified diff. */
+  legend?: { minus: string | null; plus: string };
 }) {
   const blocks = createMemo(() => collapseDiff(props.ops));
   const stats = createMemo(() => diffStats(props.ops));
@@ -74,7 +80,7 @@ export function DiffView(props: {
   const lines = (b: { type: 'lines' | 'fold'; lines: DiffOp[] }) => (
     <Show
       when={cols()}
-      fallback={<For each={b.lines}>{(op) => <Line op={op} />}</For>}
+      fallback={<For each={b.lines}>{(op) => <Line op={op} legend={props.legend} />}</For>}
     >
       <For each={rowsOf(b.lines)}>{(r) => <SideLine row={r} left={cols()?.left as string} right={cols()?.right as string} />}</For>
     </Show>
@@ -87,6 +93,18 @@ export function DiffView(props: {
       tabindex="0"
       aria-label={aria()}
     >
+      <Show when={!cols() && props.legend}>
+        {(l) => (
+          <div class="diff__legend" aria-hidden="true">
+            <Show when={l().minus && stats().removed}>
+              <span class="diff__key" data-kind="del">− {l().minus}</span>
+            </Show>
+            <Show when={stats().added}>
+              <span class="diff__key" data-kind="add">+ {l().plus}</span>
+            </Show>
+          </div>
+        )}
+      </Show>
       <table class="diff__table" classList={{ 'diff__table--cols': !!cols() }}>
         <Show when={cols()}>
           <thead class="diff__shead">

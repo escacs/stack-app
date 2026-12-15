@@ -168,3 +168,28 @@ export function writeProjectTab(project: string | null, tab: ProjectTab): void {
     /* not remembered */
   }
 }
+
+// ------------------------------------------------------------------ folders or list
+
+const VIEW_KEY = 'stack-app.view';
+
+export type ViewMode = 'folders' | 'list';
+
+/** How a list opens (`browse`, `project`, `repo`): folder cards by default, or the flat list once chosen. */
+export function readViewMode(scope: string): ViewMode {
+  try {
+    return parseCollapsed(localStorage.getItem(VIEW_KEY))[scope]?.[0] === 'list' ? 'list' : 'folders';
+  } catch {
+    return 'folders';
+  }
+}
+
+export function writeViewMode(scope: string, mode: ViewMode): void {
+  try {
+    const all = parseCollapsed(localStorage.getItem(VIEW_KEY));
+    all[scope] = [mode];
+    localStorage.setItem(VIEW_KEY, JSON.stringify(all));
+  } catch {
+    /* not remembered */
+  }
+}

@@ -1,8 +1,9 @@
 // One catalog row in the Browse list: fixed, crisp single-line slots with no
 // cluttering Open button (click, Enter, or `o` opens the right inspector).
 // It speaks the calm list language every screen shares: kind icon in the
-// lead, the name in ink (never clipped before its pills), a status pill,
-// muted meta, and one StateWord in the right column.
+// lead, the name in ink (never clipped before its pills), a status pill, the
+// library in quiet meta, and one StateWord or Import in the right column. The
+// summary lives in the tooltip and the details pane, not on the row.
 // `Marked` short-circuits when the search query is empty so scrolling creates
 // zero extra reactive scopes or `<For>` loops per row.
 import { Show, createMemo } from 'solid-js';
@@ -55,7 +56,8 @@ export function EntryRow(props: {
   const base = () => rowBaseText(props.e, props.showId, props.inLibrary);
   const tip = () => {
     const s = status();
-    return `${props.e.name ?? props.e.id} · ${fileCountLabel(props.e.files)} · ${fmtBytes(props.e.bytes)}${s ? ` · ${s.text}` : ''}`;
+    const sum = props.e.summary ? `\n${props.e.summary}` : '';
+    return `${props.e.name ?? props.e.id} · ${fileCountLabel(props.e.files)} · ${fmtBytes(props.e.bytes)}${s ? ` · ${s.text}` : ''}${sum}`;
   };
   return (
     <div
@@ -87,7 +89,6 @@ export function EntryRow(props: {
           <span class="erow__lib">{base()}</span>
         </Show>
       </span>
-      <span class="erow__sum"><Marked text={props.e.summary} query={props.query} /></span>
       <span class="erow__acts" onClick={(ev) => ev.stopPropagation()} onDblClick={(ev) => ev.stopPropagation()}>
         <Show
           when={!props.imported}

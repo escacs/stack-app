@@ -5,15 +5,22 @@
 // import, not its text, so a true three-way diff is not available: a file
 // only upstream changed shows exactly what the update adds, a file only you
 // edited shows your edits against the (unchanged) stack copy, and a file both
-// sides changed is shown as two labelled versions side by side (Yours and
-// Upstream), never as your lines deleted. Logic lives in ../diff (tested).
+// sides changed shows the lines only in yours (−) against the lines only
+// upstream (+), never as your lines deleted. In the narrow details pane every
+// file is a unified diff; Expand opens the two versions side by side in a wide
+// dialog. One banner, not one per file, says when both sides changed. Logic
+// lives in ../diff (tested).
 import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { errText, readProjectFile, stackRun } from '../bridge';
 import { bothFiles, choiceOf, choicesFor, mergeFiles, setChoice } from '../choices';
-import { bothSides, diffLines, diffStats, installedPathOf, modeCaption, reviewFiles, reviewHeadline, reviewMode, sideRows, sideStats, upstreamPathOf, type DiffOp, type ReviewMode } from '../diff';
+import { bothSides, diffLegend, diffLines, installedPathOf, modeCaption, reviewFiles, reviewHeadline, reviewMode, statParts, upstreamPathOf, type DiffOp, type ReviewMode } from '../diff';
 import { fromStackOut, showFileArgs, toShowFile, type FileChoice, type ShowFileJson } from '../json';
 import { editedOf, fmtBytes, missingOf, type StatusRow } from '../parse';
 import { config } from '../store';
+import { Modal } from '../dialog';
+import { Icon } from '../icons';
+import { NoticeStrip } from '../layout';
 import { Alert, Button, Segmented } from '../ui';
 import { DiffView } from './DiffView';
 
@@ -25,15 +32,14 @@ type Loaded = { phase: 'loading' } | { phase: 'error'; text: string } | { phase:
 
 // The badge words: a badge names the state ('Edited'); the longer 'You
 // edited' stays inside sentences (the headline, the captions).
-const MODE_WORD: Record<ReviewMode, string> = { upstream: 'Upstream changed', local: 'Edited', both: 'Both changed', missing: 'Deleted here' };
-
-export const CONFLICT_NOTE = 'Conflict markers will be written where you both changed the same lines.';
+const MODE_WORD: Record<ReviewMode, string> = { upstream: 'Upstream', local: 'Edited', both: 'Both changed', missing: 'Deleted here' };
+const MODE_TONE: Record<ReviewMode, 'info' | 'warning' | 'error'> = { upstream: 'info', local: 'warning', both: 'error', missing: 'error' };
 
 /** The per-file choices for a file both sides changed (what each does, in words). */
 export const CHOICE_OPTIONS: { value: FileChoice; label: string; title: string }[] = [
   { value: 'mine', label: 'Keep mine', title: 'Leave your version of this file untouched' },
   { value: 'upstream', label: 'Take upstream', title: 'Use the stack’s version; yours is saved next to it as <file>.mine' },
-  { value: 'merge', label: 'Merge (conflict markers)', title: 'Merge both; where you changed the same lines the file gets <<<<<<< markers' },
+  { value: 'merge', label: 'Merge', title: 'Merge both; where you changed the same lines the file gets <<<<<<< conflict markers' },
 ];
 
 async function reviewOne(
@@ -112,32 +118,39 @@ export function ReviewChanges(props: {
   );
 
   const head = () => reviewHeadline(up(), props.row.local, missing());
+  const facts = () => [head().upstream, head().local, head().missing].filter(Boolean).join(' · ');
   const both = () => bothSides(up(), local());
   const bothList = () => bothFiles(up(), local());
   // Conflict markers are only a prospect while some both-changed file is still on Merge.
   const markersLeft = () => mergeFiles(bothList(), choicesFor(props.row.id)).length > 0;
   const ready = () => state().phase === 'ready';
+  const banner = () => {
+    const n = bothList().length;
+    const lead = `${n === 1 ? '1 file' : `${n} files`} changed on both sides.`;
+    return markersLeft() ? `${lead} Choose how to settle each; Merge writes conflict markers.` : `${lead} Each is settled by your choice.`;
+  };
 
   return (
     <section class="review" data-embedded={props.embedded ? '' : undefined} aria-label={`Review changes to ${props.row.id}`}>
       <div class="review__head">
-        <ul class="review__facts">
-          <Show when={head().upstream}>{(t) => <li class="review__fact" data-side="upstream">{t()}</li>}</Show>
-          <Show when={head().local}>{(t) => <li class="review__fact" data-side="local">{t()}</li>}</Show>
-        </ul>
+        <h3 class="review__title">Changes</h3>
+        <Show when={facts()}>
+          <span class="review__facts">{facts()}</span>
+        </Show>
       </div>
-      <Show when={both()}>
-        <Alert tone="warning" icon="alert" role="status">
-          <span class="sa-alert__title">Both sides changed — review first</span>
-          <span class="sa-alert__description">
-            <Show
-              when={markersLeft()}
-              fallback={<>You chose how each of these files is settled. Nothing will be merged with conflict markers.</>}
-            >
-              Choose what happens to each file you both changed. {CONFLICT_NOTE}
+      <Show when={both() && bothList().length}>
+        <NoticeStrip
+          tone="warning"
+          actions={
+            <Show when={props.onPreview}>
+              <Button size="sm" disabled={props.busy || !ready()} title="See what updating would do to each file, without changing anything" onClick={() => props.onPreview?.()}>
+                Preview
+              </Button>
             </Show>
-          </span>
-        </Alert>
+          }
+        >
+          {banner()}
+        </NoticeStrip>
       </Show>
       <Show when={state().phase === 'loading'}>
         <p class="review__loading" role="status">Reading the files…</p>
@@ -165,29 +178,13 @@ export function ReviewChanges(props: {
           </div>
         )}
       </Show>
-      <Show when={ready() && (state() as { files: FileReview[] }).files.some((f) => f.mode === 'both')}>
-        <Alert tone="info" icon="info" role="status">
-          The original import is not kept, so a file both sides changed shows the two versions side by side instead of one edit.
-        </Alert>
-      </Show>
-      <Show when={props.onPreview && both()}>
-        <div class="review__preview">
-          <Button disabled={props.busy || !ready()} onClick={() => props.onPreview?.()}>Preview</Button>
-          <span class="dimtxt">See what updating would do to each file, without changing anything.</span>
-        </div>
-      </Show>
       <Show when={!props.embedded}>
         <div class="review__foot">
           <Button onClick={() => props.onClose()}>Close</Button>
           <Show when={up().length}>
-            <div class="review__act">
-              <Button variant={both() ? 'raised' : 'obsidian'} disabled={props.busy || !ready()} onClick={() => props.onUpdate()}>
-                {props.updateLabel}
-              </Button>
-              <Show when={both() && markersLeft()}>
-                <p class="review__consequence">{CONFLICT_NOTE}</p>
-              </Show>
-            </div>
+            <Button variant={both() ? 'raised' : 'obsidian'} disabled={props.busy || !ready()} onClick={() => props.onUpdate()}>
+              {props.updateLabel}
+            </Button>
           </Show>
         </div>
       </Show>
@@ -195,7 +192,7 @@ export function ReviewChanges(props: {
   );
 }
 
-/** Lazy-mounts DiffView only while its <details> disclosure is open. */
+/** One file: a compact summary line, its resolution pills when both sides changed it, and a lazy unified diff (Expand: side by side). */
 function FileReviewDetails(props: {
   file: FileReview;
   rowId: string;
@@ -203,42 +200,49 @@ function FileReviewDetails(props: {
   initialOpen: boolean;
 }) {
   const [open, setOpen] = createSignal(props.initialOpen);
+  const [wide, setWide] = createSignal(false);
   const f = props.file;
-  const stats = f.kind === 'diff' && f.mode !== 'both' ? diffStats(f.ops) : null;
-  const sides = f.kind === 'diff' && f.mode === 'both' ? sideStats(sideRows(f.ops)) : null;
+  const parts = f.kind === 'diff' ? statParts(f.ops) : [];
+  // Both sides changed it, yet the lines match (the same edit, or only line endings): nothing to choose.
+  const same = f.kind === 'diff' && parts.length === 0;
+  const legend = diffLegend(f.mode);
   return (
-    <details
-      class="review__file"
-      open={open()}
-      onToggle={(ev) => setOpen(ev.currentTarget.open)}
-    >
+    <details class="review__file" open={open()} data-mode={f.mode} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
       <summary class="review__summary">
-        <span class="review__name">{f.file}</span>
-        <span class="review__mode" data-mode={f.mode}>{MODE_WORD[f.mode]}</span>
-        <Show
-          when={sides}
-          fallback={
-            <Show when={stats}>
-              {(s) => (
-                <span class="review__stats">
-                  <span class="review__add" aria-label={`${s().added} lines added`}>+{s().added}</span>{' '}
-                  <span class="review__del" aria-label={`${s().removed} lines removed`}>−{s().removed}</span>
-                </span>
-              )}
+        <span class="review__chev" aria-hidden="true">
+          <Icon name="chevronRight" size={12} />
+        </span>
+        <span class="review__name" title={f.file}>{f.file}</span>
+        <span class="review__mode" data-mode={f.mode} title={modeCaption(f.mode)}>
+          <span class="statedot" data-tone={MODE_TONE[f.mode]} aria-hidden="true" />
+          {MODE_WORD[f.mode]}
+        </span>
+        <span class="review__stats">
+          <Show when={f.kind === 'diff'} fallback={<span class="review__same">No diff</span>}>
+            <Show when={parts.length} fallback={<span class="review__same">Same lines</span>}>
+              <For each={parts}>{(p) => <span class={p.startsWith('+') ? 'review__add' : 'review__del'}>{p}</span>}</For>
             </Show>
-          }
-        >
-          {(s) => (
-            <span class="review__stats review__stats--side" title={`${s().yours} lines only in Yours, ${s().upstream} lines only in Upstream`}>
-              <span>{s().yours} yours</span> · <span>{s().upstream} upstream</span>
-            </span>
-          )}
+          </Show>
+        </span>
+        <Show when={f.kind === 'diff' && !same}>
+          <button
+            type="button"
+            class="review__expand"
+            title="Expand: the two versions side by side"
+            aria-label={`Expand ${f.file} side by side`}
+            onClick={(ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              setWide(true);
+            }}
+          >
+            <Icon name="maximize" size={13} />
+          </button>
         </Show>
       </summary>
       <Show when={open()}>
-        <Show when={f.mode === 'both'}>
-          <div class="review__choice">
-            <span class="review__choice-label">For this file</span>
+        <div class="review__body">
+          <Show when={f.mode === 'both' && !same}>
             <Segmented
               label={`What to do with ${f.file}`}
               value={choiceOf(props.rowId, f.file)}
@@ -246,24 +250,41 @@ function FileReviewDetails(props: {
               disabled={props.busy}
               onChange={(v) => setChoice(props.rowId, f.file, v)}
             />
-          </div>
-        </Show>
-        <p class="review__caption">{f.kind === 'diff' && f.note ? f.note : modeCaption(f.mode)}</p>
-        {f.kind === 'diff' ? (
-          <Show
-            when={f.ops.length}
-            fallback={
-              <Alert tone="neutral" role="status">No line differences.</Alert>
-            }
-          >
-            <DiffView
-              ops={f.ops}
-              label={`${MODE_WORD[f.mode]} ${f.file}`}
-              columns={f.mode === 'both' ? { left: 'Yours', right: 'Upstream' } : undefined}
-            />
           </Show>
-        ) : (
-          <Alert tone="neutral" role="status">{f.note}</Alert>
+          <Show when={f.note}>
+            <p class="review__caption">{f.note}</p>
+          </Show>
+          {f.kind === 'diff' ? (
+            <Show when={!same} fallback={<p class="review__caption">{f.mode === 'both' ? 'Your copy already has the same lines as upstream.' : 'No line differences.'}</p>}>
+              <DiffView ops={f.ops} label={`${MODE_WORD[f.mode]} ${f.file}`} legend={legend} />
+            </Show>
+          ) : null}
+        </div>
+      </Show>
+      <Show when={wide() && f.kind === 'diff' ? f : null}>
+        {(d) => (
+          <Portal>
+            <Modal onClose={() => setWide(false)}>
+              <div class="sa-dialog__content diffdlg" role="dialog" aria-modal="true" aria-label={`${f.file}, side by side`} tabindex="-1" data-modal-content>
+                <header class="diffdlg__head">
+                  <span class="diffdlg__name">{f.file}</span>
+                  <span class="review__mode" data-mode={f.mode}>
+                    <span class="statedot" data-tone={MODE_TONE[f.mode]} aria-hidden="true" />
+                    {MODE_WORD[f.mode]}
+                  </span>
+                  <span class="diffdlg__spacer" />
+                  <button type="button" class="details__close" aria-label="Close" title="Close (Esc)" onClick={() => setWide(false)}>
+                    <Icon name="x" size={14} />
+                  </button>
+                </header>
+                <DiffView
+                  ops={(d() as { ops: DiffOp[] }).ops}
+                  label={`${MODE_WORD[f.mode]} ${f.file}`}
+                  columns={{ left: legend.minus ?? 'Before', right: legend.plus }}
+                />
+              </div>
+            </Modal>
+          </Portal>
         )}
       </Show>
     </details>

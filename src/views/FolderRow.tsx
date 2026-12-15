@@ -27,6 +27,7 @@ export function FolderRow(props: {
   const tip = () => {
     const i = props.imp;
     const bits = [`${f().name} library · ${memberCountLabel(f().members.length)}`];
+    if (folderSummary(f())) bits.push(folderSummary(f()));
     if (i.already) bits.push(`${i.already} imported`);
     if (i.skipped) bits.push(`${i.skipped} not in the stack`);
     return bits.join(' · ');
@@ -62,7 +63,6 @@ export function FolderRow(props: {
         </span>
         <span class="erow__lib" title={sub()}>{sub()}</span>
       </span>
-      <span class="erow__sum">{folderSummary(f())}</span>
       <span class="erow__acts" onClick={(ev) => ev.stopPropagation()} onDblClick={(ev) => ev.stopPropagation()}>
           <Button class="erow__open" size="sm" variant="ghost" tabindex={props.cursor ? 0 : -1} aria-label={`Open the ${f().name} folder`} title="Show its components (Enter)" onClick={() => props.onOpen()}>
             <span class="erow__open-t">Open</span>

@@ -1,8 +1,11 @@
 // Browse: minimalist catalog list + right-hand inspector.
 // One decoupled toolbar row sits above a dedicated `.browse__scroll` container
-// (zero sticky compositing or mask-image inside the scroller). Entries are
-// grouped under collapsible, counted kind headers (Skills, Components, Styles,
-// Templates, Workers, Libraries, ...). Clicking a row opens the right details
+// (zero sticky compositing or mask-image inside the scroller). The catalog
+// opens on folder cards, one per kind (Skills, Components, Styles, Templates,
+// Workers, Libraries, Presets, ...); a card drills into its kind with a
+// `Catalog / Skills` crumb. The Grid / List toggle switches to the flat list
+// grouped under collapsible, counted kind headers, and a search always lists
+// matches across every kind. Clicking a row opens the right details
 // pane without hiding the list on wide viewports; Esc closes it. Import plans
 // (single or batch) always open in a Modal dialog.
 // Pure logic: ../browseData (routes, cache), ../browseList (filter, sort,
@@ -49,8 +52,8 @@ import { pullRepo, repoPulling } from '../repoSync';
 import { t3Info } from '../t3';
 import { LABEL } from '../vocab';
 import { Alert, Button, CliErr, IconButton, LinkButton, OverflowMenu, Picker, TechDetails, type OverflowItem } from '../ui';
-import { Icon } from '../icons';
-import { StateWord } from '../layout';
+import { Icon, kindIcon } from '../icons';
+import { Crumbs, FolderGrid, Presence, StateWord, ViewToggle, type Crumb } from '../layout';
 import { rovingBar } from '../roving';
 import { REFRESH_VIEW, useAction } from '../actions';
 import { BROWSE_TOGGLE_DETAILS } from '../nav';
@@ -76,7 +79,6 @@ import {
   sourceKey,
   type CatalogIndex,
   type Route,
-  crumbParts,
   librarySeg,
   upRoute,
 } from '../browseData';
@@ -100,7 +102,7 @@ import {
 import { collidingTargets, mergePlans, runnable, type Plan } from '../plan';
 import { humanizeCliError, nameOf, oneSentence } from '../humanize';
 import { clearListings, planImport } from '../planLoad';
-import { readImportedAt, recordImported } from '../remember';
+import { readImportedAt, readViewMode, recordImported, writeViewMode, type ViewMode } from '../remember';
 import { publishCatalog, publishQuery, publishScope } from '../catalog';
 import { scoreEntries } from '../site';
 import { placePicker } from '../menuPlace';
@@ -186,7 +188,7 @@ const endOp = (): void => {
   if (!opsInFlight) setOpsBusy(false);
 };
 
-const NARROW = '(max-width: 999.98px)';
+const NARROW = '(max-width: 960.98px)';
 const SINGLE_DEBOUNCE_MS = 350;
 const SEARCH_DEBOUNCE_MS = 60;
 
@@ -210,6 +212,12 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
   const [importedAt, setImportedAt] = createSignal<Map<string, number>>(new Map());
   // The cursor row is painted only once the keyboard moves it (not on first load, not after a click).
   const [kbdCursor, setKbdCursor] = createSignal(false);
+  // Folder cards (one per kind) or the flat list, remembered per machine.
+  const [view, setViewSignal] = createSignal<ViewMode>(readViewMode('browse'));
+  const setView = (v: ViewMode): void => {
+    setViewSignal(v);
+    writeViewMode('browse', v);
+  };
   let inputEl: HTMLInputElement | undefined;
   let listEl: HTMLDivElement | undefined;
   let listGen = 0;
@@ -363,9 +371,23 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
    */
   const useComponentFolders = createMemo(() => !specialMode() && !library() && !searching());
 
+  /** The catalog root as folder cards: no kind, no search, no filter chips. */
+  const gridMode = createMemo(() => view() === 'folders' && !specialMode() && !kind() && !library() && !searching() && chips().size === 0 && !routeSel().missing);
+  // Which way the list morphs: deeper (a folder opened) or back up.
+  const depth = (): number => (library() ? 2 : kind() || presetsMode() ? 1 : 0);
+  const drillKey = createMemo(() => `${presetsMode() ? 'presets' : (kind() ?? '')}|${library() ?? ''}|${gridMode() ? 'grid' : 'list'}`);
+  let lastDepth: number | null = null;
+  const drill = createMemo<'in' | 'out' | 'none'>(() => {
+    drillKey();
+    const d = depth();
+    const p = lastDepth;
+    lastDepth = d;
+    return p === null || p === d ? 'none' : d > p ? 'in' : 'out';
+  });
+
   // Group visible entries under collapsible, counted kind headers (when not drilled into a single library).
   const sections = createMemo<KindSection[]>(() => {
-    if (specialMode() || library()) return [];
+    if (specialMode() || library() || gridMode()) return [];
     const vis = visible();
     const activeKind = kind();
     const byKind = new Map<string, JsonEntry[]>();
@@ -392,7 +414,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         title: kindTitle(k),
         rows: sectionRows,
         count: list.length,
-        collapsed: isEmpty || col.has(k),
+        collapsed: isEmpty || (!activeKind && col.has(k)),
         empty: isEmpty,
       });
     }
@@ -787,10 +809,17 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     setCurId(folderKey(f.name));
     location.hash = kindHref('component', f.name);
   };
-  const upOne = (): void => {
+  /** One level up: a library to its kind, a kind (or Presets) to the catalog's folders. */
+  const upHref = (): string | null => {
     const up = upRoute(route());
-    if (up?.kind !== 'kind') return;
-    location.hash = kindHref(up.kindSingular);
+    if (up?.kind === 'kind') return kindHref(up.kindSingular);
+    if ((kind() || presetsMode()) && !routeSel().entryId) return kindHref('');
+    return null;
+  };
+  const upOne = (): void => {
+    const to = upHref();
+    if (!to) return;
+    location.hash = to;
     focusList();
   };
   const importFolder = (f: Folder): void => startBatch(`${f.name} library`, expandFolder(f));
@@ -1192,12 +1221,6 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     return out;
   };
 
-  const headMeta = (): string => {
-    const n = presetsMode() ? presetCount() : entries().length;
-    const [one, many] = presetsMode() ? ['preset', 'presets'] : ['entry', 'entries'];
-    return `${n} ${n === 1 ? one : many}`;
-  };
-
   // The shell's Refresh shortcut (App.tsx) reloads the catalog through the toolbar's own button logic.
   useAction(REFRESH_VIEW, { run: () => refresh() });
 
@@ -1216,7 +1239,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   // ------------------------------------------------------------------ keys
 
-  const canGoUp = (): boolean => !!upRoute(route()) && !single() && !batchBusyState(batch());
+  const canGoUp = (): boolean => !!upHref() && !single() && !batchBusyState(batch());
   const escape = (inPreview: boolean): void => {
     const b = batch();
     if (single() && !single()!.running) return cancelSingle();
@@ -1579,6 +1602,63 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     );
   };
 
+  // Where the list is (`Catalog / Skills`); the back arrow stays while an entry is open, so the crumbs never shift.
+  const backHref = (): string | null => (library() ? kindHref('component') : kind() || presetsMode() ? kindHref('') : null);
+  const browseCrumbs = (): Crumb[] => {
+    const root: Crumb = { label: 'Catalog', href: kindHref('') };
+    if (presetsMode()) return [root, { label: 'Presets', count: loaded() ? presetCount() : null }];
+    if (library()) return [root, { label: 'Components', href: kindHref('component') }, { label: library() as string, count: visible().length }];
+    if (kind()) return [root, { label: kindTitle(kind() as string), count: loaded() ? (catalogKindCounts().get(kind() as string) ?? 0) : null }];
+    return [{ label: 'Catalog', count: loaded() ? entries().length : null }];
+  };
+  const crumbsNode = () => (
+    <Crumbs
+      label="Catalog path"
+      items={browseCrumbs()}
+      back={backHref() ? { label: library() ? 'Back to Components' : 'Back to all kinds', href: backHref() as string, onClick: () => focusList() } : undefined}
+    />
+  );
+  const viewToggle = () => (
+    <ViewToggle
+      label="Show the catalog as"
+      value={view()}
+      onChange={setView}
+      options={[
+        { value: 'folders', label: 'Folders', icon: 'grid' },
+        { value: 'list', label: 'List', icon: 'list' },
+      ]}
+    />
+  );
+  // Imported entries per kind, for the folder cards' quiet line.
+  const importedByKind = createMemo(() => {
+    const m = new Map<string, number>();
+    const imp = importedSet();
+    for (const e of entries()) if (imp.has(e.id)) m.set(e.kind, (m.get(e.kind) ?? 0) + 1);
+    return m;
+  });
+  const kindCardMeta = (k: string): string => {
+    const n = catalogKindCounts().get(k) ?? 0;
+    const imp = importedByKind().get(k) ?? 0;
+    return `${n} ${n === 1 ? 'entry' : 'entries'}${imp ? ` · ${imp} imported` : ''}`;
+  };
+  const folderCards = () => (
+    <section class="fsection" aria-label="Catalog folders">
+      <div class="fsection__head">
+        <span class="fsection__label">Folders</span>
+        <span class="section__count">{presentKinds().length + (presetCount() > 0 ? 1 : 0)}</span>
+      </div>
+      <FolderGrid
+        label="Catalog folders"
+        items={[
+          ...presentKinds().map((k) => ({ key: k, label: kindTitle(k), icon: kindIcon(k), href: kindHref(k), meta: kindCardMeta(k) })),
+          ...(presetCount() > 0
+            ? [{ key: 'presets', label: 'Presets', icon: 'box' as const, href: href(props.scenario, 'browse', 'presets'), meta: `${presetCount()} ${presetCount() === 1 ? 'preset' : 'presets'}` }]
+            : []),
+        ]}
+      />
+    </section>
+  );
+
   // ------------------------------------------------------------------ view
 
   return (
@@ -1630,34 +1710,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             {/* Component library drill-in breadcrumb replaces the title/tabs in the same single row */}
             <Match when={library() && !specialMode() && !routeSel().missing}>
               <div class="browse__bar">
-                <nav class="browse__crumbbar" aria-label="Folder path">
-                  <IconButton label="Back to Components (Esc)" variant="ghost" onClick={upOne}>
-                    <Icon name="chevronDown" size={14} class="browse__back" />
-                  </IconButton>
-                  <ol class="browse__crumbs">
-                    <For each={crumbParts({ kind: 'kind', kindSingular: 'component', library: library() as string }, false).slice(1)}>
-                      {(p, i) => (
-                        <>
-                          <Show when={i() > 0}>
-                            <li class="browse__crumb-sep" aria-hidden="true">›</li>
-                          </Show>
-                          <li>
-                            <Show
-                              when={p.target?.to === 'kind' ? p.target : null}
-                              fallback={<span class="browse__crumb" aria-current="page">{i() === 0 ? p.label.replace(/^./, (c) => c.toUpperCase()) : p.label}</span>}
-                            >
-                              {(t) => (
-                                <a class="browse__crumb" href={kindHref(t().kindSingular)}>
-                                  {i() === 0 ? p.label.replace(/^./, (c) => c.toUpperCase()) : p.label}
-                                </a>
-                              )}
-                            </Show>
-                          </li>
-                        </>
-                      )}
-                    </For>
-                  </ol>
-                </nav>
+                {crumbsNode()}
                 <div class="browse__controls">
                   <div class="browse__search">
                     <Icon name="search" size={14} />
@@ -1702,10 +1755,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
             {/* Default single clean toolbar row */}
             <Match when={true}>
               <div class="browse__bar">
-                <h2 class="pane-head__title browse__title">{presetsMode() ? 'Presets' : 'Catalog'}</h2>
-                <Show when={loaded()}>
-                  <span class="pane-head__meta">{headMeta()}</span>
-                </Show>
+                {crumbsNode()}
 
                 <div class="browse__controls">
                   <div class="browse__search">
@@ -1750,6 +1800,8 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                       onSort={(s) => setSort(s)}
                     />
                   </Show>
+
+                  {viewToggle()}
 
                   <RefreshButton state={rs()} disabled={importBusy()} onRefresh={() => void refresh()} />
 
@@ -1834,124 +1886,140 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         {/* P0.4: Dedicated scroll container (no sticky head, no mask-image) */}
         <div class="browse__scroll">
           <Show when={!(note() && !entries().length)} fallback={<ListError text={note() as string} onRetry={() => void load()} />}>
-            <Switch>
-              <Match when={!loaded()}>
-                <div class="browse__skeleton" role="status" aria-label="Loading the catalog">
-                  <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>{() => <span class="skel skel--row" />}</For>
-                </div>
-              </Match>
-              <Match when={!entries().length}>
-                <div class="browse__empty">
-                  <p class="browse__empty-title">The stack has no entries yet</p>
-                  <p class="dimtxt">Add entries to the stack checkout, then refresh.</p>
-                </div>
-              </Match>
-              <Match when={routeSel().missing}>
-                <div class="browse__empty">
-                  <p class="browse__empty-title">That link does not match an entry</p>
-                  <LinkButton href={kindHref('')}>Show the whole catalog</LinkButton>
-                </div>
-              </Match>
-              <Match when={presetsMode()}>
-                <PresetList query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
-              </Match>
-              <Match when={!visible().length}>
-                <div class="browse__empty">
-                  <p class="browse__empty-title">{searching() ? `No entries match “${q().trim()}”` : 'No entries match these filters'}</p>
-                  <Show when={searching() && kind() && elsewhere() > 0}>
-                    <p class="dimtxt">
-                      {elsewhere()} {elsewhere() === 1 ? 'match' : 'matches'} in {library() ? 'other libraries and kinds' : 'other kinds'}
-                    </p>
-                  </Show>
-                  <div class="browse__empty-actions">
-                    <Show when={searching() && kind()}>
-                      <LinkButton href={library() ? kindHref('component') : kindHref('')}>
-                        {library() ? 'Search all components' : 'Search all kinds'}
-                      </LinkButton>
-                    </Show>
-                    <Button onClick={clearFilters}>{searching() && !chips().size ? 'Clear search' : 'Clear filters'}</Button>
-                  </div>
-                </div>
-              </Match>
-              <Match when={true}>
-                <div
-                  id="entry-list"
-                  ref={listEl}
-                  class="browse__rows"
-                  role="listbox"
-                  tabindex="0"
-                  aria-label={`Catalog entries, ${visible().length}`}
-                  aria-multiselectable="true"
-                  aria-activedescendant={selIdx() >= 0 ? `opt-${selIdx()}` : undefined}
-                  data-kbd={kbdCursor() ? '' : undefined}
-                  onPointerDown={() => setKbdCursor(false)}
-                >
-                  <Show
-                    when={!library()}
-                    fallback={<For each={rows()}>{(r) => renderRow(r)}</For>}
-                  >
-                    <For each={sections()}>
-                      {(sec) => (
-                        <section
-                          class="browse__sec"
-                          data-empty={sec.empty ? '' : undefined}
-                          data-collapsed={sec.collapsed ? '' : undefined}
-                          aria-label={`${sec.title}, ${sec.count}`}
-                        >
-                          <button
-                            type="button"
-                            class="browse__sec-head"
-                            disabled={sec.empty}
-                            aria-expanded={!sec.collapsed}
-                            onClick={() => toggleSection(sec.kind)}
-                          >
-                            <Icon name={sec.collapsed ? 'chevronRight' : 'chevronDown'} size={12} class="browse__sec-chev" />
-                            <span class="browse__sec-title">{sec.title}</span>
-                            <span class="browse__sec-count">{sec.count}</span>
-                          </button>
-                          <Show when={!sec.collapsed && sec.rows.length > 0}>
-                            <div class="browse__sec-rows">
-                              <For each={sec.rows}>{(r) => renderRow(r)}</For>
-                            </div>
+            <Show when={drillKey()} keyed>
+              {(_key) => (
+                <div class="morph" data-dir={drill()}>
+                  <Switch>
+                    <Match when={!loaded()}>
+                      <div class="browse__skeleton" role="status" aria-label="Loading the catalog">
+                        <For each={[0, 1, 2, 3, 4, 5, 6, 7]}>{() => <span class="skel skel--row" />}</For>
+                      </div>
+                    </Match>
+                    <Match when={!entries().length}>
+                      <div class="browse__empty">
+                        <p class="browse__empty-title">The stack has no entries yet</p>
+                        <p class="dimtxt">Add entries to the stack checkout, then refresh.</p>
+                      </div>
+                    </Match>
+                    <Match when={routeSel().missing}>
+                      <div class="browse__empty">
+                        <p class="browse__empty-title">That link does not match an entry</p>
+                        <LinkButton href={kindHref('')}>Show the whole catalog</LinkButton>
+                      </div>
+                    </Match>
+                    <Match when={presetsMode()}>
+                      <PresetList query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
+                    </Match>
+                    <Match when={gridMode()}>{folderCards()}</Match>
+                    <Match when={!visible().length}>
+                      <div class="browse__empty">
+                        <p class="browse__empty-title">{searching() ? `No entries match “${q().trim()}”` : 'No entries match these filters'}</p>
+                        <Show when={searching() && kind() && elsewhere() > 0}>
+                          <p class="dimtxt">
+                            {elsewhere()} {elsewhere() === 1 ? 'match' : 'matches'} in {library() ? 'other libraries and kinds' : 'other kinds'}
+                          </p>
+                        </Show>
+                        <div class="browse__empty-actions">
+                          <Show when={searching() && kind()}>
+                            <LinkButton href={library() ? kindHref('component') : kindHref('')}>
+                              {library() ? 'Search all components' : 'Search all kinds'}
+                            </LinkButton>
                           </Show>
-                        </section>
-                      )}
-                    </For>
-                  </Show>
+                          <Button onClick={clearFilters}>{searching() && !chips().size ? 'Clear search' : 'Clear filters'}</Button>
+                        </div>
+                      </div>
+                    </Match>
+                    <Match when={true}>
+                      <div
+                        id="entry-list"
+                        ref={listEl}
+                        class="browse__rows"
+                        role="listbox"
+                        tabindex="0"
+                        aria-label={`Catalog entries, ${visible().length}`}
+                        aria-multiselectable="true"
+                        aria-activedescendant={selIdx() >= 0 ? `opt-${selIdx()}` : undefined}
+                        data-kbd={kbdCursor() ? '' : undefined}
+                        onPointerDown={() => setKbdCursor(false)}
+                      >
+                        <Show
+                          when={!library()}
+                          fallback={<For each={rows()}>{(r) => renderRow(r)}</For>}
+                        >
+                          <For each={sections()}>
+                            {(sec) => (
+                              <section
+                                class="browse__sec"
+                                data-empty={sec.empty ? '' : undefined}
+                                data-collapsed={sec.collapsed ? '' : undefined}
+                                data-single={kind() ? '' : undefined}
+                                aria-label={`${sec.title}, ${sec.count}`}
+                              >
+                                {/* Inside one kind the crumbs already name it: no group header. */}
+                                <Show when={!kind()}>
+                                  <button
+                                    type="button"
+                                    class="browse__sec-head"
+                                    disabled={sec.empty}
+                                    aria-expanded={!sec.collapsed}
+                                    onClick={() => toggleSection(sec.kind)}
+                                  >
+                                    <Icon name={sec.collapsed ? 'chevronRight' : 'chevronDown'} size={12} class="browse__sec-chev" />
+                                    <span class="browse__sec-title">{sec.title}</span>
+                                    <span class="browse__sec-count">{sec.count}</span>
+                                  </button>
+                                </Show>
+                                <Show when={!sec.collapsed && sec.rows.length > 0}>
+                                  <div class="browse__sec-rows">
+                                    <For each={sec.rows}>{(r) => renderRow(r)}</For>
+                                  </div>
+                                </Show>
+                              </section>
+                            )}
+                          </For>
+                        </Show>
+                      </div>
+                    </Match>
+                  </Switch>
                 </div>
-              </Match>
-            </Switch>
+              )}
+            </Show>
           </Show>
         </div>
       </div>
 
       {/* Right-hand details inspector (side-by-side on wide screens; full-width with Back on narrow) */}
-      <Show when={inspectedEntry()}>
-        {(ie) => (
-          <EntryPreview
-            scenario={props.scenario}
-            entry={ie()}
-            file={openEntry()?.id === ie().id ? routeFile() : null}
-            source={source()}
-            entries={entries()}
-            index={index()}
-            entryHref={entryHref}
-            fileHref={fileHref}
-            busy={importBusy()}
-            narrow={narrow()}
-            onBack={closeDetail}
-            onClose={closeDetail}
-            onPlan={(e) => openPlan(e)}
-            onImported={() => void load()}
-            onTagClick={(tag) => {
-              clearSearchTimer();
-              setQ(tag);
-              if (inputEl) inputEl.value = tag;
-              if (narrow()) closeDetail();
-            }}
-          />
+      <Presence when={inspectedEntry()?.id}>
+        {(openId, leaving) => (
+          <Show when={index().byId.get(openId)}>
+            {(ie) => (
+              <EntryPreview
+                leaving={leaving()}
+                scenario={props.scenario}
+                entry={ie()}
+                file={openEntry()?.id === ie().id ? routeFile() : null}
+                source={source()}
+                entries={entries()}
+                index={index()}
+                entryHref={entryHref}
+                fileHref={fileHref}
+                busy={importBusy()}
+                narrow={narrow()}
+                onBack={closeDetail}
+                onClose={closeDetail}
+                onPlan={(e) => openPlan(e)}
+                onImported={() => void load()}
+                onTagClick={(tag) => {
+                  clearSearchTimer();
+                  setQ(tag);
+                  if (inputEl) inputEl.value = tag;
+                  if (narrow()) closeDetail();
+                }}
+              />
+            )}
+          </Show>
         )}
-      </Show>
+      </Presence>
 
       {/* Import plans (both single and batch) always open in a Modal dialog */}
       <Show when={!!single()}>

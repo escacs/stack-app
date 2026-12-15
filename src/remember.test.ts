@@ -1,7 +1,7 @@
 // Tests for the remembered route (src/remember.ts): what is worth saving and
 // when a saved route is restored at launch.
 import { describe, expect, it } from 'vitest';
-import { parseCollapsed, restoreRoute, routeToRemember, toggleKey } from './remember';
+import { parseCollapsed, readViewMode, restoreRoute, routeToRemember, toggleKey, writeViewMode } from './remember';
 
 describe('routeToRemember', () => {
   it('remembers the real views and their deep paths', () => {
@@ -66,5 +66,12 @@ describe('collapsed sections', () => {
 
   it('remembers the new marketplaces destination', () => {
     expect(routeToRemember(['marketplaces'])).toBe('marketplaces');
+  });
+});
+
+describe('view mode', () => {
+  it('opens on folders when nothing is stored or storage is unavailable', () => {
+    expect(readViewMode('project')).toBe('folders');
+    expect(() => writeViewMode('project', 'list')).not.toThrow();
   });
 });

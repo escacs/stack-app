@@ -1,8 +1,9 @@
 // Project (`#/project`): "What's imported here, and what needs me?"
-// One full-width pane lists every tracked import, grouped by what it needs
-// (Updates waiting, Missing files, Edited here, No longer in the stack,
-// Found in this project, Up to date). Each group's bulk action sits on its
-// group header and nowhere else (Update all N, Restore N files). A row opens
+// The Imports tab opens on folder cards: what needs you (Updates waiting,
+// Missing files, Edited here, No longer in the stack) with each group's bulk
+// action on its card (Update all N, Restore N files), then one folder per
+// kind. A card drills in (`Imports / Workers`); the Folders / List toggle and
+// the search switch to the flat list grouped by what each import needs. A row opens
 // the import in the details pane beside the list (`#/project/<kind>/<name>`),
 // whose header holds that import's one primary action; the list keeps its
 // place. Worktrees and T3 threads are tabs of the same pane. Adopt runs in a
@@ -50,7 +51,7 @@ import { countUpdates, editedOf, hasMissing, kindOf, missingOf, pluralOf, type S
 import { href } from '../router';
 import { config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
 import { Alert, Button, CliErr, LinkButton, OpResult, OverflowMenu, type OverflowItem } from '../ui';
-import { DetailsPane, EmptyState, KeyValue, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton, StateWord, Tabs } from '../layout';
+import { Crumbs, DetailsPane, EmptyState, FolderGrid, ListRow, MetaStrip, NoticeStrip, Pane, PaneHeader, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, type Crumb, type FolderItem } from '../layout';
 import { nameIds, nameOf } from '../humanize';
 import { LABEL } from '../vocab';
 import { Icon, kindIcon } from '../icons';
@@ -63,7 +64,7 @@ import { bothSides } from '../diff';
 import { bothFiles, choicesFor, clearChoices, liveChoices, mergeFiles } from '../choices';
 import { UpdatePreview } from './UpdatePreview';
 import { pushToast } from '../toast';
-import { CONFLICT_NOTE, ReviewChanges } from './ReviewChanges';
+import { ReviewChanges } from './ReviewChanges';
 import { opCtx, toastFailure, toastOutcome } from '../mutations';
 import {
   adoptOutcome,
@@ -73,13 +74,13 @@ import {
   updateOutcome,
   type Outcome,
 } from '../undo';
-import { groupImports, importStateText, missingFileCount, type ImportGroupKey } from '../projectGroups';
-import { readCollapsed, readProjectTab, toggleKey, writeCollapsed, writeProjectTab, type ProjectTab } from '../remember';
+import { IMPORT_GROUPS, folderLine, groupImports, importFolders, importGroupOf, importStateText, importTag, kindTitle, missingFileCount, type ImportGroupKey } from '../projectGroups';
+import { readCollapsed, readProjectTab, readViewMode, toggleKey, writeCollapsed, writeProjectTab, writeViewMode, type ProjectTab, type ViewMode } from '../remember';
 import { AdoptDialog } from './project/AdoptDialog';
 import { ThreadsTab, WorktreesTab } from './project/WorkspaceTabs';
 
 
-/** The filter field appears once a list is longer than this. */
+/** Up to date opens collapsed once it holds more rows than this. */
 const FILTER_AT = 12;
 
 // One stack command. `key` names the control that shows `working` while it
@@ -140,7 +141,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const payloadOf = (id: string): string | null => entries().find((e) => e.id === id)?.payload ?? null;
   // `/project/<kind>/<name>` opens one tracked import (header, source, changes, actions).
   const detailId = (): string => (props.segs ?? []).slice(1).join('/');
-  const detailRow = (): StatusRow | undefined => lock().rows.find((r) => r.id === detailId());
   const detailHref = (id: string): string => href(props.scenario, 'project', ...id.split('/'));
   // Restoring does something only when at least one imported file is missing.
   const syncable = (): boolean => hasMissing(lock().rows);
@@ -678,8 +678,50 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     writeProjectTab(config()?.project ?? null, t);
   };
   const [filter, setFilter] = createSignal('');
-  const groups = createMemo(() => groupImports(lock().rows, filter()));
+  // Folders (cards) or the flat list; a folder is `kind:<kind>`, `state:<group>` or `found`.
+  const [view, setViewSignal] = createSignal<ViewMode>(readViewMode('project'));
+  const [folder, setFolderSignal] = createSignal<string | null>(null);
+  const [drill, setDrill] = createSignal<'in' | 'out' | 'none'>('none');
+  const openFolder = (f: string | null) => {
+    setDrill(f ? 'in' : 'out');
+    setFolderSignal(f);
+  };
+  const setView = (v: ViewMode) => {
+    setDrill('none');
+    setFolderSignal(null);
+    setViewSignal(v);
+    writeViewMode('project', v);
+  };
+  createEffect(on(() => config()?.project ?? null, () => setFolderSignal(null), { defer: true }));
+  const searchingImports = () => filter().trim().length > 0;
+  /** The folder overview: cards instead of rows. */
+  const overview = () => view() === 'folders' && !folder() && !searchingImports();
+  const folderKind = () => (folder()?.startsWith('kind:') ? (folder() as string).slice(5) : null);
+  const folderState = () => (folder()?.startsWith('state:') ? ((folder() as string).slice(6) as ImportGroupKey) : null);
+  const scopedRows = createMemo((): StatusRow[] => {
+    const rows = lock().rows;
+    const k = folderKind();
+    const g = folderState();
+    if (k) return rows.filter((r) => kindOf(r.id) === k);
+    if (g) return rows.filter((r) => importGroupOf(r) === g);
+    if (folder() === 'found') return [];
+    return rows;
+  });
+  const folderLabel = (f: string): string => {
+    if (f === 'found') return 'Found in this project';
+    if (f.startsWith('kind:')) return kindTitle(f.slice(5));
+    return IMPORT_GROUPS.find((g) => g.key === f.slice(6))?.label ?? f;
+  };
+  // A drilled-in folder that empties (its last import updated or removed) goes back to the overview.
+  createEffect(() => {
+    const f = folder();
+    if (f && f !== 'found' && !scopedRows().length && !searchingImports()) untrack(() => openFolder(null));
+    if (f === 'found' && !candidates().length) untrack(() => openFolder(null));
+  });
+  const groups = createMemo(() => groupImports(scopedRows(), filter()));
   const shownCandidates = createMemo(() => {
+    const f = folder();
+    if (f && f !== 'found') return [];
     const q = filter().trim().toLowerCase();
     return q ? candidates().filter((c) => c.id.toLowerCase().includes(q) || c.folder.toLowerCase().includes(q)) : candidates();
   });
@@ -704,7 +746,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     setCollapsed(next);
     writeCollapsed('project', next);
   };
-  const totalRows = () => lock().rows.length + candidates().length;
 
   const restoreRowLabel = (r: StatusRow) => `Restore ${missingOf(r).length === 1 ? '1 file' : `${missingOf(r).length} files`}`;
   const needsReview = (r: StatusRow) => !r.gone && (r.upstreamCount ?? 0) > 0 && bothSides(r.upstream ?? [], editedOf(r)) && !isReviewed(r);
@@ -836,11 +877,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           </Show>
         </Show>
       );
-    return (
-      <Show when={totalRows() > FILTER_AT}>
-        <SearchField value={filter()} onInput={setFilter} placeholder="Filter imports" />
-      </Show>
-    );
+    return undefined;
   };
 
   // The op output that needs a look: in the details pane when one is open, else above the list.
@@ -869,81 +906,192 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     </Show>
   );
 
-  const importsList = () => (
-    <>
-      <Show when={!detailId()}>{opOutput()}</Show>
-      <For each={groups()}>
-        {(g) => (
-          <div class="group">
-            <SectionHeader
-              label={g.label}
-              count={g.rows.length}
-              tone={g.tone}
-              action={groupAction(g.key)}
-              collapsed={isCollapsed(g.key)}
-              onToggle={g.key === 'uptodate' ? () => toggleGroup(g.key) : undefined}
-            />
-            <Show when={!isCollapsed(g.key)}>
-              <div class="list" role="list" aria-label={g.label}>
-                <For each={g.rows}>
-                  {(r) => (
-                    <ListRow
-                      icon={kindIcon(kindOf(r.id))}
-                      name={nameOf(r.id)}
-                      meta={<span class="mono">{r.path}</span>}
-                      title={r.id}
-                      href={detailHref(r.id)}
-                      selected={detailId() === r.id}
-                      state={g.key === 'uptodate' ? undefined : <StateWord tone={g.tone}>{importStateText(r)}</StateWord>}
-                      action={rowAction(r, g.key)}
-                      menu={<OverflowMenu label={`More for ${r.id}`} disabled={!!pending()} items={rowMenu(r)} />}
-                    />
-                  )}
-                </For>
-              </div>
-            </Show>
-          </div>
-        )}
-      </For>
-      <Show when={shownCandidates().length}>
+  // One import row: icon, name, (in a kind folder) one short state tag, and its one action.
+  const importRow = (r: StatusRow, group: ImportGroupKey, tagged: boolean) => {
+    const tag = () => (tagged ? importTag(r) : null);
+    return (
+      <ListRow
+        icon={kindIcon(kindOf(r.id))}
+        name={nameOf(r.id)}
+        title={`${r.id} · ${importStateText(r)}`}
+        href={detailHref(r.id)}
+        selected={detailId() === r.id}
+        state={<Show when={tag()}>{(t) => <StateWord tone={t().tone}>{t().text}</StateWord>}</Show>}
+        action={rowAction(r, group)}
+        menu={<OverflowMenu label={`More for ${r.id}`} disabled={!!pending()} items={rowMenu(r)} />}
+      />
+    );
+  };
+
+  // A kind folder lists its imports flat, the ones that need you first, each with its state tag.
+  const kindList = () => {
+    const order = IMPORT_GROUPS.map((g) => g.key);
+    const rows = () => groups().flatMap((g) => g.rows.map((r) => ({ r, g: g.key }))).sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g));
+    return (
+      <div class="list list--flat" role="list" aria-label={folderLabel(folder() as string)}>
+        <For each={rows()}>{(x) => importRow(x.r, x.g, true)}</For>
+      </div>
+    );
+  };
+
+  const groupedList = () => (
+    <For each={groups()}>
+      {(g) => (
         <div class="group">
           <SectionHeader
-            label="Found in this project"
-            count={shownCandidates().length}
-            note={<span title={`${adoptCountText(candidates().length)}: adopting records identical files in stack.toml, and lists differing files without writing anything`}>adopting never changes files</span>}
+            label={g.label}
+            count={g.rows.length}
+            tone={g.tone}
+            action={groupAction(g.key)}
+            collapsed={isCollapsed(g.key)}
+            onToggle={g.key === 'uptodate' ? () => toggleGroup(g.key) : undefined}
           />
-          <div class="list" role="list" aria-label="Found in this project">
-            <For each={shownCandidates()}>
-              {(c) => (
-                <ListRow
-                  icon="folder"
-                  name={c.id}
-                  meta={<span class="mono">{c.folder}</span>}
-                  title={c.to ? `Adopts into ${c.to}` : 'Adopts into its default place'}
-                  state={
-                    <Show when={hints()[c.id]}>
-                      {(h) => <StateWord tone={h() === 'identical' ? 'success' : 'warning'}>{h()}</StateWord>}
-                    </Show>
-                  }
-                  action={
-                    <Button
-                      size="sm"
-                      title={hints()[c.id] === 'differs' ? 'The files differ, so this lists them and writes nothing' : 'Records these files in stack.toml without changing them'}
-                      disabled={!!pending()}
-                      onClick={() => adoptCandidate(c)}
-                    >
-                      {busyText(`adopt ${c.id}`, 'Adopt')}
-                    </Button>
-                  }
-                />
-              )}
-            </For>
-          </div>
+          <Show when={!isCollapsed(g.key)}>
+            <div class="list" role="list" aria-label={g.label}>
+              <For each={g.rows}>{(r) => importRow(r, g.key, false)}</For>
+            </div>
+          </Show>
         </div>
-      </Show>
-      <Show when={filter().trim() && !groups().length && !shownCandidates().length}>
-        <EmptyState title={`Nothing matches “${filter().trim()}”`} body="The filter matches import ids and paths." />
-      </Show>
+      )}
+    </For>
+  );
+
+  const candidatesList = () => (
+    <Show when={shownCandidates().length}>
+      <div class="group">
+        <SectionHeader
+          label="Found in this project"
+          count={shownCandidates().length}
+          note={<span title={`${adoptCountText(candidates().length)}: adopting records identical files in stack.toml, and lists differing files without writing anything`}>adopting never changes files</span>}
+        />
+        <div class="list" role="list" aria-label="Found in this project">
+          <For each={shownCandidates()}>
+            {(c) => (
+              <ListRow
+                icon="folder"
+                name={c.id}
+                title={`${c.folder}${c.to ? ` · adopts into ${c.to}` : ''}`}
+                state={
+                  <Show when={hints()[c.id]}>
+                    {(h) => <StateWord tone={h() === 'identical' ? 'success' : 'warning'}>{h() === 'identical' ? 'Identical' : 'Differs'}</StateWord>}
+                  </Show>
+                }
+                action={
+                  <Button
+                    size="sm"
+                    title={hints()[c.id] === 'differs' ? 'The files differ, so this lists them and writes nothing' : 'Records these files in stack.toml without changing them'}
+                    disabled={!!pending()}
+                    onClick={() => adoptCandidate(c)}
+                  >
+                    {busyText(`adopt ${c.id}`, 'Adopt')}
+                  </Button>
+                }
+              />
+            )}
+          </For>
+        </div>
+      </div>
+    </Show>
+  );
+
+  // The folder overview: what needs you as cards with their group action, then one card per kind.
+  const overviewCards = () => {
+    const attention = () => groupImports(lock().rows).filter((g) => g.key !== 'uptodate');
+    const needCount = () => attention().reduce((n, g) => n + g.rows.length, 0);
+    const kindCards = (): FolderItem[] => [
+      ...importFolders(lock().rows).map((f) => ({
+        key: f.kind,
+        label: f.label,
+        icon: kindIcon(f.kind),
+        meta: folderLine(f.rows.length, f.attention),
+        onOpen: () => openFolder(`kind:${f.kind}`),
+      })),
+      ...(candidates().length
+        ? [
+            {
+              key: 'found',
+              label: 'Found in this project',
+              icon: 'search' as const,
+              meta: `${candidates().length} ${candidates().length === 1 ? 'folder' : 'folders'} to adopt`,
+              title: 'Folders here that match stack entries: adopting records them without changing files',
+              onOpen: () => openFolder('found'),
+            },
+          ]
+        : []),
+    ];
+    return (
+      <>
+        {opOutput()}
+        <Show when={attention().length}>
+          <section class="fsection" aria-label="Needs you">
+            <div class="fsection__head">
+              <span class="fsection__label">Needs you</span>
+              <span class="section__count">{needCount()}</span>
+            </div>
+            <FolderGrid
+              variant="attention"
+              label="Imports that need you"
+              items={attention().map((g) => ({
+                key: g.key,
+                label: g.label,
+                tone: g.tone === 'muted' ? undefined : g.tone,
+                meta: folderLine(g.rows.length, 0),
+                title: `Show the ${g.rows.length === 1 ? 'import' : 'imports'} in ${g.label}`,
+                onOpen: () => openFolder(`state:${g.key}`),
+                action: groupAction(g.key),
+              }))}
+            />
+          </section>
+        </Show>
+        <section class="fsection" aria-label="Folders">
+          <div class="fsection__head">
+            <span class="fsection__label">Folders</span>
+            <span class="section__count">{importFolders(lock().rows).length}</span>
+          </div>
+          <FolderGrid label="Imports by kind" items={kindCards()} />
+        </section>
+      </>
+    );
+  };
+
+  const importsList = () => (
+    <>
+      <Show when={!detailId() && !overview()}>{opOutput()}</Show>
+      <div class="morph" data-dir={drill()}>
+        <Switch>
+          <Match when={overview()}>{overviewCards()}</Match>
+          <Match when={folderKind() && !searchingImports()}>{kindList()}</Match>
+          <Match when={true}>
+            {groupedList()}
+            {candidatesList()}
+          </Match>
+        </Switch>
+        <Show when={searchingImports() && !groups().length && !shownCandidates().length}>
+          <EmptyState title={`Nothing matches “${filter().trim()}”`} body={folder() ? 'The filter matches import ids and paths in this folder.' : 'The filter matches import ids and paths.'} />
+        </Show>
+      </div>
+    </>
+  );
+
+  // Where you are in the imports (`Imports / Workers`), the search and the Folders / List toggle.
+  const importsCrumbs = (): Crumb[] => {
+    const f = folder();
+    const root: Crumb = { label: 'Imports', count: f ? null : lock().rows.length, onClick: f ? () => openFolder(null) : undefined };
+    return f ? [root, { label: folderLabel(f), count: f === 'found' ? candidates().length : scopedRows().length }] : [root];
+  };
+  const importsToolbar = () => (
+    <>
+      <Crumbs label="Imports path" items={importsCrumbs()} back={folder() ? { label: 'Back to all imports', onClick: () => openFolder(null) } : undefined} />
+      <SearchField value={filter()} onInput={setFilter} placeholder={folder() ? `Filter ${folderLabel(folder() as string).toLowerCase()}` : 'Filter imports'} />
+      <ViewToggle
+        label="Show imports as"
+        value={view()}
+        onChange={setView}
+        options={[
+          { value: 'folders', label: 'Folders', icon: 'grid' },
+          { value: 'list', label: 'List', icon: 'list' },
+        ]}
+      />
     </>
   );
 
@@ -976,31 +1124,34 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
         }
       />
       {opOutput()}
-      <Show when={shownCandidates().length}>{importsList()}</Show>
+      {candidatesList()}
     </>
   );
 
-  const details = (r: StatusRow) => {
-    const upstream = () => r.upstreamCount ?? 0;
-    const canUpdate = () => !r.gone && upstream() > 0;
-    const miss = () => missingOf(r);
-    const edited = () => editedOf(r);
-    const both = () => canUpdate() && bothSides(r.upstream ?? [], edited());
-    const entry = () => entries().find((e) => e.id === r.id);
-    const restore = () => void runGuarded('restore-entry', async () => void (await run(restoreRow(r.id))));
+  // The import's details: one compact header (kind, name, its one action, ⋯), a strip of facts and the review.
+  const details = (row: () => StatusRow, leaving: () => boolean) => {
+    const r = row;
+    const upstream = () => r().upstreamCount ?? 0;
+    const canUpdate = () => !r().gone && upstream() > 0;
+    const miss = () => missingOf(r());
+    const edited = () => editedOf(r());
+    const entry = () => entries().find((e) => e.id === r().id);
+    const restore = () => void runGuarded('restore-entry', async () => void (await run(restoreRow(r().id))));
+    const tone = () => (r().gone ? 'error' : miss().length || canUpdate() || edited().length ? 'warning' : 'success');
     const menu = (): OverflowItem[] => {
       const items: OverflowItem[] = [];
       // The second applicable action goes in ⋯, never a second filled button.
       if (miss().length && canUpdate())
-        items.push({ key: `update ${r.id}`, label: needsReview(r) ? LABEL.reviewChanges : LABEL.update, onPick: () => void requestUpdate(r) });
-      return [...items, ...rowMenu(r)()];
+        items.push({ key: `update ${r().id}`, label: needsReview(r()) ? LABEL.reviewChanges : LABEL.update, onPick: () => void requestUpdate(r()) });
+      return [...items, ...rowMenu(r())()];
     };
     return (
       <DetailsPane
-        label={`Import ${r.id}`}
-        crumb={cap(pluralOf(kindOf(r.id)))}
-        title={nameOf(r.id)}
+        label={`Import ${r().id}`}
+        crumb={cap(pluralOf(kindOf(r().id)))}
+        title={nameOf(r().id)}
         summary={entry()?.summary}
+        leaving={leaving()}
         onClose={() => {
           location.hash = href(props.scenario, 'project');
         }}
@@ -1010,18 +1161,18 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             <Switch>
               <Match when={miss().length}>
                 <Button variant="obsidian" size="sm" title="Puts back this import’s missing files from the stack; your edits are never touched" disabled={!!pending()} onClick={restore}>
-                  {busyText(`restore ${r.id}`, restoreRowLabel(r))}
+                  {busyText(`restore ${r().id}`, restoreRowLabel(r()))}
                 </Button>
               </Match>
               <Match when={canUpdate()}>
                 <Button
                   variant="obsidian"
                   size="sm"
-                  title={needsReview(r) ? 'You and upstream both changed files: read the changes below first' : 'Brings the stack’s changes in; conflicts get <<<<<<< markers'}
+                  title={needsReview(r()) ? 'You and upstream both changed files: read the changes below first' : 'Brings the stack’s changes in; conflicts get <<<<<<< markers'}
                   disabled={!!pending()}
-                  onClick={() => void requestUpdate(r)}
+                  onClick={() => void requestUpdate(r())}
                 >
-                  {busyText(`update ${r.id}`, needsReview(r) ? LABEL.reviewChanges : LABEL.update)}
+                  {busyText(`update ${r().id}`, needsReview(r()) ? LABEL.reviewChanges : LABEL.update)}
                 </Button>
               </Match>
             </Switch>
@@ -1029,38 +1180,23 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           </>
         }
       >
-        <KeyValue
-          rows={[
-            { label: 'Path', value: <span class="mono">{r.path}</span> },
-            { label: 'Source', value: <span class="mono">stack @{r.commit.slice(0, 7)}</span> },
-            { label: 'State', value: <StateWord tone={r.gone ? 'error' : miss().length || canUpdate() || edited().length ? 'warning' : 'success'}>{importStateText(r)}</StateWord> },
-            { label: 'Missing', value: miss().join(', '), when: miss().length > 0 },
-            { label: 'Edited', value: edited().join(', '), when: edited().length > 0 && !r.gone },
-            {
-              label: 'Upstream',
-              when: canUpdate(),
-              value: (
-                <>
-                  <span>{`${upstream()} ${upstream() === 1 ? 'file' : 'files'} changed`}</span>
-                  <Show when={both()}>
-                    <span class="kv__note">{CONFLICT_NOTE}</span>
-                  </Show>
-                </>
-              ),
-            },
+        <MetaStrip
+          items={[
+            { label: 'State', value: <StateWord tone={tone()}>{importStateText(r())}</StateWord> },
+            { label: 'Path', value: r().path, mono: true, copy: r().path, title: r().path },
+            { label: 'Source', value: `@${r().commit.slice(0, 7)}`, mono: true, copy: r().commit, title: `Imported from stack commit ${r().commit}` },
           ]}
         />
-        <Show when={hasChanges(r)} fallback={<p class="details__note dimtxt">Files match the lock: nothing changed upstream or here.</p>}>
-          <h3 class="details__section">Changes</h3>
+        <Show when={hasChanges(r())} fallback={<p class="details__note dimtxt">Files match the lock: nothing changed upstream or here.</p>}>
           <ReviewChanges
             embedded
-            row={r}
-            payload={payloadOf(r.id)}
+            row={r()}
+            payload={payloadOf(r().id)}
             busy={!!pending()}
-            updateLabel={bothSides(r.upstream ?? [], editedOf(r)) ? LABEL.reviewChanges : LABEL.update}
+            updateLabel={bothSides(r().upstream ?? [], editedOf(r())) ? LABEL.reviewChanges : LABEL.update}
             onLoaded={(k) => setReviewed((s) => new Set<string>(s).add(k))}
-            onUpdate={() => void requestUpdate(r)}
-            onPreview={() => openPreview(r)}
+            onUpdate={() => void requestUpdate(r())}
+            onPreview={() => openPreview(r())}
             onClose={() => undefined}
           />
         </Show>
@@ -1096,20 +1232,17 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           label="Project"
           header={
             <PaneHeader
-              title={showWorktrees() || showThreads() ? undefined : 'Imports'}
               tabs={
-                <Show when={showWorktrees() || showThreads()}>
-                  <Tabs
-                    label="Project"
-                    value={activeTab()}
-                    onChange={setTab}
-                    items={[
-                      { key: 'imports' as ProjectTab, label: 'Imports', count: lock().rows.length || null },
-                      ...(showWorktrees() ? [{ key: 'worktrees' as ProjectTab, label: 'Worktrees', count: worktrees().length }] : []),
-                      ...(showThreads() ? [{ key: 'threads' as ProjectTab, label: 'Threads', count: t3Info()?.threads.length || null }] : []),
-                    ]}
-                  />
-                </Show>
+                <Tabs
+                  label="Project"
+                  value={activeTab()}
+                  onChange={setTab}
+                  items={[
+                    { key: 'imports' as ProjectTab, label: 'Imports', count: lock().rows.length || null },
+                    ...(showWorktrees() ? [{ key: 'worktrees' as ProjectTab, label: 'Worktrees', count: worktrees().length }] : []),
+                    ...(showThreads() ? [{ key: 'threads' as ProjectTab, label: 'Threads', count: t3Info()?.threads.length || null }] : []),
+                  ]}
+                />
               }
               meta={activeTab() === 'imports' ? paneMeta() : undefined}
               controls={
@@ -1120,6 +1253,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
               }
             />
           }
+          toolbar={activeTab() === 'imports' && lock().rows.length ? importsToolbar() : undefined}
           notice={
             <Show when={report()?.errors?.[0] ?? lockError()}>
               {(e) => <NoticeStrip tone="error" role="alert">{e()}</NoticeStrip>}
@@ -1140,25 +1274,29 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             <Match when={true}>{importsList()}</Match>
           </Switch>
         </Pane>
-        <Show when={detailId()}>
-          <Show
-            when={detailRow()}
-            fallback={
-              <Show when={lockSettled()}>
-                <DetailsPane
-                  title="Not tracked"
-                  onClose={() => {
-                    location.hash = href(props.scenario, 'project');
-                  }}
-                >
-                  <EmptyState title="That import is not tracked here" body={`${detailId()} is not in this project's stack.toml.`} />
-                </DetailsPane>
-              </Show>
-            }
-          >
-            {(r) => details(r())}
-          </Show>
-        </Show>
+        {/* Keyed by id: switching imports morphs a fresh pane in; closing slides it out. */}
+        <Presence when={detailId()}>
+          {(id, leaving) => (
+            <Show
+              when={lock().rows.find((r) => r.id === id)}
+              fallback={
+                <Show when={lockSettled()}>
+                  <DetailsPane
+                    title="Not tracked"
+                    leaving={leaving()}
+                    onClose={() => {
+                      location.hash = href(props.scenario, 'project');
+                    }}
+                  >
+                    <EmptyState title="That import is not tracked here" body={`${id} is not in this project's stack.toml.`} />
+                  </DetailsPane>
+                </Show>
+              }
+            >
+              {(r) => details(r, leaving)}
+            </Show>
+          )}
+        </Presence>
       </div>
       <Show when={pickOpen()}>
         <AdoptDialog
