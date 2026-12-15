@@ -71,12 +71,17 @@ About nine columns; headers are real `<h2>` at a 14px medium label style in the 
 Slate theme (`#141413`), nine link groups, a short "Our mission" paragraph block (≤ 60 words), login links, legal line. `margin-block-start: -1px` so it overlaps the previous section's seam cleanly. Pick when the company's purpose is part of the pitch.
 
 ### FOOT-5. Oversized Wordmark Footer [derived]
-A compact one- or two-row footer, then the wordmark set edge to edge as the last element:
+A compact one- or two-row (or 4-column etched-seam) footer, then the wordmark set edge to edge as the last element:
 ```css
 .wordmark { font-size: clamp(64px, 19vw, 280px); line-height: .8; letter-spacing: -0.05em; font-weight: 600;
   color: color-mix(in oklab, var(--fg) 8%, transparent); margin: 48px 0 -0.12em; user-select: none; }
 ```
-Size it so the wordmark spans the content column exactly (tune `vw` once, then lock). `aria-hidden="true"`; the real name is in the legal line. Or use the SVG mark scaled to the column width with `currentColor` at 6-10% ink. Pick for native utilities and brand-led launches. Do not pair with an oversized closer.
+Size it so the wordmark spans the content column exactly (tune `vw` once, then lock). `aria-hidden="true"`; the real name is in the legal line.
+
+**Architectural outlined variant (high-craft default for dev tools):**
+- Extract the real display font's vector paths with tight tracking (`-0.05em`), merge overlapping glyph paths so internal strokes never cross, and render a fixed-aspect SVG (`fill: transparent; stroke: var(--border-strong); stroke-width: 1.25`) so there is zero layout shift.
+- Optional `web-effects-craft` pass: layer an identical second SVG on top stroked in `var(--fg)` clipped by a pointer-following CSS `mask-image: radial-gradient(...)` (updated via single rAF on fine pointers only). Under `prefers-reduced-motion`, touch (`pointer: coarse`), or `forced-colors`, render only the clean static etched outline.
+- Keep the footer on flat `var(--bg)` separated by an etched top seam (`border-top: 1px solid var(--border)` + 1px inset highlight) rather than a subtle bg gradient that bands in light mode. Pick for native utilities and brand-led launches. Do not pair with an oversized closer.
 
 ---
 

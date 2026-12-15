@@ -13,6 +13,21 @@ Pick by job, not by habit. GSAP owns sequences and scroll. Motion owns React sta
 
 Durations follow the page's motion floor (owned by the layout skill): press 100-160 ms, UI 150-300 ms, one hero rise 600-700 ms. Exits about 20% faster than entrances. Animate only `transform`, `opacity`, `filter`, `clip-path`; never `top`, `left`, `width`, `height`.
 
+## 0. Zero-dependency T0 SaaS interactions (0 KB library cost)
+
+Before installing GSAP or Motion, check whether these four high-leverage SaaS interactions cover the brief with pure CSS + WAAPI:
+
+1. **Product stage zoom & click-to-zoom lightbox:**
+   - Hovering the product frame applies a restrained clipped zoom (`transform: scale(1.015)` inside `overflow: hidden`, `cubic-bezier(0.23, 1, 0.32, 1)`, 240 ms) on fine pointers only.
+   - Clicking the screenshot (or a quiet top-right expand icon) opens a native `<dialog>` lightbox that FLIP-zooms out from the stage's bounding rect to center, loads the `@2x` asset, supports Left/Right arrows across screens, locks scroll without layout shift, and shrinks back into the frame on Escape or backdrop click (syncing the stage tab to the last screen viewed).
+2. **Sliding active-tab pill:**
+   - One shared indicator element inside a `role="tablist"` glides via `transform: translate3d(x, 0, 0)` + `scaleX` (or measured width) over `220ms cubic-bezier(0.23, 1, 0.32, 1)` on click/keyboard nav, and snaps without transition on `ResizeObserver` / `document.fonts.ready`. Keep a CSS fallback background on `[aria-selected="true"]` for no-JS.
+3. **Scale-in panel crossfade:**
+   - Switching stage tabs or Human/`--json` terminal panels fades in over `180ms` from `opacity: 0; transform: translateY(4px) scale(0.988)` to rest (instant swap under `prefers-reduced-motion`).
+4. **Pointer-tracked hairline specular highlight & masked footer wordmark:**
+   - On bento/harness grids and code cards, update `--mx` / `--my` inside one `requestAnimationFrame` per mousemove (fine pointers only, reduced-motion off) to reveal a subtle monochrome surface sheen + 1px border highlight while keeping worst-case text contrast ≥ 4.5:1.
+   - On an outlined footer wordmark (`FOOT-5`), drive a CSS `mask-image: radial-gradient(...)` on a `var(--fg)`-stroked overlay SVG so the outline illuminates under the cursor in both light and dark modes.
+
 ## 1. GSAP 3.15+
 
 Since 3.13 (April 2025) every plugin ships free in the plain `gsap` package, commercial use included: ScrollTrigger, SplitText (rewritten in 3.13), Flip, MorphSVG, DrawSVG, ScrollSmoother, Inertia, and the rest. `gsap-trial` and the private Club registry are obsolete; remove them from `package.json` and `.npmrc`.
