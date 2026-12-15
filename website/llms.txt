@@ -6,13 +6,17 @@ Stack is free and MIT licensed. The CLI needs Node.js 22 or newer and every comm
 
 Install the CLI with one of:
 - `curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/install.sh | sh`
-- `npm install -g @escacs/stack-cli`
-- `npx @escacs/stack-cli list`
-- `brew install --formula https://raw.githubusercontent.com/escacs/stack-app/main/Formula/stack-cli.rb`
+- `irm https://raw.githubusercontent.com/escacs/stack-app/main/install.ps1 | iex` (Windows)
+- `npm install -g @escacs/stack-cli` (also `pnpm add -g`, `bun add -g`, `yarn global add`)
+- `npx @escacs/stack-cli list` or `bunx @escacs/stack-cli list` (no install)
+
+All nine channels, including Homebrew, are listed on the [download page](https://escacs.github.io/stack-app/download/#cli).
 
 ## Core
 - [Overview](https://escacs.github.io/stack-app/): What Stack is, desktop app screenshots, install commands.
-- [CLI reference](https://github.com/escacs/stack-app/tree/main/packages/cli#readme): Commands, flags, install channels, `--json` output, configuration resolution.
+- [Download](https://escacs.github.io/stack-app/download/): Desktop app for macOS (Apple Silicon and Intel .dmg), Windows (.exe installer) and Linux (AppImage, .deb, .rpm); every CLI install channel; requirements; agent skill auto-install; FAQ.
+- [CLI reference](https://escacs.github.io/stack-app/cli/): Quickstart, catalog, project and repo commands, the `--json` contract and exit codes (0, 1, 2, 3, 4, 77), marketplaces, T3 Code, agent skills, GitHub publish workflows, configuration resolution.
+- [CLI README](https://github.com/escacs/stack-app/tree/main/packages/cli#readme): The same reference as Markdown in the repository.
 - [Desktop app usage](https://github.com/escacs/stack-app/blob/main/docs/USAGE.md): Screens, keys, row states and actions.
 - [Desktop app install](https://github.com/escacs/stack-app/blob/main/docs/INSTALL.md): AppImage and Flatpak on Linux, prerequisites.
 

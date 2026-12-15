@@ -1,5 +1,6 @@
-// Stack landing: theme, install tabs + copy, screenshot stage + lightbox, terminal format switch,
-// sliding tab pill, pointer sheen, footer wordmark light, mobile menu.
+// Stack site (/, /download/, /cli/): theme, OS detection, install tabs + copy buttons,
+// screenshot stage + lightbox, terminal format switch, sliding tab pill, pointer sheen,
+// footer wordmark light, docs table-of-contents spy, mobile menu.
 (function () {
   'use strict';
   var doc = document.documentElement;
@@ -107,6 +108,38 @@
     return { tabs: tabs, select: select };
   }
 
+  /* ---------- OS detection: labels, primary download card, "Your system" badge ---------- */
+  var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
+  var os = /mac/i.test(ua) ? 'macOS' : (/win/i.test(ua) ? 'Windows' : (/linux|x11/i.test(ua) ? 'Linux' : ''));
+  if (/android|iphone|ipad/i.test(navigator.userAgent || '')) os = '';
+  var osKey = os.toLowerCase();
+  if (os) {
+    document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = 'Download for ' + os; });
+    var variant = document.querySelector('[data-dlp="' + osKey + '"]');
+    if (variant) {
+      document.querySelectorAll('[data-dlp]').forEach(function (v) { v.hidden = v !== variant; });
+    }
+    var card = document.querySelector('.os-card[data-os="' + osKey + '"]');
+    if (card) {
+      card.classList.add('is-detected');
+      var badge = card.querySelector('.badge');
+      if (badge) badge.hidden = false;
+    }
+  }
+  // Intel Macs: Chromium exposes the CPU architecture; promote the Intel .dmg.
+  if (osKey === 'macos' && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (v) {
+      if (v.architecture !== 'x86') return;
+      document.querySelectorAll('[data-arch-pair]').forEach(function (row) {
+        var arm = row.querySelector('[data-arch="arm"]'), x86 = row.querySelector('[data-arch="x86"]');
+        if (!arm || !x86) return;
+        arm.classList.replace('btn--primary', 'btn--ghost');
+        x86.classList.replace('btn--ghost', 'btn--primary');
+        row.insertBefore(x86, arm);
+      });
+    }, function () {});
+  }
+
   /* ---------- Install tabs + copy ---------- */
   var installTabs = document.querySelector('.install__tabs');
   var installText = document.getElementById('install-text');
@@ -121,11 +154,6 @@
       store.set('stack-install', tab.id);
     });
     var saved = store.get('stack-install');
-    var ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '';
-    var os = /mac/i.test(ua) ? 'macOS' : (/win/i.test(ua) ? 'Windows' : (/linux|x11/i.test(ua) ? 'Linux' : ''));
-    if (os) {
-      document.querySelectorAll('[data-os-download]').forEach(function (a) { a.textContent = 'Download for ' + os; });
-    }
     var savedTab = (saved && document.getElementById(saved)) || (!saved && os === 'Windows' && document.getElementById('tab-ps'));
     if (savedTab && it.tabs.indexOf(savedTab) > -1) it.select(savedTab, false);
   }
@@ -141,21 +169,37 @@
       finally { document.body.removeChild(ta); }
     });
   }
-  // Footer command pill: same clipboard path, its own check-mark state.
-  document.querySelectorAll('[data-copy]').forEach(function (btn) {
-    var timer;
-    btn.addEventListener('click', function () {
-      copyText(btn.getAttribute('data-copy')).then(function () {
-        btn.classList.add('is-done');
-        if (copyStatus) copyStatus.textContent = 'Command copied to clipboard';
-        clearTimeout(timer);
-        timer = setTimeout(function () {
-          btn.classList.remove('is-done');
-          if (copyStatus) copyStatus.textContent = '';
-        }, 1500);
-      }, function () {
-        if (copyStatus) copyStatus.textContent = 'Copy failed. Select the command and copy it manually.';
-      });
+  // Every other copy control on the site: [data-copy] holds the text, or
+  // [data-copy-target] names the element whose text is copied. .copy buttons swap
+  // Copy -> Copied, .cmd-pill swaps its icon; both via .is-done. One polite live region.
+  if (!copyStatus) {
+    copyStatus = document.createElement('span');
+    copyStatus.className = 'sr-only';
+    copyStatus.id = 'copy-status';
+    copyStatus.setAttribute('aria-live', 'polite');
+    document.body.appendChild(copyStatus);
+  }
+  var copyTimers = typeof WeakMap === 'function' ? new WeakMap() : null;
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('[data-copy], [data-copy-target]');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy');
+    if (text === null) {
+      var src = document.getElementById(btn.getAttribute('data-copy-target'));
+      text = src ? src.textContent.replace(/\s+$/, '') : '';
+    }
+    if (!text) return;
+    copyText(text).then(function () {
+      btn.classList.add('is-done');
+      copyStatus.textContent = btn.getAttribute('data-copy-msg') || 'Command copied to clipboard';
+      if (copyTimers) clearTimeout(copyTimers.get(btn));
+      var t = setTimeout(function () {
+        btn.classList.remove('is-done');
+        copyStatus.textContent = '';
+      }, 1500);
+      if (copyTimers) copyTimers.set(btn, t);
+    }, function () {
+      copyStatus.textContent = 'Copy failed. Select the command and copy it manually.';
     });
   });
 
@@ -406,6 +450,28 @@
     menuBtn.addEventListener('click', function () { sheet.hidden ? open() : close(true); });
     sheet.addEventListener('click', function (e) { if (e.target.closest('a')) close(false); });
     window.matchMedia('(min-width: 721px)').addEventListener('change', function (e) { if (e.matches) close(false); });
+  }
+
+  /* ---------- Docs table of contents: highlight the section in view ---------- */
+  var toc = document.querySelector('.toc');
+  if (toc && 'IntersectionObserver' in window) {
+    var tocLinks = Array.prototype.slice.call(toc.querySelectorAll('a[href^="#"]'));
+    var secs = tocLinks.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); }).filter(Boolean);
+    var visible = new Set();
+    var mark = function () {
+      var cur = null;
+      for (var i = 0; i < secs.length; i++) { if (visible.has(secs[i])) { cur = secs[i]; break; } }
+      if (!cur) return;
+      tocLinks.forEach(function (a) {
+        if (a.getAttribute('href') === '#' + cur.id) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      });
+    };
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { en.isIntersecting ? visible.add(en.target) : visible.delete(en.target); });
+      mark();
+    }, { rootMargin: '-15% 0px -70% 0px' });
+    secs.forEach(function (sec) { io.observe(sec); });
   }
 
   /* ---------- Footer year ---------- */

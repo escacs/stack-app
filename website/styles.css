@@ -763,3 +763,231 @@ html.lb-open { overflow: hidden; scrollbar-gutter: stable; }
   .wm--base { stroke: CanvasText; }
   .lb__scrim { background: Canvas; }
 }
+
+/* =====================================================================
+   Subpages: /download/ and /cli/. Same tokens, radii and rings as the
+   landing; outer shells keep the 16 = 12 + 4 concentric rule.
+   ===================================================================== */
+.nav__links a[aria-current="page"], .sheet a[aria-current="page"] { color: var(--fg); }
+.nav__links a[aria-current="page"] { background: var(--fill); }
+.link-arrow--in:hover .arrow { transform: translateX(2px); }
+
+/* Compact page hero (reuses .hero__grid and .hero__sub) */
+.page-hero { position: relative; padding: 56px 0 var(--sec); isolation: isolate; text-align: center; }
+.page-hero h1 {
+  font-size: clamp(36px, 4.8vw, 60px);
+  font-weight: 600; line-height: 1.05; letter-spacing: -0.036em;
+  max-width: 18ch; margin: 16px auto 18px;
+}
+.page-hero .hero__sub { max-width: 600px; }
+.page-hero__actions { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: 32px; }
+.section--flush { border-top: 0; padding-top: 0; }
+.sec-head { max-width: 64ch; }
+.sec-head > p { margin-top: 12px; font-size: 16px; color: var(--fg-muted); }
+
+/* Primary download card */
+.dlp {
+  width: min(100%, 640px);
+  padding: 4px; border-radius: var(--r-panel);
+  background: var(--fill); box-shadow: 0 0 0 1px var(--border);
+  text-align: left;
+}
+.dlp__body {
+  display: grid; gap: 18px;
+  padding: 24px; border-radius: var(--r-card);
+  background: var(--bg-card); box-shadow: 0 0 0 1px var(--border);
+}
+.dlp__variant[hidden] { display: none; }
+.dlp__variant { display: grid; gap: 18px; }
+.dlp__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.dlp__title { font-size: 20px; font-weight: 600; letter-spacing: -0.018em; line-height: 1.3; }
+.dlp__meta { margin-top: 4px; font-size: 14px; color: var(--fg-muted); }
+.dlp .btn-row { justify-content: flex-start; gap: 10px; }
+.dlp__foot {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px;
+  padding-top: 16px; border-top: 1px solid var(--border);
+  font-size: 13px; color: var(--fg-dim);
+}
+.dlp__foot a { color: var(--fg-muted); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; transition: color 160ms ease; }
+.dlp__foot a:hover { color: var(--fg); }
+.btn--sm { min-height: 40px; padding: 0 16px; font-size: 14px; border-radius: var(--r-ctl); }
+
+/* OS cards */
+.os-grid { margin-top: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.os-card {
+  position: relative; display: flex; flex-direction: column; gap: 20px; min-width: 0;
+  padding: 24px; border-radius: var(--r-card); background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  transition: box-shadow 200ms ease;
+}
+.os-card.is-detected { box-shadow: 0 0 0 1px rgb(var(--ink) / .32), 0 16px 40px -24px rgb(0 0 0 / .5); }
+.os-card__head { display: flex; align-items: center; gap: 12px; }
+.os-card__name { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; }
+.badge {
+  margin-left: auto; flex: none;
+  font: 500 11.5px/1 var(--font-sans); color: var(--fg);
+  height: 24px; padding: 0 9px; display: inline-flex; align-items: center; gap: 6px;
+  border-radius: 6px; background: var(--fill); box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.badge[hidden] { display: none; }
+.files { display: grid; border-top: 1px solid var(--border); }
+.files li { display: grid; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.files__k { font-size: 14px; font-weight: 500; }
+.files__v { font: 12px/1.5 var(--font-mono); color: var(--fg-dim); overflow-wrap: anywhere; }
+.os-card__req { font-size: 13.5px; color: var(--fg-muted); }
+.os-card__req code { font-size: 12px; }
+.os-card .btn-row { margin-top: auto; justify-content: flex-start; gap: 8px; }
+.os-card .btn { flex: 1 1 auto; }
+.facts--note { margin-top: 32px; }
+
+/* Command box: install__body shape, reusable anywhere */
+.cmdbox {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  min-height: 44px; padding: 0 4px 0 14px;
+  border-radius: var(--r-ctl); background: var(--bg-card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.cmdbox pre {
+  flex: 1; min-width: 0; margin: 0; padding: 12px 0;
+  overflow-x: auto; scrollbar-width: none;
+  font-size: 12.5px; line-height: 1.4; white-space: pre;
+}
+.cmdbox pre::-webkit-scrollbar { display: none; }
+.copy--sm { min-width: 64px; height: 32px; padding: 0 10px; font-size: 12.5px; }
+
+/* Install channels: concentric shell around a table */
+.chan {
+  margin-top: 40px; padding: 4px; border-radius: var(--r-panel);
+  background: var(--fill); box-shadow: 0 0 0 1px var(--border);
+}
+.chan__inner { border-radius: var(--r-card); background: var(--bg-card); box-shadow: 0 0 0 1px var(--border); overflow: hidden; }
+.chan table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.chan col.c-name { width: 176px; } .chan col.c-out { width: 172px; }
+.chan th, .chan td { text-align: left; vertical-align: middle; padding: 12px 16px; border-top: 1px solid var(--border); }
+.chan thead th { border-top: 0; padding-top: 14px; padding-bottom: 10px; font-size: 12.5px; font-weight: 500; color: var(--fg-dim); }
+.chan tbody th { font-weight: 500; }
+.chan tbody th span { display: block; font-size: 12.5px; font-weight: 400; color: var(--fg-dim); }
+.chan td.out { font-size: 13px; color: var(--fg-muted); }
+.chan td.out code { font-size: 12px; }
+.chan .cmdbox { background: var(--bg-elev); }
+
+/* Two-up cards for requirements, skill install, etc. */
+.split { margin-top: 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.card {
+  display: flex; flex-direction: column; gap: 16px; min-width: 0;
+  padding: 28px; border-radius: var(--r-card); background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.card h3 { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.3; }
+.card > p { font-size: 15px; color: var(--fg-muted); }
+.ticks { display: grid; gap: 10px; }
+.ticks li { position: relative; padding-left: 22px; font-size: 14.5px; color: var(--fg-muted); }
+.ticks li::before {
+  content: ""; position: absolute; left: 2px; top: .5em; width: 10px; height: 5px;
+  border-left: 1.5px solid var(--fg-dim); border-bottom: 1.5px solid var(--fg-dim);
+  transform: rotate(-45deg);
+}
+.ticks strong { color: var(--fg); font-weight: 500; }
+
+/* Code block with a copy button */
+.code {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  min-width: 0;
+  border-radius: var(--r-card); background: var(--bg-card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.card .code { background: var(--bg); }
+.code pre {
+  min-width: 0; margin: 0; padding: 14px 8px 14px 16px; overflow-x: auto;
+  font-size: 12.5px; line-height: 1.7; white-space: pre;
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
+.code .copy { margin: 6px 6px 0 0; }
+.code .c { color: var(--fg-dim); }
+
+/* FAQ: answers stay visible (matches FAQPage JSON-LD) */
+.faq { margin-top: 40px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.faq > div { padding: 22px 0; border-top: 1px solid var(--border); }
+.faq dt { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; }
+.faq dd { margin: 8px 0 0; font-size: 15px; color: var(--fg-muted); max-width: 60ch; }
+
+/* ---------- Docs layout (/cli/) ---------- */
+.docs { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 64px; align-items: start; }
+.toc { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow: auto; scrollbar-width: none; }
+.toc::-webkit-scrollbar { display: none; }
+.toc__h { font-size: 12.5px; font-weight: 500; color: var(--fg-dim); margin-bottom: 10px; }
+.toc ul { display: grid; gap: 1px; border-left: 1px solid var(--border); }
+.toc a {
+  position: relative; display: flex; align-items: center; min-height: 32px;
+  padding: 0 0 0 14px; margin-left: -1px;
+  font-size: 13.5px; color: var(--fg-dim);
+  border-left: 1px solid transparent;
+  transition: color 160ms ease, border-color 160ms ease;
+}
+.toc a:hover { color: var(--fg); }
+.toc a[aria-current="true"] { color: var(--fg); border-left-color: var(--fg); }
+.docs__body { min-width: 0; }
+.docs__body > section { padding: 0 0 72px; scroll-margin-top: 24px; }
+.docs__body > section + section { padding-top: 72px; border-top: 1px solid var(--border); }
+.docs__body h2 { font-size: clamp(24px, 2.4vw, 28px); font-weight: 600; line-height: 1.25; letter-spacing: -0.022em; }
+.docs__body h3 { margin-top: 36px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.docs__body h2 + p, .docs__body h3 + p { margin-top: 10px; }
+.docs__body p { font-size: 15.5px; color: var(--fg-muted); max-width: 68ch; }
+.docs__body p + p { margin-top: 12px; }
+.docs__body .code, .docs__body .cmds, .docs__body .spec-wrap { margin-top: 20px; }
+.docs__body .ticks { margin-top: 16px; }
+
+.spec-wrap { overflow-x: auto; border-radius: var(--r-card); box-shadow: 0 0 0 1px var(--border-strong); background: var(--bg-elev); }
+.spec { width: 100%; border-collapse: collapse; font-size: 14px; }
+.spec th, .spec td { text-align: left; vertical-align: top; padding: 12px 16px; border-top: 1px solid var(--border); }
+.spec thead th { border-top: 0; font-size: 12.5px; font-weight: 500; color: var(--fg-dim); background: var(--fill); }
+.spec tbody th { font-weight: 500; white-space: nowrap; }
+.spec td { color: var(--fg-muted); }
+.spec td code, .spec th code { font-size: 12.5px; }
+.spec .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1080px) {
+  .os-grid { grid-template-columns: minmax(0, 1fr); }
+  .split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 960px) {
+  .docs { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .toc { position: static; max-height: none; padding: 16px 18px; border-radius: var(--r-card); background: var(--bg-elev); box-shadow: 0 0 0 1px var(--border-strong); }
+  .toc ul { grid-template-columns: repeat(2, minmax(0, 1fr)); border-left: 0; gap: 0 16px; }
+  .toc a { padding-left: 0; margin-left: 0; border-left: 0; }
+  .toc a[aria-current="true"] { border-left: 0; }
+  .faq { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .page-hero { padding-top: 32px; }
+  .dlp__body { padding: 18px; }
+  .card { padding: 20px; }
+  .chan table, .chan tbody, .chan tr, .chan th, .chan td { display: block; width: 100%; }
+  .chan thead, .chan colgroup { display: none; }
+  .chan tbody tr { padding: 14px 14px 16px; border-top: 1px solid var(--border); }
+  .chan tbody tr:first-child { border-top: 0; }
+  .chan tbody th, .chan tbody td { padding: 0; border: 0; }
+  .chan tbody th { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .chan tbody th span { display: inline; }
+  .chan td.cmd { margin-top: 10px; }
+  .chan td.out { margin-top: 8px; font-size: 12.5px; }
+  .chan td.out::before { content: "Installs: "; color: var(--fg-dim); }
+  .docs__body > section { padding-bottom: 56px; }
+  .docs__body > section + section { padding-top: 56px; }
+  .spec th, .spec td { padding: 10px 12px; }
+}
+@media (max-width: 420px) {
+  .dlp .btn-row .btn, .os-card .btn { width: 100%; }
+  .toc ul { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  .copy--sm { height: 44px; }
+  .toc a { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .os-card.is-detected { outline: 2px solid CanvasText; }
+  .toc a[aria-current="true"] { border-left-color: CanvasText; }
+}
+.docs__body p a, .card p a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; transition: text-decoration-color 160ms ease; }
+.docs__body p a:hover, .card p a:hover { text-decoration-color: currentColor; }

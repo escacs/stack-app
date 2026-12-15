@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
   <title>Stack: a shared catalog for agent skills and UI components</title>
-  <meta name="description" content="Stack keeps your team's agent skills, UI components, styles and templates in one Git repo. Native desktop app for Linux and a zero-dependency Node CLI. MIT.">
+  <meta name="description" content="Stack keeps your team's agent skills, UI components, styles and templates in one Git repo. Native desktop app for macOS, Windows and Linux, and a zero-dependency Node CLI. MIT.">
   <link rel="canonical" href="https://escacs.github.io/stack-app/">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 
@@ -71,9 +71,10 @@
         "description": "Native desktop app for browsing and importing a team's agent skills, UI components, styles and templates from one Git repository.",
         "url": "https://escacs.github.io/stack-app/",
         "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux",
+        "operatingSystem": "macOS, Windows, Linux",
         "softwareVersion": "0.3.0",
-        "downloadUrl": "https://github.com/escacs/stack-app/releases/tag/v0.3.0",
+        "downloadUrl": "https://github.com/escacs/stack-app/releases/latest",
+        "installUrl": "https://escacs.github.io/stack-app/download/",
         "screenshot": "https://escacs.github.io/stack-app/assets/browse.png",
         "license": "https://opensource.org/licenses/MIT",
         "author": { "@id": "https://escacs.github.io/stack-app/#organization" },
@@ -84,6 +85,7 @@
         "@id": "https://escacs.github.io/stack-app/#cli",
         "name": "@escacs/stack-cli",
         "description": "Zero-dependency Node.js CLI for the Stack catalog. Every command prints a human table or structured JSON with --json.",
+        "url": "https://escacs.github.io/stack-app/cli/",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Any platform with Node.js 22 or newer",
         "softwareVersion": "0.1.0",
@@ -126,9 +128,9 @@
         <span class="brand__word">stack</span>
       </a>
       <div class="nav__links" id="nav-links">
-        <a href="#harnesses">Harnesses</a>
-        <a href="#cli">CLI</a>
-        <a href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Docs</a>
+        <a href="download/">Download</a>
+        <a href="cli/">CLI</a>
+        <a href="https://github.com/escacs/stack-app">GitHub</a>
       </div>
       <div class="nav__end">
         <a class="chip" href="https://github.com/escacs/stack-app/releases/tag/v0.3.0" aria-label="Desktop app version 0.3.0, release notes">v0.3.0</a>
@@ -136,17 +138,13 @@
           <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"/></svg>
           <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>
         </button>
-        <a class="icon-btn" href="https://github.com/escacs/stack-app" aria-label="Stack on GitHub">
-          <svg class="i-gh" aria-hidden="true"><use href="#i-github"/></svg>
-        </a>
         <button class="menu-btn" type="button" id="menu-toggle" aria-expanded="false" aria-controls="menu-sheet">Menu</button>
       </div>
     </nav>
     <div class="sheet" id="menu-sheet" hidden>
-      <a href="#harnesses">Harnesses</a>
-      <a href="#cli">CLI</a>
-      <a href="#workflow">Pull requests</a>
-      <a href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Docs</a>
+      <a href="download/">Download</a>
+      <a href="cli/">CLI</a>
+      <a href="https://github.com/escacs/stack-app">GitHub</a>
       <a href="https://github.com/escacs/stack-app/releases/tag/v0.3.0">Release notes v0.3.0</a>
     </div>
   </header>
@@ -163,8 +161,8 @@
 
         <div class="hero__actions" data-rise style="--d:400ms">
           <div class="btn-row">
-            <a class="btn btn--primary" data-os-download href="https://github.com/escacs/stack-app/releases/latest">Download desktop app</a>
-            <a class="link-arrow" href="https://github.com/escacs/stack-app/tree/main/packages/cli#readme">Read the CLI docs <span class="arrow" aria-hidden="true">↗</span></a>
+            <a class="btn btn--primary" data-os-download href="download/">Download desktop app</a>
+            <a class="link-arrow link-arrow--in" href="cli/">Read the CLI docs <span class="arrow" aria-hidden="true">→</span></a>
           </div>
 
           <div class="install" id="install" role="group" aria-label="Install the Stack CLI">
@@ -181,7 +179,7 @@
             </div>
             <span class="sr-only" id="copy-status" aria-live="polite"></span>
           </div>
-          <p class="hero__micro">Desktop app for macOS, Windows &amp; Linux. CLI <a href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0"><code>0.1.0</code></a> runs anywhere with Node.js 22+. Free and MIT licensed.</p>
+          <p class="hero__micro">Desktop app for macOS, Windows &amp; Linux. CLI <a href="https://github.com/escacs/stack-app/releases/tag/cli-v0.1.0"><code>0.1.0</code></a> runs anywhere with Node.js 22+. <a href="download/#cli">All install options</a>.</p>
         </div>
       </div>
 
@@ -435,7 +433,7 @@
         <h2 id="closer-h">Stop copying skills between agent folders.</h2>
         <p>Put them in one repo and let Stack install them everywhere. Download the desktop app, or install the CLI in one command.</p>
         <div class="btn-row btn-row--center">
-          <a class="btn btn--primary" data-os-download href="https://github.com/escacs/stack-app/releases/latest">Download desktop app</a>
+          <a class="btn btn--primary" data-os-download href="download/">Download desktop app</a>
           <a class="btn btn--ghost" href="#install" data-focus-install>Install the CLI</a>
         </div>
       </div>
@@ -468,10 +466,10 @@
         <nav class="footer__col" aria-labelledby="fh-product">
           <h2 class="footer__h" id="fh-product">Product</h2>
           <ul role="list">
-            <li><a href="https://github.com/escacs/stack-app/releases/latest">Desktop App</a></li>
-            <li><a href="#install">Node CLI</a></li>
+            <li><a href="download/">Download</a></li>
+            <li><a href="download/#cli">Install the CLI</a></li>
+            <li><a href="cli/">CLI Reference</a></li>
             <li><a href="#harnesses">Agent Harnesses</a></li>
-            <li><a href="#cli">CLI Reference</a></li>
           </ul>
         </nav>
 
