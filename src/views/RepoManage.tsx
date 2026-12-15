@@ -686,7 +686,7 @@ function resolveCapabilities(auth: AuthReport | null) {
     { key: 'push', label: 'Push directly', allowed: Boolean(canPushDirect) },
     { key: 'pr', label: 'Open pull requests', allowed: Boolean(canOpenPr) },
     { key: 'merge', label: 'Merge pull requests', allowed: Boolean(canMerge) },
-    { key: 'settings', label: 'Manage repo settings', allowed: Boolean(canManageSettings) },
+    { key: 'settings', label: 'Manage settings', allowed: Boolean(canManageSettings) },
   ] as const;
 }
 
@@ -699,32 +699,29 @@ function RepoAccessTab() {
     <div class="repo-access">
       <section class="perm-panel">
         <div class="perm-panel__head">
-          <div>
-            <h2 class="perm-panel__title">GitHub Permissions &amp; Merge Policy</h2>
-            <p class="dimtxt perm-panel__sub">
-              Resolved directly from your GitHub repository role and branch protection rules.
-            </p>
-          </div>
+          <h2
+            class="perm-panel__title"
+            title="Resolved directly from your GitHub repository role and branch protection rules."
+          >
+            GitHub permissions
+          </h2>
           <Button size="sm" variant="ghost" disabled={authLoading()} onClick={() => void refreshAuth()}>
-            <Icon name="refresh" size={13} /> {authLoading() ? 'Checking…' : 'Refresh auth'}
+            <Icon name="refresh" size={13} /> {authLoading() ? 'Checking…' : 'Refresh'}
           </Button>
         </div>
 
         <div class="perm-rows">
           <div class="perm-row">
-            <span class="perm-row__label">Signed-in user</span>
+            <span class="perm-row__label">Account</span>
             <span class="perm-row__value">
               <Show when={auth()?.signedIn && auth()?.login} fallback={<span class="dimtxt">Not signed in</span>}>
-                <span class="perm-row__strong">@{auth()?.login}</span>
-                <Show when={auth()?.name}>
-                  <span class="dimtxt">({auth()?.name})</span>
-                </Show>
+                <span class="perm-row__strong" title={auth()?.name || undefined}>@{auth()?.login}</span>
               </Show>
             </span>
           </div>
 
           <div class="perm-row">
-            <span class="perm-row__label">GitHub role</span>
+            <span class="perm-row__label">Role</span>
             <span class="perm-row__value">
               <Badge tone={roleTone(auth()?.role)} size="xs">{roleLabel(auth()?.role)}</Badge>
             </span>
@@ -739,7 +736,7 @@ function RepoAccessTab() {
           </div>
 
           <div class="perm-row">
-            <span class="perm-row__label">Recommended workflow</span>
+            <span class="perm-row__label">Workflow</span>
             <span class="perm-row__value">
               <Badge tone={workflowTone(workflow())} size="xs">{workflowLabel(workflow())}</Badge>
             </span>
@@ -749,12 +746,12 @@ function RepoAccessTab() {
 
       <section class="perm-panel">
         <div class="perm-panel__head">
-          <div>
-            <h2 class="perm-panel__title">Capabilities</h2>
-            <p class="dimtxt perm-panel__sub">
-              Actions available to your account on {auth()?.repoSlug || config()?.stackRepo || 'this repository'}.
-            </p>
-          </div>
+          <h2
+            class="perm-panel__title"
+            title={`Actions available to your account on ${auth()?.repoSlug || config()?.stackRepo || 'this repository'}.`}
+          >
+            Capabilities
+          </h2>
         </div>
 
         <div class="perm-rows" role="list">
@@ -762,9 +759,13 @@ function RepoAccessTab() {
             {(cap) => (
               <div class="perm-row" role="listitem">
                 <span class="perm-row__label">{cap.label}</span>
-                <span class="perm-row__value perm-cap-state" data-allowed={cap.allowed ? '' : undefined}>
+                <span
+                  class="perm-row__value perm-cap-state"
+                  data-allowed={cap.allowed ? '' : undefined}
+                  title={cap.allowed ? 'Allowed by GitHub repository permissions' : 'Restricted by GitHub repository permissions or branch protection'}
+                >
                   <Icon name={cap.allowed ? 'check' : 'x'} size={13} />
-                  <span>{cap.allowed ? 'Allowed' : 'Not allowed'}</span>
+                  <span>{cap.allowed ? 'Allowed' : 'Restricted'}</span>
                 </span>
               </div>
             )}

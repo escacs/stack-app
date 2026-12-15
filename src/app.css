@@ -916,14 +916,14 @@ mark { background: var(--selection-bg); color: inherit; border-radius: var(--rad
 .erow { border-radius: var(--radius-sm); margin-inline: var(--space-2); }
 .erow + .erow::before { content: ''; position: absolute; top: 0; left: var(--space-3); right: var(--space-3); border-top: 1px solid var(--hairline); pointer-events: none; }
 .erow:hover { background: rgb(var(--on-surface-rgb) / var(--state-hover)); }
-.erow[data-cursor] { background: var(--surface-low); box-shadow: inset 2px 0 0 var(--on-surface); }
-.erow[data-selected] { background: rgb(var(--tertiary-rgb) / .08); box-shadow: inset 2px 0 0 var(--tertiary); }
-.erow[data-selected][data-cursor] { background: rgb(var(--tertiary-rgb) / .12); box-shadow: inset 2px 0 0 var(--tertiary); }
+.erow[data-cursor] { background: rgb(var(--on-surface-rgb) / 0.065); }
+.erow[data-selected] { background: rgb(var(--on-surface-rgb) / 0.09); }
+.erow[data-selected][data-cursor] { background: rgb(var(--on-surface-rgb) / 0.115); }
 .erow:hover::before, .erow:hover + .erow::before,
 .erow[data-cursor]::before, .erow[data-cursor] + .erow::before,
 .erow[data-selected]::before, .erow[data-selected] + .erow::before { display: none; }
-.browse__rows:focus-visible .erow[data-cursor] { box-shadow: inset 2px 0 0 var(--tertiary), inset 0 0 0 1px rgb(var(--tertiary-rgb) / .32); }
-.browse__rows:focus-visible .erow[data-selected][data-cursor] { box-shadow: inset 2px 0 0 var(--tertiary), inset 0 0 0 1px rgb(var(--tertiary-rgb) / .45); }
+.browse__rows:focus-visible .erow[data-cursor] { background: rgb(var(--on-surface-rgb) / 0.09); }
+.browse__rows:focus-visible .erow[data-selected][data-cursor] { background: rgb(var(--on-surface-rgb) / 0.125); }
 /* Off-screen rows skip style, layout and paint until they scroll near the view (a long "All" list stays cheap).
    Containment clips what a row draws outside its box, so the separator moves from the gap to the row's top edge. */
 @supports (content-visibility: auto) {
