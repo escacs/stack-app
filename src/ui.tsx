@@ -397,13 +397,13 @@ export function Alert(props: {
 }) {
   const tone = () => props.tone ?? 'neutral';
   return (
-    <div class={`sa-alert sa-alert--${tone()} sa-alert--compact${props.class ? ` ${props.class}` : ''}`} role={props.role}>
-      <Show when={props.icon}>
-        {(n) => (
-          <span class="sa-alert__icon" aria-hidden="true">
-            <Icon name={n()} size={16} />
-          </span>
-        )}
+    <div
+      class={`sa-alert sa-alert--${tone()} sa-alert--compact${props.class ? ` ${props.class}` : ''}`}
+      data-tone={tone()}
+      role={props.role}
+    >
+      <Show when={tone() !== 'neutral'}>
+        <span class="statedot sa-alert__dot" data-tone={tone()} aria-hidden="true" />
       </Show>
       <div class="sa-alert__content">{props.children}</div>
       <Show when={props.actions}>

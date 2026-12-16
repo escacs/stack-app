@@ -7,7 +7,6 @@
 :root[data-theme="dark"] .sa-dialog__backdrop { background: rgb(0 0 0 / 0.56); }
 :root[data-theme="dark"] .sa-dialog__content { background: var(--surface-high); box-shadow: var(--elevation-4); }
 :root[data-theme="dark"] .sa-toast { background: var(--surface-high); box-shadow: var(--elevation-3); }
-:root[data-theme="dark"] .sa-alert { box-shadow: 0 0 0 1px var(--hairline); }
 :root[data-theme="dark"] .sa-kbd { box-shadow: 0 0 0 1px var(--hairline); background: var(--surface-low); }
 :root[data-theme="dark"] .sa-shell__titlebar { box-shadow: none; }
 :root[data-theme="dark"] .sa-shell__traffic-btn,
@@ -27,7 +26,6 @@
   :root:not([data-theme="light"]) .sa-dialog__backdrop { background: rgb(0 0 0 / 0.56); }
   :root:not([data-theme="light"]) .sa-dialog__content { background: var(--surface-high); box-shadow: var(--elevation-4); }
   :root:not([data-theme="light"]) .sa-toast { background: var(--surface-high); box-shadow: var(--elevation-3); }
-  :root:not([data-theme="light"]) .sa-alert { box-shadow: 0 0 0 1px var(--hairline); }
   :root:not([data-theme="light"]) .sa-kbd { box-shadow: 0 0 0 1px var(--hairline); background: var(--surface-low); }
   :root:not([data-theme="light"]) .sa-shell__titlebar { box-shadow: none; }
   :root:not([data-theme="light"]) .sa-shell__traffic-btn,

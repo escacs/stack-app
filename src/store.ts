@@ -38,7 +38,7 @@ import { lacksMissing, toStatusRows, withMissing } from './json';
 import { href, parseHash } from './router';
 import { rowState, type LockStatus } from './parse';
 import { clearT3Workspace, refreshT3Workspace, t3Info } from './t3';
-import { reconcileRemembered } from './onboard';
+import { compactPath, reconcileRemembered } from './onboard';
 import { pushToast } from './toast';
 import { humanizeCliError, oneSentence, cliStatusText, provisionText } from './humanize';
 import { retargetToast } from './undo';
@@ -527,7 +527,13 @@ export async function createLocalStack(destDir: string): Promise<string | null> 
   if (r.status === 'manual' || !r.path) return r.message;
   const err = await setStackOverride({ ...c, stackPath: r.path });
   if (err) return err;
-  await autoLinkCli(r.path, r.message);
+  // Locally initialized stack repositories ship `tools/stack/cli.mjs` without
+  // a `bin/stack` shell shim, so skip CLI linking to avoid a misleading notice.
+  if (r.status === 'initialized') {
+    pushToast({ tone: 'success', title: 'Local stack repository created', description: compactPath(r.path) });
+  } else {
+    await autoLinkCli(r.path, r.message);
+  }
   return null;
 }
 

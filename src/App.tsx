@@ -197,9 +197,10 @@ export default function App() {
   const chrome = () => !step() && !!config();
   const calm = () => chrome() && !blocked();
   // Global notices: at most one at a time, as one strip above the panes.
-  // A boot or action failure wins over the info notes.
+  // A boot or action failure wins over the info notes; advisory CLI notes
+  // wait until onboarding is finished so first-run stays focused.
   const notice = (): 'boot' | 'action' | 'config' | 'cli' | null =>
-    bootError() ? 'boot' : actionError() ? 'action' : configNotice() ? 'config' : cliNote() ? 'cli' : null;
+    bootError() ? 'boot' : actionError() ? 'action' : configNotice() ? 'config' : (calm() && cliNote()) ? 'cli' : null;
   // Remember the route once the shell shows (not while onboarding).
   createEffect(() => {
     if (chrome() && !blocked()) saveRoute(segs());

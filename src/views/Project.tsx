@@ -1158,10 +1158,18 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       <EmptyState
         icon="box"
         title="Nothing imported yet"
-        body="Import entries from Browse, or adopt folders that are already here."
+        body="Import skills, styles and components from Browse, or adopt folders that are already here."
         actions={
           <>
-            <Button variant="obsidian" disabled={!!pending() || picking()} onClick={() => void pickFlow()}>
+            <Button
+              variant="obsidian"
+              onClick={() => {
+                location.hash = href(props.scenario, 'browse');
+              }}
+            >
+              <Icon name="compass" size={14} /> Browse catalog
+            </Button>
+            <Button disabled={!!pending() || picking()} onClick={() => void pickFlow()}>
               {picking() ? 'Picking…' : 'Adopt a folder…'}
             </Button>
             <Show when={needsInit()}>

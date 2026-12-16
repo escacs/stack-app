@@ -2,7 +2,16 @@
 // screen shows for a config, what a launch keeps of the remembered answers, cursor movement over the pick rows, and how a
 // project path is shortened in the top bar.
 import { describe, expect, it } from 'vitest';
-import { moveSel, onboardStep, reconcileRemembered, shortPath } from './onboard';
+import {
+  cloneDestPreview,
+  compactPath,
+  isFirstRunSetup,
+  moveSel,
+  onboardStep,
+  pathLeaf,
+  reconcileRemembered,
+  shortPath,
+} from './onboard';
 
 describe('onboardStep', () => {
   it('asks who first, then which project', () => {
@@ -125,5 +134,41 @@ describe('shortPath', () => {
 
   it('accepts Windows separators', () => {
     expect(shortPath('C:\\Users\\mel\\proj\\')).toBe('…/mel/proj');
+  });
+});
+
+describe('isFirstRunSetup', () => {
+  it('is true for a clean install with Node ok and no configured stack path', () => {
+    expect(isFirstRunSetup({ valid: false, source: 'missing', node: { ok: true } }, null)).toBe(true);
+    expect(isFirstRunSetup({ valid: false, source: 'missing', node: { ok: true } }, '')).toBe(true);
+  });
+
+  it('is false when Node is missing, a configured path broke, or the stack is already valid', () => {
+    expect(isFirstRunSetup({ valid: false, source: 'missing', node: { ok: false } }, null)).toBe(false);
+    expect(isFirstRunSetup({ valid: false, source: 'missing', node: { ok: true } }, '/bad/path')).toBe(false);
+    expect(isFirstRunSetup({ valid: false, source: 'settings', node: { ok: true } }, null)).toBe(false);
+    expect(isFirstRunSetup({ valid: false, source: 'env', node: { ok: true } }, null)).toBe(false);
+    expect(isFirstRunSetup({ valid: true, source: 'auto', node: { ok: true } }, null)).toBe(false);
+    expect(isFirstRunSetup(null, null)).toBe(false);
+  });
+});
+
+describe('cloneDestPreview', () => {
+  it('uses ~/escacs/stack for escacs/stack and ~/stack otherwise', () => {
+    expect(cloneDestPreview('escacs/stack')).toBe('~/escacs/stack');
+    expect(cloneDestPreview('  escacs/stack  ')).toBe('~/escacs/stack');
+    expect(cloneDestPreview('acme/my-stack')).toBe('~/stack');
+    expect(cloneDestPreview('https://github.com/acme/stack.git')).toBe('~/stack');
+  });
+});
+
+describe('pathLeaf and compactPath', () => {
+  it('extracts the leaf folder name and compacts home prefixes', () => {
+    expect(pathLeaf('/home/dev/projects/folio/')).toBe('folio');
+    expect(pathLeaf('C:\\Users\\mel\\folio')).toBe('folio');
+    expect(compactPath('/home/dev/projects/folio')).toBe('~/projects/folio');
+    expect(compactPath('/Users/mel/code/app')).toBe('~/code/app');
+    expect(compactPath('C:\\Users\\mel\\code\\app')).toBe('~\\code\\app');
+    expect(compactPath('/opt/work/app')).toBe('/opt/work/app');
   });
 });

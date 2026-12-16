@@ -66,3 +66,34 @@ export function shortPath(p: string): string {
   const lead = /^[\\/]/.test(p) ? '/' : '';
   return lead + parts.join('/');
 }
+
+/** Final folder name of a path, falling back to the raw string. */
+export function pathLeaf(p: string): string {
+  return p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
+}
+
+/** Compact display path for lists (`~/…` under home directories). */
+export function compactPath(p: string): string {
+  return p.replace(/^\/(?:home|Users)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~');
+}
+
+/**
+ * True when StackSetup is showing a clean first-run welcome (Node is fine,
+ * no stack repository was found yet, and the user has not pinned a broken
+ * folder in settings). False when Node is missing or a configured/found
+ * checkout failed validation.
+ */
+export function isFirstRunSetup(
+  stack: { valid: boolean; source: string; node?: { ok: boolean } } | null | undefined,
+  configuredStackPath: string | null | undefined,
+): boolean {
+  if (!stack || stack.valid) return false;
+  if (stack.node?.ok === false) return false;
+  if (configuredStackPath?.trim()) return false;
+  return stack.source === 'missing';
+}
+
+/** Where `provision_stack` clones a given repo input (`~/escacs/stack` vs `~/stack`). */
+export function cloneDestPreview(raw: string): string {
+  return raw.trim() === 'escacs/stack' ? '~/escacs/stack' : '~/stack';
+}
