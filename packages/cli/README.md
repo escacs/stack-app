@@ -85,6 +85,9 @@ stack sync
 ### External marketplaces
 
 ```bash
+# Add Vercel's skills.sh directory (all-time, /trending, /hot, or /<owner>)
+stack marketplace add skillssh https://skills.sh
+
 # Add a Claude Skills marketplace or GitHub skills repo
 stack marketplace add anthropic anthropics/skills --type claude-skills
 
@@ -92,7 +95,10 @@ stack marketplace add anthropic anthropics/skills --type claude-skills
 stack marketplace add shadcn https://ui.shadcn.com/r --type shadcn
 
 stack marketplace list
-stack marketplace search button
+stack marketplace search react
+stack marketplace install skillssh:find-skills
+stack marketplace install https://skills.sh/vercel-labs/skills/find-skills
+stack marketplace install vercel-labs/agent-skills@vercel-react-best-practices
 stack marketplace install shadcn:button
 stack marketplace install anthropic:pdf
 stack marketplace remove anthropic

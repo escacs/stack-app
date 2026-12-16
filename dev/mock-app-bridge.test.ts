@@ -325,4 +325,38 @@ describe('mock stage-1 bridge additions', () => {
     expect(w.worktrees.map((x: { branch: string }) => x.branch)).toEqual(['main', 't3/feat-ui', 't3/spike']);
     expect(w.branches.find((b: { name: string }) => b.name === 't3/feat-ui')?.worktreePath).toBe('/home/dev/.t3/worktrees/folio/feat-ui');
   });
+
+  it('mocks skills.sh leaderboard, search, and well-known installs', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => Promise<unknown>;
+    const board = JSON.parse(String(await invoke('marketplace_fetch', { url: 'https://skills.sh/api/skills/all-time/0' }))) as {
+      skills: { skillId: string }[];
+      hasMore: boolean;
+      total: number;
+    };
+    expect(board.skills.some((s) => s.skillId === 'find-skills')).toBe(true);
+    expect(board.hasMore).toBe(true);
+    expect(board.total).toBe(6);
+
+    const board1 = JSON.parse(String(await invoke('marketplace_fetch', { url: 'https://skills.sh/api/skills/all-time/1' }))) as {
+      skills: { skillId: string }[];
+      hasMore: boolean;
+    };
+    expect(board1.skills.map((s) => s.skillId)).toContain('grill-me');
+    expect(board1.hasMore).toBe(false);
+
+    const search = JSON.parse(String(await invoke('marketplace_fetch', { url: 'https://skills.sh/api/search?q=react&limit=50' }))) as {
+      skills: { skillId: string }[];
+    };
+    expect(search.skills.map((s) => s.skillId)).toContain('vercel-react-best-practices');
+
+    const installed = (await invoke('marketplace_install', {
+      source: 'https://uizze.sh/.well-known/skills/ui-taste/SKILL.md',
+      projectDir: STACK_PROJ,
+    })) as StackOut;
+    expect(installed.code).toBe(0);
+    expect(JSON.parse(installed.stdout)).toMatchObject({ id: 'skill/ui-taste', path: '.agents/skills/ui-taste' });
+  });
 });

@@ -7,7 +7,7 @@ import { withOffline } from './stackArgs';
 export type MarketplaceSource = {
   name: string;
   url: string;
-  kind: 'claude-skills' | 'shadcn' | 'github';
+  kind: 'claude-skills' | 'shadcn' | 'github' | 'skills.sh';
   enabled?: boolean;
 };
 
@@ -21,7 +21,7 @@ export type AppConfig = {
   scanRoots: string[];
   worker: string | null;
   project: string | null;
-  /** Optional external marketplaces (claude-skills, shadcn, github). */
+  /** Optional external marketplaces (claude-skills, skills.sh, shadcn, github). */
   marketplaces?: MarketplaceSource[];
   /** Saved remote projects (SSH hosts, T3 Connect environments). Hosts and paths only, no secrets. */
   remotes?: RemoteTarget[];

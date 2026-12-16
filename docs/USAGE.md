@@ -129,13 +129,13 @@ To import multiple entries at once:
 
 Open **Marketplaces** (`⌘3` / `Ctrl+3`) to browse external ecosystems alongside your private stack:
 
-- **Built-in defaults:** **Anthropic Skills** (`anthropics/skills`, Claude Skills format) and **shadcn/ui** (`https://ui.shadcn.com/r/registry.json`).
-- **Search & filter:** filter by text, **Source**, or **Kind** (`Skills`, `Components`).
+- **Built-in defaults:** **Anthropic Skills** (`anthropics/skills`, Claude Skills format), **skills.sh** (`https://skills.sh`, Vercel's open agent skills directory), and **shadcn/ui** (`https://ui.shadcn.com/r/registry.json`).
+- **Search, paginate & filter:** filter by text (queries of 2+ characters also run live search against enabled `skills.sh` sources), **Source**, or **Kind** (`Skills`, `Components`). Paginated directories like `skills.sh` show `Page N of M` with **Prev** / **Next** controls right on their sticky section header.
 - **Row actions:**
   - **Add to project** — imports the skill or component directly into your open project.
   - **`⋯` → Add to stack repo…** *(when you have contributor/maintainer access)* — opens the curate dialog to choose kind, slug, summary, and tags, writing the entry into your stack repository's working tree and jumping to **Repo › Changes** ready for review or a pull request.
   - **`⋯` → Copy install command / Open docs** — copies the equivalent `stack marketplace install …` command or opens the item's homepage.
-- **Manage sources:** click **Sources…** to add custom Claude Skills marketplaces, GitHub `skills/*/SKILL.md` repos, or shadcn/ui `registry.json` URLs, toggle sources on/off, remove sources, or reset to defaults.
+- **Manage sources:** click **Sources…** to add `skills.sh` views (`https://skills.sh`, `/trending`, `/hot`, or `/<owner>`), custom Claude Skills marketplaces, GitHub `skills/*/SKILL.md` repos, or shadcn/ui `registry.json` URLs, toggle sources on/off, remove sources, or reset to defaults.
 
 ---
 

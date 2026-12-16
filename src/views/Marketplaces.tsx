@@ -1,24 +1,29 @@
-// Marketplaces (`#/marketplaces`): external Claude Skills marketplaces and
-// shadcn/ui registries, as one calm list grouped by source. One toolbar row
-// (search, source, kind, refresh, Sources…). Row actions appear on hover or
-// focus: Add to project (when a project is open) beside the row's ⋯, which
-// holds Add to stack repo (when you can push to or open pull requests on the
-// stack repo), Copy command and Docs. Sources are added, toggled and removed
-// in one dialog; the list is saved in the app config.
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
+// Marketplaces (`#/marketplaces`): external Claude Skills marketplaces,
+// Vercel skills.sh directories, and shadcn/ui registries, as one calm list
+// grouped by source. One toolbar row (search, source, kind, refresh, Sources…).
+// Row actions appear on hover or focus: Add to project (when a project is open)
+// beside the row's ⋯, which holds Add to stack repo (when you can push to or
+// open pull requests on the stack repo), Copy command and Docs. Sources are
+// added, toggled and removed in one dialog; the list is saved in the app config.
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 import { errText, marketplaceInstall, type MarketplaceSource } from '../bridge';
 import { authInfo, config, refreshLock, refreshReport, saveAppConfig } from '../store';
 import {
   DEFAULT_MARKETPLACES,
   clearMarketplaceCache,
   effectiveMarketplaces,
-  fetchMarketplaceSource,
+  fetchMarketplaceSourcePage,
   filterMarketplaceItems,
+  formatInstallCount,
   groupBySource,
+  isSkillsShUrl,
   marketplaceInstallCommand,
   marketplaceInstallSource,
+  marketplacePageMeta,
+  searchSkillsShSource,
   type MarketplaceItem,
   type MarketplaceItemKind,
+  type MarketplacePage,
 } from '../marketplace';
 import { canManageRepo } from '../repoAccess';
 import { Button, CliErr, OverflowMenu, Picker, type OverflowItem } from '../ui';
@@ -31,14 +36,22 @@ import { readCollapsed, toggleKey, writeCollapsed } from '../remember';
 import { CurateDialog } from './CurateDialog';
 import { Field, Sheet } from './Sheet';
 
-const SOURCE_KINDS: { value: MarketplaceSource['kind']; label: string; hint: string }[] = [
-  { value: 'claude-skills', label: 'Claude Skills', hint: 'GitHub repo with .claude-plugin/marketplace.json or skills/*' },
-  { value: 'shadcn', label: 'shadcn/ui registry', hint: 'URL of a registry.json' },
-  { value: 'github', label: 'GitHub skills repo', hint: 'owner/repo with skills/*/SKILL.md' },
+const SOURCE_KINDS: { value: MarketplaceSource['kind']; label: string; hint: string; placeholder: string }[] = [
+  { value: 'skills.sh', label: 'skills.sh (Vercel)', hint: 'https://skills.sh, /trending, /hot, or /<owner>', placeholder: 'https://skills.sh' },
+  { value: 'claude-skills', label: 'Claude Skills', hint: 'GitHub repo with .claude-plugin/marketplace.json or skills/*', placeholder: 'https://github.com/org/skills' },
+  { value: 'shadcn', label: 'shadcn/ui registry', hint: 'URL of a registry.json', placeholder: 'https://ui.shadcn.com/r/registry.json' },
+  { value: 'github', label: 'GitHub skills repo', hint: 'owner/repo with skills/*/SKILL.md', placeholder: 'https://github.com/org/skills' },
 ];
+
+const isSkillsShSource = (s: MarketplaceSource): boolean => s.kind === 'skills.sh' || isSkillsShUrl(s.url);
 
 export default function Marketplaces(props: { scenario: string }) {
   const [items, setItems] = createSignal<MarketplaceItem[]>([]);
+  const [pagesBySource, setPagesBySource] = createSignal<Record<string, MarketplacePage>>({});
+  const [pagingSource, setPagingSource] = createSignal<string | null>(null);
+  const [remoteItems, setRemoteItems] = createSignal<MarketplaceItem[]>([]);
+  const [searchingRemote, setSearchingRemote] = createSignal(false);
+  const [refreshTick, setRefreshTick] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [errors, setErrors] = createSignal<{ name: string; error: string }[]>([]);
   const [query, setQuery] = createSignal('');
@@ -58,15 +71,23 @@ export default function Marketplaces(props: { scenario: string }) {
   async function loadAll(force = false): Promise<void> {
     const list = sources();
     const g = ++gen;
-    if (force) clearMarketplaceCache();
+    if (force) {
+      clearMarketplaceCache();
+      setRefreshTick((t) => t + 1);
+    }
     setLoading(true);
     setErrors([]);
     const collected: MarketplaceItem[] = [];
+    const nextPages: Record<string, MarketplacePage> = {};
     const failed: { name: string; error: string }[] = [];
+    const prevPages = untrack(pagesBySource);
     await Promise.all(
       list.map(async (src) => {
         try {
-          collected.push(...(await fetchMarketplaceSource(src, { force })));
+          const page = force ? 0 : (prevPages[src.name]?.page ?? 0);
+          const res = await fetchMarketplaceSourcePage(src, { page, force });
+          nextPages[src.name] = res;
+          collected.push(...res.items);
         } catch (err) {
           failed.push({ name: src.name, error: errText(err) });
         }
@@ -74,13 +95,30 @@ export default function Marketplaces(props: { scenario: string }) {
     );
     if (g !== gen) return;
     setItems(collected);
+    setPagesBySource(nextPages);
     setErrors(failed);
     setLoading(false);
   }
 
+  async function goToSourcePage(src: MarketplaceSource, nextPage: number): Promise<void> {
+    if (nextPage < 0 || pagingSource() === src.name) return;
+    const g = gen;
+    setPagingSource(src.name);
+    try {
+      const res = await fetchMarketplaceSourcePage(src, { page: nextPage });
+      if (g !== gen) return;
+      setPagesBySource((prev) => ({ ...prev, [src.name]: res }));
+      setItems((prev) => [...prev.filter((it) => it.sourceName !== src.name), ...res.items]);
+    } catch (err) {
+      toastFailure(`Could not load page ${nextPage + 1} of ${src.name}`, err);
+    } finally {
+      if (pagingSource() === src.name) setPagingSource(null);
+    }
+  }
+
   createEffect(() => {
     sources();
-    void loadAll(false);
+    void untrack(() => loadAll(false));
   });
 
   // A source filter naming a source that was removed or turned off would hide everything.
@@ -89,12 +127,62 @@ export default function Marketplaces(props: { scenario: string }) {
     if (cur !== 'all' && !sources().some((s) => s.name === cur)) setSource('all');
   });
 
+  // Live search against skills.sh when the user types >= 2 characters, so the
+  // full directory (not just the top-200 leaderboard) is searchable in place.
+  let searchGen = 0;
+  createEffect(() => {
+    refreshTick();
+    const q = query().trim();
+    const curSource = source();
+    const curKind = kind();
+    const targets = sources().filter((s) => isSkillsShSource(s) && (curSource === 'all' || curSource === s.name));
+    if (q.length < 2 || curKind === 'component' || targets.length === 0) {
+      ++searchGen;
+      setRemoteItems([]);
+      setSearchingRemote(false);
+      return;
+    }
+    const g = ++searchGen;
+    setSearchingRemote(true);
+    const timer = setTimeout(() => {
+      void Promise.all(targets.map((s) => searchSkillsShSource(s, q).catch(() => []))).then((lists) => {
+        if (g !== searchGen) return;
+        setRemoteItems(lists.flat());
+        setSearchingRemote(false);
+      });
+    }, 250);
+    onCleanup(() => clearTimeout(timer));
+  });
+
   // The shell's Refresh shortcut reloads every source, like the toolbar button.
   useAction(REFRESH_VIEW, { run: () => loadAll(true) });
 
   const visible = createMemo(() => {
-    const list = filterMarketplaceItems(items(), query(), kind());
-    return source() === 'all' ? list : list.filter((i) => i.sourceName === source());
+    const q = query().trim();
+    const curSource = source();
+    const curKind = kind();
+    const local = filterMarketplaceItems(items(), q, curKind);
+    const localScoped = curSource === 'all' ? local : local.filter((i) => i.sourceName === curSource);
+    const remote = q.length >= 2 && curKind !== 'component'
+      ? (curSource === 'all' ? remoteItems() : remoteItems().filter((i) => i.sourceName === curSource))
+      : [];
+    if (!remote.length) return localScoped;
+
+    // Keep remote skills.sh results (which use server-side fuzzy ranking) ahead
+    // of any local leaderboard fallback for the same source, deduplicated by id.
+    const seen = new Set<string>();
+    const merged: MarketplaceItem[] = [];
+    for (const item of remote) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    for (const item of localScoped) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    return merged;
   });
   const groups = createMemo(() => groupBySource(visible(), sources().map((s) => s.name)));
   const count = (k: MarketplaceItemKind) => items().filter((i) => i.kind === k).length;
@@ -206,7 +294,7 @@ export default function Marketplaces(props: { scenario: string }) {
           <EmptyState
             icon="globe"
             title="No marketplaces enabled"
-            body="Add a Claude Skills marketplace or a shadcn/ui registry to browse its items here."
+            body="Add skills.sh, a Claude Skills marketplace, or a shadcn/ui registry to browse its items here."
             actions={<Button variant="obsidian" onClick={() => setEditingSources(true)}>Add a source…</Button>}
           />
         }>
@@ -214,49 +302,120 @@ export default function Marketplaces(props: { scenario: string }) {
             <Show
               when={visible().length}
               fallback={
-                <EmptyState
-                  title={query().trim() ? `Nothing matches “${query().trim()}”` : 'No items found'}
-                  body={query().trim() ? 'Try another word, or clear the source and kind filters.' : 'The enabled sources returned no skills or components.'}
-                />
+                <Show
+                  when={!searchingRemote()}
+                  fallback={<Skeleton rows={4} label="Searching marketplaces" />}
+                >
+                  <EmptyState
+                    title={query().trim() ? `Nothing matches “${query().trim()}”` : 'No items found'}
+                    body={query().trim() ? 'Try another word, or clear the source and kind filters.' : 'The enabled sources returned no skills or components.'}
+                  />
+                </Show>
               }
             >
               <For each={groups()}>
-                {(g) => (
-                  <div class="group">
-                    <SectionHeader label={g.name} count={g.items.length} collapsed={collapsed().has(g.name)} onToggle={() => toggle(g.name)} />
-                    <Show when={!collapsed().has(g.name)}>
-                      <div class="list" role="list" aria-label={g.name}>
-                        <For each={g.items}>
-                          {(item) => (
-                            <ListRow
-                              icon={kindIcon(item.kind)}
-                              name={item.title}
-                              meta={item.description}
-                              title={item.description}
-                              state={item.version ? <span class="dimtxt">v{item.version}</span> : undefined}
-                              action={installingId() === item.id ? <StateWord tone="info">Adding…</StateWord> : undefined}
-                              menu={
-                                <span class="lrow__btns">
-                                  <Show when={hasProject()}>
-                                    <Button
-                                      size="sm"
-                                      disabled={installingId() !== null}
-                                      title={`Import ${item.title} into ${config()?.project ?? 'the open project'}`}
-                                      onClick={() => void addToProject(item)}
-                                    >
-                                      Add to project
-                                    </Button>
-                                  </Show>
-                                  <OverflowMenu label={`More for ${item.title}`} items={rowMenu(item)} />
-                                </span>
-                              }
-                            />
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                )}
+                {(g) => {
+                  const srcObj = () => sources().find((s) => s.name === g.name);
+                  const pageInfo = () => pagesBySource()[g.name];
+                  const showPager = () => {
+                    const p = pageInfo();
+                    return !query().trim() && Boolean(p && (p.hasMore || p.page > 0));
+                  };
+                  const pMeta = () => {
+                    const p = pageInfo();
+                    return p ? marketplacePageMeta(p) : null;
+                  };
+                  const headerCount = () => {
+                    const p = pageInfo();
+                    if (showPager() && p?.total) return p.total.toLocaleString();
+                    return g.items.length;
+                  };
+                  const headerNote = () => {
+                    if (!showPager()) return undefined;
+                    if (pagingSource() === g.name) return 'Loading page…';
+                    const m = pMeta();
+                    if (!m) return undefined;
+                    return m.totalPages ? `Page ${m.pageNumber} of ${m.totalPages}` : `Page ${m.pageNumber}`;
+                  };
+                  const headerAction = () => {
+                    const s = srcObj();
+                    const p = pageInfo();
+                    const m = pMeta();
+                    if (!showPager() || !s || !p || !m) return undefined;
+                    const busy = pagingSource() === g.name;
+                    return (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy || !m.hasPrev}
+                          title={`Previous page of ${g.name}`}
+                          onClick={() => void goToSourcePage(s, p.page - 1)}
+                        >
+                          Prev
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy || !m.hasNext}
+                          title={`Next page of ${g.name}`}
+                          onClick={() => void goToSourcePage(s, p.page + 1)}
+                        >
+                          Next
+                        </Button>
+                      </>
+                    );
+                  };
+                  return (
+                    <div class="group">
+                      <SectionHeader
+                        label={g.name}
+                        count={headerCount()}
+                        note={headerNote()}
+                        action={headerAction()}
+                        collapsed={collapsed().has(g.name)}
+                        onToggle={() => toggle(g.name)}
+                      />
+                      <Show when={!collapsed().has(g.name)}>
+                        <div class="list" role="list" aria-label={g.name}>
+                          <For each={g.items}>
+                            {(item) => (
+                              <ListRow
+                                icon={kindIcon(item.kind)}
+                                name={item.title}
+                                meta={item.description || item.publisher || undefined}
+                                title={item.description || item.publisher || item.title}
+                                state={
+                                  item.version
+                                    ? <span class="dimtxt">v{item.version}</span>
+                                    : item.installs
+                                      ? <span class="dimtxt">{formatInstallCount(item.installs)} installs</span>
+                                      : undefined
+                                }
+                                action={installingId() === item.id ? <StateWord tone="info">Adding…</StateWord> : undefined}
+                                menu={
+                                  <span class="lrow__btns">
+                                    <Show when={hasProject()}>
+                                      <Button
+                                        size="sm"
+                                        disabled={installingId() !== null}
+                                        title={`Import ${item.title} into ${config()?.project ?? 'the open project'}`}
+                                        onClick={() => void addToProject(item)}
+                                      >
+                                        Add to project
+                                      </Button>
+                                    </Show>
+                                    <OverflowMenu label={`More for ${item.title}`} items={rowMenu(item)} />
+                                  </span>
+                                }
+                              />
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  );
+                }}
               </For>
               <Show when={!hasProject() && !canCurate()}>
                 <p class="pane__foot dimtxt">Open a project to add items to it. Adding to the stack repo needs push or pull-request access.</p>
@@ -279,9 +438,18 @@ function SourcesDialog(props: { initial: MarketplaceSource[]; onClose: () => voi
   const [name, setName] = createSignal('');
   const [url, setUrl] = createSignal('');
   const [kind, setKind] = createSignal<MarketplaceSource['kind']>('claude-skills');
+  const [kindTouched, setKindTouched] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
   let nameRef: HTMLInputElement | undefined;
+
+  const onUrlInput = (nextUrl: string) => {
+    setUrl(nextUrl);
+    if (kindTouched()) return;
+    const trimmed = nextUrl.trim().toLowerCase();
+    if (isSkillsShUrl(trimmed)) setKind('skills.sh');
+    else if (trimmed.includes('registry.json') || trimmed.includes('/r/') || trimmed.endsWith('/r') || trimmed.includes('shadcn')) setKind('shadcn');
+  };
 
   const addOne = (ev?: SubmitEvent) => {
     ev?.preventDefault();
@@ -298,6 +466,7 @@ function SourcesDialog(props: { initial: MarketplaceSource[]; onClose: () => voi
     setList([...list(), { name: n, url: u, kind: kind(), enabled: true }]);
     setName('');
     setUrl('');
+    setKindTouched(false);
     setErr(null);
     nameRef?.focus();
   };
@@ -373,13 +542,28 @@ function SourcesDialog(props: { initial: MarketplaceSource[]; onClose: () => voi
         </Field>
         <Field label="Type" for="src-kind" hint={SOURCE_KINDS.find((k) => k.value === kind())?.hint}>
           <span class="repo-select">
-            <select id="src-kind" value={kind()} onChange={(ev) => setKind(ev.currentTarget.value as MarketplaceSource['kind'])}>
+            <select
+              id="src-kind"
+              value={kind()}
+              onChange={(ev) => {
+                setKindTouched(true);
+                setKind(ev.currentTarget.value as MarketplaceSource['kind']);
+              }}
+            >
               <For each={SOURCE_KINDS}>{(k) => <option value={k.value} selected={k.value === kind()}>{k.label}</option>}</For>
             </select>
           </span>
         </Field>
         <Field label="URL" for="src-url">
-          <input id="src-url" type="text" class="mono" value={url()} onInput={(ev) => setUrl(ev.currentTarget.value)} placeholder="https://github.com/org/skills" spellcheck={false} />
+          <input
+            id="src-url"
+            type="text"
+            class="mono"
+            value={url()}
+            onInput={(ev) => onUrlInput(ev.currentTarget.value)}
+            placeholder={SOURCE_KINDS.find((k) => k.value === kind())?.placeholder ?? 'https://github.com/org/skills'}
+            spellcheck={false}
+          />
         </Field>
         <div class="fields__actions">
           <Button type="submit" size="sm" disabled={!name().trim() || !url().trim()}>

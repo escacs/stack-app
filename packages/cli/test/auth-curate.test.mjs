@@ -447,6 +447,13 @@ describe('GitHub-native auth & repo curation', () => {
             text: async () => `---\nname: code-review\ndescription: Thorough PR review workflow\ntags: [code-review, skill, quality, pr]\n---\n\n# Code Review\n`,
           };
         }
+        if (u === 'https://raw.githubusercontent.com/vercel-labs/skills/main/skills/find-skills/SKILL.md') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => `---\nname: find-skills\ndescription: Discover and install skills from skills.sh\n---\n\n# Find Skills\n`,
+          };
+        }
         return { ok: false, status: 404, text: async () => 'Not found' };
       };
 
@@ -468,6 +475,16 @@ describe('GitHub-native auth & repo curation', () => {
       });
       assert.equal(curatedComp.id, 'component/data-table');
       assert.deepEqual(curatedComp.tags, ['table', 'react']);
+
+      // Real curate directly from a skills.sh URL (summary pulled from SKILL.md frontmatter)
+      const curatedSkillsSh = await repoCurate(stackDir, 'https://skills.sh/vercel-labs/skills/find-skills', {
+        env,
+        fetchImpl: mockFetch,
+      });
+      assert.equal(curatedSkillsSh.id, 'skill/find-skills');
+      assert.equal(curatedSkillsSh.summary, 'Discover and install skills from skills.sh');
+      assert.equal(curatedSkillsSh.upstream.marketplace, 'skills.sh');
+      assert.equal(curatedSkillsSh.upstream.source, 'skills.sh:vercel-labs/skills/find-skills');
       assert.equal(curatedComp.upstream.marketplace, 'ui-reg');
       assert.equal(curatedComp.upstream.curatedBy, 'curator');
       assert.ok(fs.existsSync(path.join(stackDir, 'components', 'data-table', 'DataTable.tsx')));

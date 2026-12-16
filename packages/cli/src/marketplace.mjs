@@ -13,12 +13,133 @@ import {
 } from './project.mjs';
 
 export const SAFE_ITEM_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GITHUB_OWNER_RE = /^[a-z0-9](?:[a-z0-9-]{0,38})$/i;
+const WELL_KNOWN_HOST_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+const SKILLS_SH_RESERVED_PATHS = new Set(['all-time', 'trending', 'hot', 'api', 'docs', 'site', 'p', 'audits']);
 
 export function validateItemName(name, label = 'item name') {
-  if (typeof name !== 'string' || !SAFE_ITEM_NAME_RE.test(name)) {
+  if (typeof name !== 'string' || !SAFE_ITEM_NAME_RE.test(name) || name === '.' || name === '..') {
     throw new Error(`Invalid ${label} "${name}": must match ${SAFE_ITEM_NAME_RE}`);
   }
   return name;
+}
+
+export function isSkillsShUrl(urlOrRepo) {
+  const s = String(urlOrRepo || '').trim();
+  if (!s) return false;
+  if (/^(?:www\.)?skills\.sh(?:\/|$)/i.test(s)) return true;
+  try {
+    const parsed = new URL(s);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'skills.sh' || host === 'www.skills.sh';
+  } catch {
+    return false;
+  }
+}
+
+export function parseSkillsShSourceUrl(urlOrRepo) {
+  const trimmed = String(urlOrRepo || '').trim();
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed || 'skills.sh'}`;
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    return { baseUrl: 'https://skills.sh', view: 'all-time' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const baseUrl = host === 'www.skills.sh' ? 'https://skills.sh' : parsed.origin;
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  if (pathname.startsWith('/api/')) {
+    return { baseUrl, view: 'all-time', explicitApiUrl: `${baseUrl}${pathname}${parsed.search}` };
+  }
+  const segments = pathname.split('/').filter(Boolean);
+  if (segments.length === 1) {
+    const seg = segments[0].toLowerCase();
+    if (seg === 'trending' || seg === 'hot' || seg === 'all-time') {
+      return { baseUrl, view: seg };
+    }
+    if (!SKILLS_SH_RESERVED_PATHS.has(seg) && GITHUB_OWNER_RE.test(segments[0])) {
+      return { baseUrl, view: 'all-time', owner: segments[0] };
+    }
+  }
+  return { baseUrl, view: 'all-time' };
+}
+
+export function skillsShCatalogUrl(urlOrRepo, page = 0) {
+  const info = parseSkillsShSourceUrl(urlOrRepo);
+  if (info.explicitApiUrl) return info.explicitApiUrl;
+  if (info.owner) {
+    const enc = encodeURIComponent(info.owner);
+    return `${info.baseUrl}/api/search?q=${enc}&owner=${enc}&limit=50`;
+  }
+  const safePage = Math.max(0, Math.floor(Number.isFinite(page) ? page : 0));
+  return `${info.baseUrl}/api/skills/${info.view}/${safePage}`;
+}
+
+export function skillsShSearchUrl(urlOrRepo, query, limit = 50) {
+  const q = String(query || '').trim();
+  if (q.length < 2) return null;
+  const info = parseSkillsShSourceUrl(urlOrRepo);
+  const ownerParam = info.owner ? `&owner=${encodeURIComponent(info.owner)}` : '';
+  return `${info.baseUrl}/api/search?q=${encodeURIComponent(q)}${ownerParam}&limit=${limit}`;
+}
+
+/**
+ * Parse a direct skills.sh web URL into its upstream target:
+ * - `https://skills.sh/<owner>/<repo>/<skill>` -> GitHub repo + skill
+ * - `https://skills.sh/site/<domain>/<skill>`  -> well-known HTTPS domain + skill
+ */
+export function parseSkillsShSkillUrl(rawUrl) {
+  const input = String(rawUrl || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'skills.sh' && host !== 'www.skills.sh') return null;
+  const rawPathMatch = input.match(/^https?:\/\/[^/?#]+([^?#]*)/i);
+  const rawPath = rawPathMatch ? rawPathMatch[1] : parsed.pathname;
+  const segments = rawPath.split('/').filter(Boolean).map((seg) => {
+    try {
+      return decodeURIComponent(seg);
+    } catch {
+      return seg;
+    }
+  });
+  if (segments.some((s) => s === '.' || s === '..')) {
+    throw new Error(`Invalid skill name in skills.sh URL "${input}"`);
+  }
+  if (segments.length === 3 && segments[0].toLowerCase() === 'site') {
+    const domain = segments[1].toLowerCase();
+    const skillName = segments[2];
+    if (!WELL_KNOWN_HOST_RE.test(domain)) {
+      throw new Error(`Invalid skills.sh site host "${segments[1]}"`);
+    }
+    return {
+      kind: 'well-known',
+      host: domain,
+      skillName: validateItemName(skillName, 'skill name'),
+      canonicalUrl: `https://skills.sh/site/${domain}/${skillName}`,
+    };
+  }
+  if (segments.length >= 3 && !SKILLS_SH_RESERVED_PATHS.has(segments[0].toLowerCase())) {
+    const [owner, repo] = segments;
+    const skillName = segments.slice(2).join('/');
+    if (!GITHUB_REPO_RE.test(`${owner}/${repo}`) || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+      throw new Error(`Invalid skills.sh repository "${owner}/${repo}"`);
+    }
+    return {
+      kind: 'github',
+      repo: `${owner}/${repo}`,
+      skillName: validateItemName(path.posix.basename(skillName), 'skill name'),
+      subpath: skillName,
+      canonicalUrl: `https://skills.sh/${owner}/${repo}/${skillName}`,
+    };
+  }
+  return null;
 }
 
 function sha256(buf) {
@@ -27,17 +148,21 @@ function sha256(buf) {
 
 export function inferMarketplaceType(urlOrRepo, explicitType) {
   if (explicitType) {
-    const valid = ['claude-skills', 'shadcn', 'github'];
-    if (!valid.includes(explicitType)) {
+    const normalized = explicitType === 'skills-sh' ? 'skills.sh' : explicitType;
+    const valid = ['claude-skills', 'shadcn', 'github', 'skills.sh'];
+    if (!valid.includes(normalized)) {
       throw new Error(`Invalid marketplace type "${explicitType}". Expected one of: ${valid.join(', ')}`);
     }
-    return explicitType;
+    return normalized;
   }
   const s = String(urlOrRepo || '').trim();
+  if (isSkillsShUrl(s)) {
+    return 'skills.sh';
+  }
   if (s.includes('registry.json') || s.includes('/r/') || s.endsWith('/r') || s.includes('shadcn')) {
     return 'shadcn';
   }
-  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s)) {
+  if (GITHUB_REPO_RE.test(s)) {
     return 'claude-skills';
   }
   if (s.startsWith('http://') || s.startsWith('https://')) {
@@ -59,13 +184,17 @@ export function marketplaceList(opts = {}) {
 
 export function marketplaceAdd(name, urlOrRepo, opts = {}) {
   if (!name || !urlOrRepo) {
-    throw new Error('Usage: stack marketplace add <name> <url-or-repo> [--type claude-skills|shadcn|github]');
+    throw new Error('Usage: stack marketplace add <name> <url-or-repo> [--type claude-skills|shadcn|github|skills.sh]');
   }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(String(urlOrRepo)) && !/^https?:\/\/github\.com\//i.test(String(urlOrRepo))) {
     assertSecureUrl(urlOrRepo);
   }
   const type = inferMarketplaceType(urlOrRepo, opts.type);
-  const entry = { name, source: urlOrRepo, type };
+  const normalizedSource =
+    type === 'skills.sh' && !/^https?:\/\//i.test(String(urlOrRepo).trim())
+      ? `https://${String(urlOrRepo).trim()}`
+      : urlOrRepo;
+  const entry = { name, source: normalizedSource, type };
   const next = updateConfig((cfg) => {
     const list = (cfg.marketplaces || []).filter((m) => m.name !== name);
     list.push(entry);
@@ -198,6 +327,73 @@ export function parseGitHubSkillsTree(treeItems, repo = '') {
   }
 
   out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}
+
+/**
+ * Parse Vercel `skills.sh` leaderboard or search JSON into normalized skill entries.
+ */
+export function parseSkillsShJson(json, baseUrl = 'https://skills.sh') {
+  const rawList = Array.isArray(json)
+    ? json
+    : json && typeof json === 'object'
+      ? (Array.isArray(json.skills) ? json.skills : (Array.isArray(json.data) ? json.data : []))
+      : [];
+  const origin = parseSkillsShSourceUrl(baseUrl).baseUrl;
+  const seen = new Set();
+  const out = [];
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+    let upstream = typeof entry.source === 'string' ? entry.source.trim() : '';
+    let skillId = typeof entry.skillId === 'string'
+      ? entry.skillId.trim()
+      : (typeof entry.slug === 'string' ? entry.slug.trim() : (typeof entry.name === 'string' ? entry.name.trim() : ''));
+    const rawId = typeof entry.id === 'string' ? entry.id.trim() : '';
+
+    if ((!upstream || !skillId) && rawId) {
+      const parts = rawId.split('/').filter(Boolean);
+      if (parts.length >= 3) {
+        upstream = upstream || `${parts[0]}/${parts[1]}`;
+        skillId = skillId || parts.slice(2).join('/');
+      } else if (parts.length === 2) {
+        upstream = upstream || parts[0];
+        skillId = skillId || parts[1];
+      }
+    }
+
+    if (!upstream || !skillId || !SAFE_ITEM_NAME_RE.test(skillId) || skillId === '.' || skillId === '..') {
+      continue;
+    }
+
+    const isGh = GITHUB_REPO_RE.test(upstream);
+    const isWellKnown = !isGh && WELL_KNOWN_HOST_RE.test(upstream);
+    if (!isGh && !isWellKnown) continue;
+
+    const cleanUpstream = isGh ? upstream : upstream.toLowerCase();
+    const installRef = `${cleanUpstream}/${skillId}`;
+    if (seen.has(installRef)) continue;
+    seen.add(installRef);
+
+    const installs = typeof entry.installs === 'number' && Number.isFinite(entry.installs) && entry.installs > 0
+      ? Math.floor(entry.installs)
+      : undefined;
+
+    out.push({
+      id: `skill/${skillId}`,
+      kind: 'skill',
+      name: skillId,
+      title: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : skillId,
+      summary: typeof entry.description === 'string' ? entry.description.trim() : '',
+      source: cleanUpstream,
+      installRef,
+      installs,
+      isOfficial: entry.isOfficial === true,
+      homepage: isGh ? `${origin}/${cleanUpstream}/${skillId}` : `${origin}/site/${cleanUpstream}/${skillId}`,
+      format: 'skills.sh',
+    });
+  }
+
   return out;
 }
 
@@ -464,6 +660,25 @@ export async function fetchMarketplaceCatalog(marketplace, opts = {}) {
   const source = String(marketplace.source || '').trim();
   const type = marketplace.type || inferMarketplaceType(source);
 
+  if (type === 'skills.sh') {
+    const query = String(opts.query || '').trim();
+    if (query.length >= 2) {
+      const searchUrl = skillsShSearchUrl(source, query, opts.limit || 50);
+      if (searchUrl) {
+        const searchJson = await fetchJsonSafe(searchUrl, net);
+        if (searchJson) {
+          return parseSkillsShJson(searchJson, source);
+        }
+      }
+    }
+    const catalogUrl = skillsShCatalogUrl(source, opts.page ?? 0);
+    const json = await fetchJsonSafe(catalogUrl, net);
+    if (!json) {
+      throw new Error(`Could not fetch skills.sh directory from ${catalogUrl}`);
+    }
+    return parseSkillsShJson(json, source);
+  }
+
   if (type === 'shadcn') {
     const cleanBase = source.replace(/\/+$/, '');
     const registryUrl = cleanBase.endsWith('.json') ? cleanBase : `${cleanBase}/registry.json`;
@@ -503,6 +718,7 @@ export async function fetchMarketplaceCatalog(marketplace, opts = {}) {
     if (Array.isArray(direct.plugins)) {
       return await expandClaudeMarketplaceItems(parseClaudeMarketplaceJson(direct, source), net);
     }
+    if (Array.isArray(direct.skills)) return parseSkillsShJson(direct, source);
     if (Array.isArray(direct.items)) return parseShadcnRegistryJson(direct, source);
   }
   throw new Error(`Unsupported marketplace source: ${source}`);
@@ -520,9 +736,17 @@ export async function marketplaceSearch(query, opts = {}) {
 
   for (const m of targets) {
     try {
-      const items = await fetchMarketplaceCatalog(m, opts);
+      const mType = m.type || inferMarketplaceType(m.source);
+      const isRemoteSkillsShSearch = mType === 'skills.sh' && q.length >= 2;
+      const items = await fetchMarketplaceCatalog(m, { ...opts, query: isRemoteSkillsShSearch ? query : undefined });
       for (const item of items) {
-        const hay = [item.id, item.name, item.summary, item.title || '', m.name].join(' ').toLowerCase();
+        if (isRemoteSkillsShSearch) {
+          results.push({ ...item, marketplace: m.name });
+          continue;
+        }
+        const hay = [item.id, item.name, item.summary, item.title || '', item.source || '', item.installRef || '', m.name]
+          .join(' ')
+          .toLowerCase();
         if (!q || hay.includes(q)) {
           results.push({ ...item, marketplace: m.name });
         }
@@ -573,7 +797,60 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       throw new Error(`Unknown marketplace "${mName}". Run \`stack marketplace list\` to see configured marketplaces.`);
     }
     marketplaceName = mName;
-    if (market.type === 'shadcn') {
+    if (market.type === 'skills.sh') {
+      const ref = itemName.trim();
+      let upstream = '';
+      let skillName = '';
+
+      const atMatch = ref.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([^/\s]+)$/);
+      if (atMatch) {
+        upstream = atMatch[1];
+        skillName = validateItemName(atMatch[2], 'skill name');
+      } else {
+        const parts = ref.split('/').filter(Boolean);
+        if (parts.length >= 3 && GITHUB_REPO_RE.test(`${parts[0]}/${parts[1]}`)) {
+          upstream = `${parts[0]}/${parts[1]}`;
+          skillName = validateItemName(parts[parts.length - 1], 'skill name');
+        } else if (parts.length === 2 && WELL_KNOWN_HOST_RE.test(parts[0])) {
+          upstream = parts[0].toLowerCase();
+          skillName = validateItemName(parts[1], 'skill name');
+        } else {
+          // Bare skill name: search skills.sh (or fall back to leaderboard) to locate the skill.
+          const candidates = ref.length >= 2
+            ? await fetchMarketplaceCatalog(market, { ...opts, query: ref, limit: 20 })
+            : await fetchMarketplaceCatalog(market, opts);
+          let found = candidates.find(
+            (i) => i.name === ref || i.id === ref || i.installRef === ref,
+          );
+          if (!found && ref.length >= 2) {
+            const leaderboard = await fetchMarketplaceCatalog(market, { ...opts, query: undefined });
+            found = leaderboard.find(
+              (i) => i.name === ref || i.id === ref || i.installRef === ref,
+            );
+          }
+          if (!found) {
+            throw new Error(`Item "${itemName}" not found in marketplace "${mName}"`);
+          }
+          upstream = found.source;
+          skillName = validateItemName(found.name, 'skill name');
+        }
+      }
+
+      const skillText = GITHUB_REPO_RE.test(upstream)
+        ? await fetchGitHubSkillMd(upstream, `skills/${skillName}`, net, { skillName })
+        : await fetchWellKnownSkillMd(upstream, skillName, net);
+      const fm = parseFrontmatter(skillText).data;
+      if (fm.name !== undefined && fm.name !== '') {
+        validateItemName(String(fm.name), 'SKILL.md frontmatter name');
+      }
+      resolvedKind = 'skill';
+      entryName = skillName;
+      entryId = `skill/${skillName}`;
+      entrySummary = String(fm.description || fm.summary || '').trim();
+      entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
+      provenanceSource = `marketplace:${mName}:${upstream}/${skillName}`;
+      filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
+    } else if (market.type === 'shadcn') {
       const base = market.source.replace(/\/+$/, '').replace(/\/registry\.json$/, '');
       const cleanItemName = validateItemName(itemName.replace(/\.json$/, ''), 'shadcn item name');
       const itemUrl = `${base}/${cleanItemName}.json`;
@@ -614,48 +891,88 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
     }
   } else if (source.startsWith('http://') || source.startsWith('https://')) {
-    // Case 2: Direct URL (either shadcn JSON or raw SKILL.md)
-    const text = await defaultFetchText(source, net);
-    if (source.endsWith('.json')) {
-      const parsed = parseShadcnItemJson(JSON.parse(text));
-      resolvedKind = 'component';
-      entryName = parsed.name;
-      entryId = `component/${parsed.name}`;
-      entrySummary = parsed.summary || '';
-      marketplaceName = 'shadcn';
-      provenanceSource = source;
-      filesToWrite = parsed.files.map((f) => ({
-        rel: f.path,
-        rawPath: f.rawPath,
-        rawTarget: f.rawTarget,
-        content: f.content,
-      }));
-      dependencies = parsed.dependencies;
-      registryDependencies = parsed.registryDependencies;
-    } else {
-      const fm = parseFrontmatter(text).data;
-      const urlPath = new URL(source).pathname;
-      const parentName = path.posix.basename(path.posix.dirname(urlPath));
-      const rawName = fm.name !== undefined && fm.name !== ''
-        ? String(fm.name)
-        : (parentName && parentName !== '/' ? parentName : 'imported-skill');
-      entryName = validateItemName(rawName, 'skill name');
+    assertSecureUrl(source);
+    const skillsShRef = parseSkillsShSkillUrl(source);
+    if (skillsShRef) {
+      entryName = skillsShRef.skillName;
+      const skillText = skillsShRef.kind === 'github'
+        ? await fetchGitHubSkillMd(skillsShRef.repo, `skills/${skillsShRef.subpath || entryName}`, net, { skillName: entryName })
+        : await fetchWellKnownSkillMd(skillsShRef.host, entryName, net);
+      const fm = parseFrontmatter(skillText).data;
+      if (fm.name !== undefined && fm.name !== '') {
+        validateItemName(String(fm.name), 'SKILL.md frontmatter name');
+      }
       resolvedKind = 'skill';
       entryId = `skill/${entryName}`;
       entrySummary = String(fm.description || fm.summary || '').trim();
       entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
-      marketplaceName = 'url';
-      provenanceSource = source;
-      filesToWrite = [{ rel: 'SKILL.md', content: text }];
+      marketplaceName = 'skills.sh';
+      provenanceSource = skillsShRef.kind === 'github'
+        ? `skills.sh:${skillsShRef.repo}/${entryName}`
+        : `skills.sh:site/${skillsShRef.host}/${entryName}`;
+      filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
+    } else {
+      // Case 2: Direct URL (either shadcn JSON or raw SKILL.md)
+      let text;
+      try {
+        text = await defaultFetchText(source, net);
+      } catch (err) {
+        const wkMatch = source.match(/^(https:\/\/[^/]+)\/\.well-known\/skills\/([^/]+)\/SKILL\.md$/i);
+        if (wkMatch) {
+          text = await defaultFetchText(`${wkMatch[1]}/.well-known/agent-skills/${wkMatch[2]}/SKILL.md`, net);
+        } else {
+          throw err;
+        }
+      }
+      if (source.endsWith('.json')) {
+        const parsed = parseShadcnItemJson(JSON.parse(text));
+        resolvedKind = 'component';
+        entryName = parsed.name;
+        entryId = `component/${parsed.name}`;
+        entrySummary = parsed.summary || '';
+        marketplaceName = 'shadcn';
+        provenanceSource = source;
+        filesToWrite = parsed.files.map((f) => ({
+          rel: f.path,
+          rawPath: f.rawPath,
+          rawTarget: f.rawTarget,
+          content: f.content,
+        }));
+        dependencies = parsed.dependencies;
+        registryDependencies = parsed.registryDependencies;
+      } else {
+        const fm = parseFrontmatter(text).data;
+        const urlPath = new URL(source).pathname;
+        const parentName = path.posix.basename(path.posix.dirname(urlPath));
+        const rawName = fm.name !== undefined && fm.name !== ''
+          ? String(fm.name)
+          : (parentName && parentName !== '/' ? parentName : 'imported-skill');
+        entryName = validateItemName(rawName, 'skill name');
+        resolvedKind = 'skill';
+        entryId = `skill/${entryName}`;
+        entrySummary = String(fm.description || fm.summary || '').trim();
+        entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
+        marketplaceName = 'url';
+        provenanceSource = source;
+        filesToWrite = [{ rel: 'SKILL.md', content: text }];
+      }
     }
   } else {
-    // Case 3: GitHub `owner/repo/skill` or `owner/repo`
-    const parts = source.split('/').filter(Boolean);
-    if (parts.length < 2) {
-      throw new Error(`Unsupported marketplace install source: ${source}`);
+    // Case 3: GitHub `owner/repo@skill` (skills.sh CLI syntax) or `owner/repo/skill`
+    const atSkillMatch = source.match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([^/\s]+)$/);
+    let repo;
+    let skillName;
+    if (atSkillMatch) {
+      repo = atSkillMatch[1];
+      skillName = atSkillMatch[2];
+    } else {
+      const parts = source.split('/').filter(Boolean);
+      if (parts.length < 2) {
+        throw new Error(`Unsupported marketplace install source: ${source}`);
+      }
+      repo = `${parts[0]}/${parts[1]}`;
+      skillName = parts.length >= 3 ? parts.slice(2).join('/') : null;
     }
-    const repo = `${parts[0]}/${parts[1]}`;
-    const skillName = parts.length >= 3 ? parts.slice(2).join('/') : null;
     if (!skillName) {
       throw new Error(`Specify a skill name, e.g. \`${repo}/<skill-name>\` or add it via \`stack marketplace add\`.`);
     }
@@ -666,11 +983,10 @@ export async function fetchMarketplaceItem(source, opts = {}) {
       validateItemName(String(fm.name), 'SKILL.md frontmatter name');
     }
     resolvedKind = 'skill';
-    entryName = entryName;
     entryId = `skill/${entryName}`;
     entrySummary = String(fm.description || fm.summary || '').trim();
     entryTags = Array.isArray(fm.tags) ? fm.tags.map(String) : [];
-    marketplaceName = 'github';
+    marketplaceName = atSkillMatch ? 'skills.sh' : 'github';
     provenanceSource = `github:${repo}/${skillName}`;
     filesToWrite = [{ rel: 'SKILL.md', content: skillText }];
   }
@@ -790,19 +1106,52 @@ export async function marketplaceInstall(source, opts = {}) {
   };
 }
 
+async function fetchWellKnownSkillMd(host, skillName, net) {
+  const cleanHost = String(host || '').trim().toLowerCase();
+  if (!WELL_KNOWN_HOST_RE.test(cleanHost)) {
+    throw new Error(`Invalid well-known skill host "${host}"`);
+  }
+  const cleanSkill = validateItemName(skillName, 'skill name');
+  for (const prefix of ['.well-known/skills', '.well-known/agent-skills']) {
+    const url = `https://${cleanHost}/${prefix}/${cleanSkill}/SKILL.md`;
+    try {
+      return await defaultFetchText(url, net);
+    } catch (err) {
+      if (err && err.insecureUrl) throw err;
+    }
+  }
+  throw new Error(`Could not fetch well-known SKILL.md for "${cleanSkill}" from ${cleanHost}`);
+}
+
+const MAX_FRONTMATTER_PROBES = 25;
+
 async function fetchGitHubSkillMd(repo, repoPath, net, opts = {}) {
   const cleanRel = String(repoPath || '').replace(/^\/+|\/+$/g, '');
   const skillName = opts.skillName || '';
+  const targetName = skillName || (cleanRel && !cleanRel.endsWith('SKILL.md') ? path.posix.basename(cleanRel) : '');
   const candidates = [];
   if (!cleanRel) {
     candidates.push('SKILL.md');
-    if (skillName) candidates.push(`skills/${skillName}/SKILL.md`);
+    if (skillName) {
+      candidates.push(`skills/${skillName}/SKILL.md`);
+      candidates.push(`${skillName}/SKILL.md`);
+      candidates.push(`.agents/skills/${skillName}/SKILL.md`);
+      candidates.push(`.claude/skills/${skillName}/SKILL.md`);
+    }
   } else if (cleanRel.endsWith('SKILL.md')) {
     candidates.push(cleanRel);
   } else {
     candidates.push(`${cleanRel}/SKILL.md`);
-    if (skillName) candidates.push(`${cleanRel}/skills/${skillName}/SKILL.md`);
-    candidates.push(`skills/${path.posix.basename(cleanRel)}/SKILL.md`);
+    if (skillName) {
+      candidates.push(`${cleanRel}/skills/${skillName}/SKILL.md`);
+      candidates.push(`skills/${skillName}/SKILL.md`);
+      candidates.push(`${skillName}/SKILL.md`);
+      candidates.push(`.agents/skills/${skillName}/SKILL.md`);
+      candidates.push(`.claude/skills/${skillName}/SKILL.md`);
+    }
+    const base = path.posix.basename(cleanRel);
+    candidates.push(`skills/${base}/SKILL.md`);
+    candidates.push(`${base}/SKILL.md`);
   }
   const uniqueCandidates = Array.from(new Set(candidates));
 
@@ -811,10 +1160,70 @@ async function fetchGitHubSkillMd(repo, repoPath, net, opts = {}) {
       const url = `https://raw.githubusercontent.com/${repo}/${branch}/${rel}`;
       try {
         return await defaultFetchText(url, net);
-      } catch {
+      } catch (err) {
+        if (err && err.insecureUrl) throw err;
         // try next
       }
     }
   }
+
+  // Fallback for nested skill directories (e.g. skills/<category>/<name>/SKILL.md)
+  // or frontmatter-aliased folders (e.g. skills/react-best-practices/SKILL.md with
+  // frontmatter `name: vercel-react-best-practices`): inspect the repo tree.
+  if (targetName) {
+    const targetLower = targetName.toLowerCase();
+    for (const branch of ['main', 'master']) {
+      const treeUrl = `https://api.github.com/repos/${repo}/git/trees/${branch}?recursive=1`;
+      const treeJson = await fetchJsonSafe(treeUrl, net);
+      if (!treeJson || !Array.isArray(treeJson.tree)) continue;
+
+      const skillPaths = treeJson.tree
+        .filter((node) => node && typeof node.path === 'string' && /(?:^|\/)SKILL\.md$/i.test(node.path))
+        .map((node) => node.path);
+
+      // 1. Exact directory match (e.g. skills/productivity/grill-me/SKILL.md).
+      const dirMatches = skillPaths
+        .filter((p) => path.posix.basename(path.posix.dirname(p)).toLowerCase() === targetLower)
+        .sort((a, b) => {
+          const aSkills = a.startsWith('skills/') ? 0 : 1;
+          const bSkills = b.startsWith('skills/') ? 0 : 1;
+          return aSkills - bSkills || a.split('/').length - b.split('/').length || a.localeCompare(b);
+        });
+      for (const p of dirMatches) {
+        try {
+          return await defaultFetchText(`https://raw.githubusercontent.com/${repo}/${branch}/${p}`, net);
+        } catch (err) {
+          if (err && err.insecureUrl) throw err;
+        }
+      }
+
+      // 2. Frontmatter `name` match, prioritizing folders whose name overlaps targetName.
+      const remaining = skillPaths
+        .filter((p) => !dirMatches.includes(p))
+        .sort((a, b) => {
+          const score = (p) => {
+            const dir = path.posix.basename(path.posix.dirname(p)).toLowerCase();
+            if (dir && dir !== '.' && (targetLower.includes(dir) || dir.includes(targetLower))) return 0;
+            if (p.startsWith('skills/')) return 1;
+            return 2;
+          };
+          return score(a) - score(b) || a.split('/').length - b.split('/').length || a.localeCompare(b);
+        })
+        .slice(0, MAX_FRONTMATTER_PROBES);
+
+      for (const p of remaining) {
+        try {
+          const text = await defaultFetchText(`https://raw.githubusercontent.com/${repo}/${branch}/${p}`, net);
+          const fm = parseFrontmatter(text).data;
+          if (typeof fm.name === 'string' && fm.name.trim().toLowerCase() === targetLower) {
+            return text;
+          }
+        } catch (err) {
+          if (err && err.insecureUrl) throw err;
+        }
+      }
+    }
+  }
+
   throw new Error(`Could not fetch SKILL.md from ${repo} (${cleanRel || 'root'})`);
 }

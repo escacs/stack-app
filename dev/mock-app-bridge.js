@@ -1844,7 +1844,47 @@
       return { ok: true, entryId: `${kind}/${name}`, remotePath, filesTransferred: files, message: `Pushed ${files} files to ${target.label || target.host}:${remotePath}` };
     },
     marketplace_fetch: async ({ url }) => {
-      if (String(url || '').includes('registry.json')) {
+      const u = String(url || '');
+      if (u.includes('skills.sh/api/search')) {
+        let q = '';
+        try {
+          q = new URL(u).searchParams.get('q') || '';
+        } catch {
+          q = '';
+        }
+        const catalog = [
+          { id: 'vercel-labs/skills/find-skills', source: 'vercel-labs/skills', skillId: 'find-skills', name: 'find-skills', installs: 4832737, isOfficial: true },
+          { id: 'vercel-labs/agent-skills/vercel-react-best-practices', source: 'vercel-labs/agent-skills', skillId: 'vercel-react-best-practices', name: 'vercel-react-best-practices', installs: 992610, isOfficial: true },
+          { id: 'vercel-labs/agent-browser/agent-browser', source: 'vercel-labs/agent-browser', skillId: 'agent-browser', name: 'agent-browser', installs: 2080104, isOfficial: true },
+          { id: 'uizze.sh/ui-taste', source: 'uizze.sh', skillId: 'ui-taste', name: 'ui-taste', installs: 1171003 },
+        ];
+        const needle = q.trim().toLowerCase();
+        const skills = needle
+          ? catalog.filter((s) => `${s.id} ${s.name} ${s.source}`.toLowerCase().includes(needle))
+          : catalog;
+        return JSON.stringify({ query: q, searchType: 'fuzzy', skills, count: skills.length });
+      }
+      if (u.includes('skills.sh/api/skills/')) {
+        const pageMatch = u.match(/\/api\/skills\/[^/]+\/(\d+)/);
+        const page = pageMatch ? Number(pageMatch[1]) : 0;
+        const page0 = [
+          { source: 'vercel-labs/skills', skillId: 'find-skills', name: 'find-skills', installs: 4832737, isOfficial: true },
+          { source: 'vercel-labs/agent-browser', skillId: 'agent-browser', name: 'agent-browser', installs: 2080104, isOfficial: true },
+          { source: 'vercel-labs/agent-skills', skillId: 'vercel-react-best-practices', name: 'vercel-react-best-practices', installs: 992610, isOfficial: true },
+          { source: 'uizze.sh', skillId: 'ui-taste', name: 'ui-taste', installs: 1171003 },
+        ];
+        const page1 = [
+          { source: 'mattpocock/skills', skillId: 'grill-me', name: 'grill-me', installs: 420000 },
+          { source: 'flowkit-labs/skills', skillId: 'reddit-automation', name: 'reddit-automation', installs: 310000 },
+        ];
+        return JSON.stringify({
+          skills: page === 0 ? page0 : page === 1 ? page1 : [],
+          total: 6,
+          hasMore: page === 0,
+          page,
+        });
+      }
+      if (u.includes('registry.json')) {
         return JSON.stringify({
           name: 'shadcn/ui',
           homepage: 'https://ui.shadcn.com',
@@ -1854,7 +1894,7 @@
           ],
         });
       }
-      if (String(url || '').includes('.claude-plugin/marketplace.json')) {
+      if (u.includes('.claude-plugin/marketplace.json')) {
         return JSON.stringify({
           plugins: [
             { name: 'document-skills', description: 'Document authoring tools', skills: ['./skills/pdf', './skills/docx'], category: 'docs' },
@@ -1863,27 +1903,31 @@
       }
       return JSON.stringify([{ name: 'webapp-testing', type: 'dir', path: 'skills/webapp-testing' }]);
     },
-    marketplace_install: async ({ source, to, dryRun }) => ({
-      stdout: JSON.stringify(
-        {
-          command: 'marketplace',
-          action: 'install',
-          dryRun: Boolean(dryRun),
-          id: `skill/${String(source || 'item').split('/').pop()}`,
-          kind: String(source || '').endsWith('.json') ? 'component' : 'skill',
-          name: String(source || 'item').split('/').pop(),
-          path: to || `.agents/skills/${String(source || 'item').split('/').pop()}`,
-          source: String(source || ''),
-          files: ['SKILL.md'],
-          gitignore: 'unchanged',
-        },
-        null,
-        2,
-      ),
-      stderr: '',
-      code: 0,
-      truncated: false,
-    }),
+    marketplace_install: async ({ source, to, dryRun }) => {
+      const clean = String(source || 'item').replace(/\/SKILL\.md$/i, '');
+      const itemName = clean.split('/').pop() || 'item';
+      return {
+        stdout: JSON.stringify(
+          {
+            command: 'marketplace',
+            action: 'install',
+            dryRun: Boolean(dryRun),
+            id: `skill/${itemName}`,
+            kind: clean.endsWith('.json') ? 'component' : 'skill',
+            name: itemName,
+            path: to || `.agents/skills/${itemName}`,
+            source: String(source || ''),
+            files: ['SKILL.md'],
+            gitignore: 'unchanged',
+          },
+          null,
+          2,
+        ),
+        stderr: '',
+        code: 0,
+        truncated: false,
+      };
+    },
     auth_status: async () => structuredClone(authState),
     repo_manage_admins: async () => {
       if (!authState.canManageSettings) throw 'Forbidden: admin or maintainer role required';

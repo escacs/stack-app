@@ -141,7 +141,7 @@ const COMMAND_HELP = {
   sync: 'Usage: stack sync [--restore] [--dry-run] [--project <dir>] [--json]',
   auth: 'Usage: stack auth status [--stack <dir>] [--json]',
   repo: 'Usage: stack repo <init <dir> | connect <target> [--dir <path>] | pull | info | curate <source> [--kind <k>] [--name <slug>] [--summary <text>] [--tags a,b] [--dry-run] | update-entry <id> [--summary <text>] [--tags a,b] [--status active|experimental|deprecated] | remove-entry <id> | publish [--message <msg>] [--body <text>] [--branch <name>] [--pr] [--draft]> [--json]',
-  marketplace: 'Usage: stack marketplace <list | add <name> <url|repo> [--type claude-skills|shadcn|github] | remove <name> | search <query> | install <source> [--to <dir>] [--dry-run]> [--json]',
+  marketplace: 'Usage: stack marketplace <list | add <name> <url|repo> [--type claude-skills|shadcn|github|skills.sh] | remove <name> | search <query> | install <source> [--to <dir>] [--dry-run]> [--json]',
   t3: 'Usage: stack t3 <status | register [--title <t>] | inject <id> [--thread <id>|--new] [--prompt <text>] [--worktree <ref>] [--branch <name>] [--provider <p>] [--model <m>] [--inline|--workspace] | sync-worktrees> [--project <dir>] [--json]',
   skill: 'Usage: stack skill <install [--all] [--harness <name>] [--force] [--quiet] | status | uninstall [--harness <name>]> [--json]',
 };
@@ -188,7 +188,7 @@ function formatRootHelp(ui) {
     ui.section('Marketplaces'),
     ui.table([
       [ui.c.cyan('marketplace list'), 'List configured external marketplaces'],
-      [ui.c.cyan('marketplace add <n> <src>'), 'Add a Claude Skills, shadcn, or GitHub source'],
+      [ui.c.cyan('marketplace add <n> <src>'), 'Add a Claude Skills, skills.sh, shadcn, or GitHub source'],
       [ui.c.cyan('marketplace remove <name>'), 'Remove a configured marketplace'],
       [ui.c.cyan('marketplace search <q>'), 'Search configured marketplaces'],
       [ui.c.cyan('marketplace install <src>'), 'Install a skill or component from a marketplace'],
@@ -717,8 +717,10 @@ export function formatHuman(rawResult, ui = createUi()) {
         } else {
           const rows = result.results.map((r) => [
             ui.badge(r.marketplace, 'cyan'),
-            ui.c.bold(r.id),
-            r.summary || '',
+            ui.c.bold(r.format === 'skills.sh' && r.installRef ? r.installRef : r.id),
+            r.summary || (r.format === 'skills.sh' && r.source
+              ? `${r.source}${r.installs ? ` (${r.installs.toLocaleString()} installs)` : ''}`
+              : ''),
           ]);
           lines.push(ui.table(rows, ['MARKETPLACE', 'ENTRY', 'SUMMARY']));
         }

@@ -1,6 +1,6 @@
 ---
 name: stack
-description: Use the `stack` CLI (`@escacs/stack-cli`) whenever the user mentions "stack", `stack.toml`, reusable skills, components, styles, presets, external marketplaces (Claude Skills, shadcn/ui registries, GitHub skill repos), or T3 Code worktree syncing and thread injection. Always prefer `--json` for structured machine-readable output.
+description: Use the `stack` CLI (`@escacs/stack-cli`) whenever the user mentions "stack", `stack.toml`, reusable skills, components, styles, presets, external marketplaces (skills.sh by Vercel, Claude Skills, shadcn/ui registries, GitHub skill repos), or T3 Code worktree syncing and thread injection. Always prefer `--json` for structured machine-readable output.
 ---
 
 # `stack` CLI Reference
@@ -62,14 +62,15 @@ stack auth status [--stack <dir>] --json
 - Reports `defaultBranch`, `defaultBranchProtected`, `requiresPullRequest`, `requiredApprovals`, `canPushDirect`, `canOpenPr`, `canMerge`, `canManageSettings`, and `recommendedWorkflow` (`direct-push` | `pull-request` | `fork-pr` | `read-only`).
 - Pass `--stack <dir>` on any command to target a specific stack checkout without changing global config, or run `stack repo connect <dir>` after `stack repo init <dir>` to make it active.
 
-### External Marketplaces (Claude Skills, shadcn/ui, GitHub)
+### External Marketplaces (skills.sh, Claude Skills, shadcn/ui, GitHub)
 ```bash
 stack marketplace list --json
-stack marketplace add <name> <url-or-repo> [--type claude-skills|shadcn|github] --json
+stack marketplace add <name> <url-or-repo> [--type skills.sh|claude-skills|shadcn|github] --json
 stack marketplace remove <name> --json
 stack marketplace search "<query>" --json
 stack marketplace install <source> [--to <dir>] [--dry-run] [--project <dir>] --json
 ```
+- `skills.sh` sources (`https://skills.sh`, `/trending`, `/hot`, `/<owner>`) search the live `skills.sh` directory and install GitHub (`https://skills.sh/<owner>/<repo>/<skill>`, `<owner>/<repo>@<skill>`, `<owner>/<repo>/<skill>`) or well-known (`https://skills.sh/site/<domain>/<skill>`) skills.
 - Skills install to `.agents/skills/<name>` (with `.claude/skills/<name>` symlink).
 - Components install to `src/components/<name>` (or `--to <dir>`).
 - Provenance is recorded in `stack.toml`.

@@ -326,20 +326,28 @@
       const remotePath = `${String(target.projectPath).replace(/\/+$/, "")}/${dest}`;
       return { ok: true, entryId, remotePath, filesTransferred: 1, message: `Pushed 1 file to ${target.label || target.host}:${remotePath}` };
     },
-    marketplace_fetch: async () => JSON.stringify({ items: [] }),
-    marketplace_install: async ({ source, to, dryRun } = {}) =>
-      json({
+    marketplace_fetch: async ({ url } = {}) => {
+      if (String(url || "").includes("skills.sh/api/")) {
+        return JSON.stringify({ skills: [] });
+      }
+      return JSON.stringify({ items: [] });
+    },
+    marketplace_install: async ({ source, to, dryRun } = {}) => {
+      const clean = String(source || "item").replace(/\/SKILL\.md$/i, "");
+      const itemName = clean.split("/").pop() || "item";
+      return json({
         command: "marketplace",
         action: "install",
         dryRun: Boolean(dryRun),
-        id: `skill/${String(source || "item").split("/").pop()}`,
+        id: `skill/${itemName}`,
         kind: "skill",
-        name: String(source || "item").split("/").pop(),
-        path: to || ".agents/skills/item",
+        name: itemName,
+        path: to || `.agents/skills/${itemName}`,
         source: String(source || ""),
         files: ["SKILL.md"],
         gitignore: "unchanged",
-      }),
+      });
+    },
     auth_status: async () => structuredClone(authState),
     repo_manage_admins: async () => {
       if (!authState.canManageSettings) throw "Forbidden: admin or maintainer role required";

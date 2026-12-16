@@ -6,15 +6,24 @@ import {
   DEFAULT_MARKETPLACES,
   effectiveMarketplaces,
   fetchMarketplaceSource,
+  fetchMarketplaceSourcePage,
   filterMarketplaceItems,
+  formatInstallCount,
+  groupBySource,
+  isSkillsShUrl,
   marketplaceInstallCommand,
   marketplaceInstallSource,
+  marketplacePageMeta,
   parseClaudeMarketplaceJson,
   parseGitHubRepo,
   parseGitHubSkillsList,
   parseShadcnRegistryJson,
+  parseSkillsShJson,
+  parseSkillsShSourceUrl,
+  searchSkillsShSource,
+  skillsShCatalogUrl,
+  skillsShSearchUrl,
 } from './marketplace';
-import { groupBySource } from './marketplace';
 
 const claudeSrc: MarketplaceSource = {
   name: 'Anthropic Skills',
@@ -30,11 +39,19 @@ const shadcnSrc: MarketplaceSource = {
   enabled: true,
 };
 
+const skillsShSrc: MarketplaceSource = {
+  name: 'skills.sh',
+  url: 'https://skills.sh',
+  kind: 'skills.sh',
+  enabled: true,
+};
+
 describe('effectiveMarketplaces and parseGitHubRepo', () => {
   it('returns curated defaults when none are configured', () => {
     const list = effectiveMarketplaces(undefined);
     expect(list.length).toBe(DEFAULT_MARKETPLACES.length);
     expect(list.some((m) => m.url.includes('anthropics/skills'))).toBe(true);
+    expect(list.some((m) => m.kind === 'skills.sh' && m.url === 'https://skills.sh')).toBe(true);
     expect(list.some((m) => m.kind === 'shadcn')).toBe(true);
   });
 
@@ -210,5 +227,199 @@ describe('groupBySource', () => {
       ['B', ['a', 'd']],
       ['Z', ['b']],
     ]);
+  });
+});
+
+describe('skills.sh compatibility', () => {
+  beforeEach(() => clearMarketplaceCache());
+
+  it('detects and resolves skills.sh URLs for views, owners, and search', () => {
+    expect(isSkillsShUrl('https://skills.sh')).toBe(true);
+    expect(isSkillsShUrl('https://www.skills.sh/trending')).toBe(true);
+    expect(isSkillsShUrl('skills.sh/hot')).toBe(true);
+    expect(isSkillsShUrl('https://github.com/vercel-labs/skills')).toBe(false);
+
+    expect(parseSkillsShSourceUrl('https://skills.sh')).toEqual({ baseUrl: 'https://skills.sh', view: 'all-time' });
+    expect(parseSkillsShSourceUrl('https://www.skills.sh/trending')).toEqual({ baseUrl: 'https://skills.sh', view: 'trending' });
+    expect(parseSkillsShSourceUrl('https://skills.sh/hot')).toEqual({ baseUrl: 'https://skills.sh', view: 'hot' });
+    expect(parseSkillsShSourceUrl('https://skills.sh/vercel-labs')).toEqual({
+      baseUrl: 'https://skills.sh',
+      view: 'all-time',
+      owner: 'vercel-labs',
+    });
+
+    expect(skillsShCatalogUrl('https://skills.sh')).toBe('https://skills.sh/api/skills/all-time/0');
+    expect(skillsShCatalogUrl('https://skills.sh', 2)).toBe('https://skills.sh/api/skills/all-time/2');
+    expect(skillsShCatalogUrl('https://skills.sh/trending')).toBe('https://skills.sh/api/skills/trending/0');
+    expect(skillsShCatalogUrl('https://skills.sh/trending', 1)).toBe('https://skills.sh/api/skills/trending/1');
+    expect(skillsShCatalogUrl('https://skills.sh/vercel-labs')).toBe(
+      'https://skills.sh/api/search?q=vercel-labs&owner=vercel-labs&limit=50',
+    );
+    expect(skillsShCatalogUrl('https://skills.sh/api/skills/all-time/1')).toBe(
+      'https://skills.sh/api/skills/all-time/1',
+    );
+
+    expect(skillsShSearchUrl('https://skills.sh', 'a')).toBeNull();
+    expect(skillsShSearchUrl('https://skills.sh', 'react native', 25)).toBe(
+      'https://skills.sh/api/search?q=react%20native&limit=25',
+    );
+    expect(skillsShSearchUrl('https://skills.sh/vercel-labs', 'react')).toBe(
+      'https://skills.sh/api/search?q=react&owner=vercel-labs&limit=50',
+    );
+  });
+
+  it('formats install counts compactly', () => {
+    expect(formatInstallCount(4_832_737)).toBe('4.8M');
+    expect(formatInstallCount(1_000_000)).toBe('1M');
+    expect(formatInstallCount(252_389)).toBe('252k');
+    expect(formatInstallCount(12_400)).toBe('12.4k');
+    expect(formatInstallCount(940)).toBe('940');
+  });
+
+  it('parses GitHub and well-known skills.sh payloads without ID collisions', () => {
+    const raw = {
+      skills: [
+        { source: 'vercel-labs/skills', skillId: 'find-skills', name: 'find-skills', installs: 4_832_737, isOfficial: true },
+        { source: 'anthropics/skills', skillId: 'pdf', name: 'pdf', installs: 252_389 },
+        { source: 'openai/skills', skillId: 'pdf', name: 'pdf', installs: 14_459 },
+        { source: 'uizze.sh', skillId: 'ui-taste', name: 'ui-taste', installs: 1_171_003 },
+        { source: 'bad/repo', skillId: '../escape', name: 'escape' },
+        { source: 'not a host', skillId: 'bad', name: 'bad' },
+      ],
+    };
+    const items = parseSkillsShJson(raw, skillsShSrc);
+    expect(items).toHaveLength(4);
+    expect(items[0]).toMatchObject({
+      id: 'skills.sh::skill::vercel-labs/skills/find-skills',
+      name: 'find-skills',
+      title: 'find-skills',
+      kind: 'skill',
+      description: '',
+      publisher: 'vercel-labs/skills',
+      installRef: 'vercel-labs/skills/find-skills',
+      installs: 4_832_737,
+      tags: ['official'],
+      homepage: 'https://skills.sh/vercel-labs/skills/find-skills',
+    });
+    expect(items[1].id).not.toBe(items[2].id);
+    expect(items[3]).toMatchObject({
+      id: 'skills.sh::skill::uizze.sh/ui-taste',
+      publisher: 'uizze.sh',
+      installRef: 'uizze.sh/ui-taste',
+      homepage: 'https://skills.sh/site/uizze.sh/ui-taste',
+    });
+
+    expect(marketplaceInstallSource(items[0])).toBe('vercel-labs/skills/find-skills');
+    expect(marketplaceInstallCommand(items[0])).toBe('stack marketplace install vercel-labs/skills/find-skills');
+    expect(marketplaceInstallSource(items[3])).toBe('https://uizze.sh/.well-known/skills/ui-taste/SKILL.md');
+    expect(marketplaceInstallCommand(items[3])).toBe(
+      'stack marketplace install https://uizze.sh/.well-known/skills/ui-taste/SKILL.md',
+    );
+    expect(filterMarketplaceItems(items, 'uizze.sh')).toHaveLength(1);
+    expect(filterMarketplaceItems(items, 'vercel-labs')).toHaveLength(1);
+  });
+
+  it('fetches skills.sh leaderboard and live search results with caching', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === 'https://skills.sh/api/skills/all-time/0') {
+        return new Response(
+          JSON.stringify({
+            skills: [{ source: 'vercel-labs/skills', skillId: 'find-skills', name: 'find-skills', installs: 5000 }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://skills.sh/api/search?q=react&limit=50') {
+        return new Response(
+          JSON.stringify({
+            skills: [
+              {
+                id: 'vercel-labs/agent-skills/vercel-react-best-practices',
+                source: 'vercel-labs/agent-skills',
+                skillId: 'vercel-react-best-practices',
+                name: 'vercel-react-best-practices',
+                installs: 992_610,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const listed = await fetchMarketplaceSource(skillsShSrc, { fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(listed).toHaveLength(1);
+    expect(listed[0].name).toBe('find-skills');
+
+    const hits1 = await searchSkillsShSource(skillsShSrc, 'react', { fetchImpl: fetchMock as unknown as typeof fetch });
+    const hits2 = await searchSkillsShSource(skillsShSrc, 'react', { fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(hits1).toHaveLength(1);
+    expect(hits2).toHaveLength(1);
+    expect(hits1[0].name).toBe('vercel-react-best-practices');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    expect(await searchSkillsShSource(skillsShSrc, 'r', { fetchImpl: fetchMock as unknown as typeof fetch })).toEqual([]);
+  });
+
+  it('paginates skills.sh leaderboards across multiple pages with per-page caching', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === 'https://skills.sh/api/skills/all-time/0') {
+        return new Response(
+          JSON.stringify({
+            skills: [
+              { source: 'vercel-labs/skills', skillId: 'find-skills', name: 'find-skills', installs: 4_800_000 },
+              { source: 'vercel-labs/agent-browser', skillId: 'agent-browser', name: 'agent-browser', installs: 2_000_000 },
+            ],
+            total: 5,
+            hasMore: true,
+            page: 0,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://skills.sh/api/skills/all-time/1') {
+        return new Response(
+          JSON.stringify({
+            skills: [
+              { source: 'mattpocock/skills', skillId: 'grill-me', name: 'grill-me', installs: 420_000 },
+              { source: 'flowkit-labs/skills', skillId: 'reddit-automation', name: 'reddit-automation', installs: 310_000 },
+            ],
+            total: 5,
+            hasMore: true,
+            page: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://skills.sh/api/skills/all-time/2') {
+        return new Response(
+          JSON.stringify({
+            skills: [{ source: 'uizze.sh', skillId: 'ui-taste', name: 'ui-taste', installs: 120_000 }],
+            total: 5,
+            hasMore: false,
+            page: 2,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const p0 = await fetchMarketplaceSourcePage(skillsShSrc, { page: 0, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(p0.items.map((i) => i.name)).toEqual(['find-skills', 'agent-browser']);
+    expect(marketplacePageMeta(p0)).toEqual({ pageNumber: 1, totalPages: 3, hasPrev: false, hasNext: true });
+
+    const p1 = await fetchMarketplaceSourcePage(skillsShSrc, { page: 1, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(p1.items.map((i) => i.name)).toEqual(['grill-me', 'reddit-automation']);
+    expect(marketplacePageMeta(p1)).toEqual({ pageNumber: 2, totalPages: 3, hasPrev: true, hasNext: true });
+
+    const p2 = await fetchMarketplaceSourcePage(skillsShSrc, { page: 2, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(p2.items.map((i) => i.name)).toEqual(['ui-taste']);
+    expect(marketplacePageMeta(p2)).toEqual({ pageNumber: 3, totalPages: 3, hasPrev: true, hasNext: false });
+
+    // Navigating back to page 0 hits the in-memory page cache
+    await fetchMarketplaceSourcePage(skillsShSrc, { page: 0, fetchImpl: fetchMock as unknown as typeof fetch });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
