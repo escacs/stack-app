@@ -6,7 +6,9 @@
 //! `node <stack>/tools/stack/cli.mjs`, read-only `git`/`gh` probes, the `t3`
 //! CLI (see `t3`), fixed `gh`/`git` clone commands and a local `git init` +
 //! initial commit during provisioning (see `provision`), and
-//! `@escacs/stack-cli` for stack curation and `repo_publish` (see `auth`).
+//! `@escacs/stack-cli` for stack curation and `repo_publish` (see `auth`),
+//! and `git` branch reads plus a non-forcing `git switch` in the stack
+//! checkout, with hooks and fsmonitor disabled (see `branches`).
 //! Release builds resolve that CLI only from `stack-cli` on PATH or
 //! `npx @escacs/stack-cli@0`, never from a script found near the CWD.
 //! Remote projects (see `remote`) run `ssh` with a fixed argv and
@@ -19,6 +21,7 @@
 //! auth.
 
 pub mod auth;
+pub mod branches;
 mod commands;
 mod config;
 pub mod marketplace;
@@ -195,6 +198,7 @@ pub fn run() {
             config::get_config,
             config::save_config,
             config::add_recent_project,
+            config::remove_recent_project,
             project::validate_project,
             project::project_folders,
             project::read_project_file,
@@ -225,6 +229,9 @@ pub fn run() {
             commands::repo_sync_status,
             commands::repo_publish,
             commands::repo_diff,
+            commands::repo_branches,
+            commands::repo_switch_branch,
+            commands::project_branches,
             commands::remote_list_t3_environments,
             commands::remote_list_ssh_hosts,
             commands::remote_test,

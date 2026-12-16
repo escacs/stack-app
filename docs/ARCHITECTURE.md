@@ -48,6 +48,8 @@ Enforced in `src-tauri/src/`:
 - Never run project code. Never `git commit` or `git push` in a project.
 - Never store or log credentials. GitHub auth stays with `gh`; SSH auth stays with the user's agent.
 - Remote pushes (`src-tauri/src/remote.rs`) never build a local shell string, validate hosts and paths, and quote every value that reaches the remote shell.
+- Branch commands (`src-tauri/src/branches.rs`) run `git` with an explicit argv and with hooks and fsmonitor disabled. `repo_switch_branch` switches only the stack checkout, validates the name with `git check-ref-format --branch` and never forces. `project_branches` only reads.
+- `ssh`, `t3`, `git` and `tailscale` resolve from absolute `PATH` entries, then from fixed bin folders a GUI launch misses (`~/.local/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`).
 
 Capabilities (`src-tauri/capabilities/default.json`) grant `core:default`, window drag, minimize, toggle-maximize and close, `dialog:allow-open`, `updater:default` and `process:allow-restart`. App commands need no capability entry; each plugin call needs its permission.
 

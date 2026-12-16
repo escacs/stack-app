@@ -115,6 +115,13 @@ export const saveConfig = (config: AppConfig): Promise<null> =>
 export const addRecentProject = (path: string): Promise<AppConfig> =>
   invoke('add_recent_project', { path });
 
+/**
+ * Unlist a project: drop it from recents (and forget it as the remembered
+ * selection). Only the app config changes; nothing on disk is touched.
+ */
+export const removeRecentProject = (path: string): Promise<AppConfig> =>
+  invoke('remove_recent_project', { path });
+
 export const validateProject = (path: string): Promise<ProjectReport> =>
   invoke('validate_project', { path });
 
@@ -308,10 +315,30 @@ export type T3LinkedEnv = {
   access: string | null;
 };
 
+/** A machine found locally that could become a remote host. */
+export type DiscoveredHost = {
+  /** ssh alias or Tailscale machine name. */
+  name: string;
+  /** Value for RemoteTarget.host: the ssh alias, or the MagicDNS name / Tailscale IP. */
+  host: string;
+  source: 'ssh-config' | 'tailscale';
+  /** HostName from ~/.ssh/config (ssh-config only). */
+  hostName?: string;
+  user?: string;
+  port?: number;
+  /** Peer OS as Tailscale reports it (tailscale only). */
+  os?: string;
+  /** Always true for listed Tailscale peers; absent for ssh-config hosts (not probed). */
+  online?: boolean;
+};
+
 export type T3EnvironmentsReport = {
   t3Available: boolean;
+  /** Linked environments merged across T3CODE_HOME and every ~/.t3 / ~/.t3-* home. */
   environments: T3LinkedEnv[];
   error: string | null;
+  /** ~/.ssh/config aliases, then online Tailscale peers no alias already reaches. */
+  discoveredHosts: DiscoveredHost[];
 };
 
 export type RemoteTestReport = {
@@ -346,7 +373,7 @@ export type RemotePushResult = {
   message: string;
 };
 
-/** Linked T3 Connect environments; never rejects for a missing t3 (t3Available: false). */
+/** Linked T3 Connect environments plus discovered hosts; never rejects for a missing t3 (t3Available: false). */
 export const remoteListT3Environments = (): Promise<T3EnvironmentsReport> =>
   invoke('remote_list_t3_environments');
 
@@ -563,6 +590,74 @@ export function repoPublish(opts: {
     ...(opts.draft !== undefined ? { draft: opts.draft } : {}),
   });
 }
+
+/** A git branch. Remote-only branches use the name without the remote. */
+export type RepoBranch = {
+  name: string;
+  isCurrent: boolean;
+  /** Exists only on a remote; switching creates a local tracking branch. */
+  isRemote: boolean;
+  /** `origin/main` style upstream (the remote ref itself when isRemote). */
+  upstream?: string;
+  /** Worktree that has this branch checked out. */
+  worktreePath?: string;
+};
+
+export type RepoBranchesReport = {
+  /** Checked-out branch; null on a detached HEAD. */
+  current: string | null;
+  /** Local branches by name, then remote-only branches. */
+  branches: RepoBranch[];
+  /** Uncommitted changes (untracked files count). */
+  dirty: boolean;
+};
+
+export type RepoSwitchReport = {
+  branch: string;
+  previous: string | null;
+  /** A local branch was created (create, or tracking a remote-only branch). */
+  created: boolean;
+  tracking: string | null;
+  /** One line for a toast. */
+  message: string;
+};
+
+/** Branches and worktrees of a project; works without T3 Code. */
+export type ProjectBranchesReport = {
+  /** False outside a git repository (lists are then empty). */
+  isGit: boolean;
+  mainRoot: string;
+  current: string | null;
+  branches: RepoBranch[];
+  worktrees: WorktreeInfo[];
+  dirty: boolean;
+};
+
+/** Branches of the stack checkout (read-only git). */
+export function repoBranches(stackDir?: string | null): Promise<RepoBranchesReport> {
+  return invoke('repo_branches', { ...(stackDir ? { stackDir } : {}) });
+}
+
+/**
+ * Switch the stack checkout to a branch: an existing local one, a remote-only
+ * one (tracked), or a new one from HEAD with `create`. Never forces: rejects
+ * with one sentence when local changes would be overwritten.
+ */
+export function repoSwitchBranch(opts: {
+  stackDir?: string | null;
+  branch: string;
+  create?: boolean;
+}): Promise<RepoSwitchReport> {
+  return invoke('repo_switch_branch', {
+    ...(opts.stackDir ? { stackDir: opts.stackDir } : {}),
+    branch: opts.branch,
+    ...(opts.create ? { create: true } : {}),
+  });
+}
+
+/** Branches and worktrees of a project folder (read-only; no T3 Code needed). */
+export const projectBranches = (projectDir: string): Promise<ProjectBranchesReport> =>
+  invoke('project_branches', { projectDir });
 
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.

@@ -53,7 +53,7 @@ export function RemoteHosts() {
     try {
       setEnvs(await remoteListT3Environments());
     } catch (err) {
-      setEnvs({ t3Available: false, environments: [], error: errText(err) });
+      setEnvs({ t3Available: false, environments: [], error: errText(err), discoveredHosts: [] });
     } finally {
       setEnvBusy(false);
     }

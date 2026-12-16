@@ -93,8 +93,8 @@
     { id: 'libraries/solid-js', usage: 'package', status: 'stable', summary: 'Pinned SolidJS reference for app renderers.', tags: ['framework', 'frontend'], targets: ['solid'] },
     { id: 'assets/escacs-mark', usage: 'copy', status: 'stable', summary: 'The Escacs knight logo mark as SVG.', tags: ['brand', 'svg'] },
     { id: 'templates/agents-md', usage: 'copy', status: 'stable', summary: 'AGENTS.md scaffold for a new project.', tags: ['agents', 'docs'], payload: 'files' },
-    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.', tags: ['persona', 'client'] },
-    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.', tags: ['persona', 'engineering'] },
+    { id: 'workers/mel', usage: 'reference', status: 'experimental', summary: 'How to work with Mel: semi-technical client who judges visible results.', tags: ['persona', 'client'], github: ['9kdr'] },
+    { id: 'workers/yuno', usage: 'reference', status: 'experimental', summary: 'How to work with Yuno: technical owner who expects autonomous agent work.', tags: ['persona', 'engineering'], github: ['skyyuno'] },
     // Not in the stack's HEAD commit: unimportable, carries the
     // not-committed marker everywhere it is listed.
     { id: 'skills/draft-entry', usage: 'link', status: 'experimental', summary: 'An entry drafted in the worktree but not committed yet.', tags: ['agents', 'draft'], committed: false },
@@ -152,6 +152,8 @@
     };
     if (e.requires) m.requires = e.requires;
     if (e.payload) m.payload = e.payload;
+    // Workers link GitHub logins (workers/<name>/stack.json "github").
+    if (e.github) m.github = [...e.github];
     return m;
   };
 
@@ -219,6 +221,7 @@
       ...(e.requires ? { requires: e.requires } : {}),
       ...(e.payload ? { payload: e.payload } : {}),
       ...(e.library ? { library: e.library } : {}),
+      ...(e.github ? { github: [...e.github] } : {}),
       committed: e.committed !== false,
       files: files.length,
       bytes: files.reduce((n, p) => n + 100 + p.length, 0),
@@ -857,6 +860,15 @@
     { environmentId: 'env-prod-vps', name: 'prod-vps', url: 'https://prod-vps.example.net:3773', reachable: true, access: 'full' },
   ];
   const MOCK_SSH_HOSTS = ['devbox', 'prod-vps'];
+  // What remote_list_t3_environments discovers on this machine: ssh config
+  // aliases (with HostName/User/Port), then online Tailscale peers no alias
+  // already reaches.
+  const MOCK_DISCOVERED_HOSTS = [
+    { name: 'devbox', host: 'devbox', source: 'ssh-config', hostName: '10.0.0.5', user: 'dev', port: 2222 },
+    { name: 'prod-vps', host: 'prod-vps', source: 'ssh-config', hostName: 'prod-vps.example.net', user: 'deploy' },
+    { name: 'gpu-box', host: 'gpu-box.tail0.ts.net', source: 'tailscale', os: 'linux', online: true },
+    { name: 'mac-studio', host: 'mac-studio.tail0.ts.net', source: 'tailscale', os: 'macOS', online: true },
+  ];
   const remoteImports = new Map();
   const remoteKey = (t) => `${t?.host ?? ''}:${t?.projectPath ?? ''}`;
   const mockRemoteCheck = (t) => {
@@ -918,6 +930,23 @@
   // files whose current text differs and repo_diff returns real hunks.
   const repoBaseline = new Map();
   let repoBranch = 'main';
+  // Stack checkout branches: local ones (repoBranch among them) and
+  // remote-only ones repo_switch_branch can track.
+  const repoLocalBranches = new Set(['main', 'stack/mel/tidy-workers']);
+  const repoRemoteOnly = ['stack/yuno/agent-chain-v2'];
+  const mockRepoBranches = () => ({
+    current: repoBranch,
+    branches: [
+      ...[...new Set([...repoLocalBranches, repoBranch])].sort().map((name) => ({
+        name,
+        isCurrent: name === repoBranch,
+        isRemote: false,
+        ...(name === 'main' ? { upstream: 'origin/main' } : {}),
+      })),
+      ...[...repoRemoteOnly].sort().map((name) => ({ name, isCurrent: false, isRemote: true, upstream: `origin/${name}` })),
+    ],
+    dirty: repoChangedFiles().length > 0,
+  });
   let nextPrNumber = 42;
   const mockOpenPrs = [];
 
@@ -1562,6 +1591,13 @@
       persistConfig();
       return structuredClone(fx.config);
     },
+    // Unlist: recents and the remembered selection only; nothing on disk.
+    remove_recent_project: async ({ path }) => {
+      fx.config.recentProjects = fx.config.recentProjects.filter((p) => p !== path);
+      if (fx.config.project === path) fx.config.project = null;
+      persistConfig();
+      return structuredClone(fx.config);
+    },
     validate_project: async ({ path }) => fx.report(path),
     project_folders: async () => ({ folders: [...(fx.folders ?? [])] }),
     // Review-changes: the installed copy of one project file. Fixtures name the
@@ -1759,7 +1795,7 @@
     t3_open_app: async () => null,
     remote_list_t3_environments: async () => {
       await sleep(250);
-      return { t3Available: true, environments: structuredClone(MOCK_T3_ENVS), error: null };
+      return { t3Available: true, environments: structuredClone(MOCK_T3_ENVS), error: null, discoveredHosts: structuredClone(MOCK_DISCOVERED_HOSTS) };
     },
     remote_list_ssh_hosts: async () => [...MOCK_SSH_HOSTS],
     remote_test: async ({ target }) => {
@@ -1922,6 +1958,69 @@
         .filter((p) => repoBaseline.has(p) && repoBaseline.get(p) !== repoFileText(p))
         .map((p) => unifiedDiff(p, repoBaseline.get(p), repoFileText(p)))
         .join('');
+    },
+    repo_branches: async () => mockRepoBranches(),
+    repo_switch_branch: async ({ branch, create } = {}) => {
+      const name = String(branch ?? '').trim();
+      if (!name) throw 'Branch name cannot be empty.';
+      if (name.startsWith('-')) throw "Branch name cannot start with '-'.";
+      if (/[\u0000-\u001f\u007f]/.test(name)) throw 'Branch name cannot contain control characters.';
+      if (name.includes('@{') || name === 'HEAD' || name === '@') throw `'${name}' is not a branch name.`;
+      if (!/^[A-Za-z0-9._/+-]+$/.test(name) || name.includes('..') || name.endsWith('/') || name.endsWith('.lock') || name.includes('//')) {
+        throw `'${name}' is not a valid branch name.`;
+      }
+      const previous = repoBranch;
+      if (name === previous && !create) return { branch: name, previous, created: false, tracking: null, message: `Already on '${name}'.` };
+      // Any uncommitted stack change "conflicts": the mock has no per-branch trees.
+      const dirty = repoChangedFiles();
+      let created = false;
+      let tracking = null;
+      if (create) {
+        if (repoLocalBranches.has(name)) throw `A branch named '${name}' already exists. Switch to it instead.`;
+        created = true;
+      } else if (!repoLocalBranches.has(name)) {
+        const i = repoRemoteOnly.indexOf(name);
+        if (i < 0) throw `There is no branch named '${name}'. Create it instead.`;
+        tracking = `origin/${name}`;
+        created = true;
+      }
+      if (!create && dirty.length) {
+        throw `Your uncommitted changes (${dirty.slice(0, 5).join(', ')}) would be overwritten by '${name}'. Publish or discard them first, then switch again.`;
+      }
+      if (tracking) repoRemoteOnly.splice(repoRemoteOnly.indexOf(name), 1);
+      repoLocalBranches.add(name);
+      repoBranch = name;
+      const message = tracking ? `Switched to '${name}', tracking ${tracking}.` : created ? `Created and switched to '${name}'.` : `Switched to '${name}'.`;
+      return { branch: name, previous, created, tracking, message };
+    },
+    project_branches: async ({ projectDir } = {}) => {
+      const mainRoot = '/home/dev/projects/folio';
+      const cur = projectDir || mainRoot;
+      const worktrees = t3Mode && fx.t3Worktrees
+        ? fx.t3Worktrees.map((w) => ({ ...w, isCurrent: w.path === cur }))
+        : t3Mode
+          ? [
+              { path: mainRoot, branch: 'main', detached: false, isMain: true, isT3: false, hasLock: !!fx.lock.length, isCurrent: cur === mainRoot },
+              { path: '/home/dev/.t3/worktrees/folio/feat-ui', branch: 't3/feat-ui', detached: false, isMain: false, isT3: true, hasLock: true, isCurrent: cur === '/home/dev/.t3/worktrees/folio/feat-ui' },
+              { path: '/home/dev/.t3/worktrees/folio/spike', branch: 't3/spike', detached: false, isMain: false, isT3: true, hasLock: false, isCurrent: cur === '/home/dev/.t3/worktrees/folio/spike' },
+            ]
+          : [{ path: cur, branch: 'main', detached: false, isMain: true, isT3: false, hasLock: !!fx.lock.length, isCurrent: true }];
+      const current = worktrees.find((w) => w.isCurrent)?.branch ?? 'main';
+      const local = [...new Set(['main', 'feature/onboarding', ...worktrees.map((w) => w.branch).filter(Boolean)])].sort();
+      const branches = [
+        ...local.map((name) => {
+          const wt = worktrees.find((w) => w.branch === name);
+          return {
+            name,
+            isCurrent: name === current,
+            isRemote: false,
+            ...(name === 'main' ? { upstream: 'origin/main' } : {}),
+            ...(wt ? { worktreePath: wt.path } : {}),
+          };
+        }),
+        { name: 'fix/footer-gap', isCurrent: false, isRemote: true, upstream: 'origin/fix/footer-gap' },
+      ];
+      return { isGit: true, mainRoot, current, branches, worktrees, dirty: false };
     },
     repo_sync_status: async () => {
       const changedFiles = repoChangedFiles();

@@ -11,6 +11,7 @@
 use tauri::AppHandle;
 
 use crate::auth::{AuthReport, RepoSyncStatus};
+use crate::branches::{ProjectBranchesReport, RepoBranchesReport, RepoSwitchReport};
 use crate::config::RemoteTarget;
 use crate::provision::ProvisionReport;
 use crate::remote::{RemotePushResult, RemoteStatusReport, RemoteTestReport, T3EnvironmentsReport};
@@ -210,6 +211,31 @@ pub async fn repo_publish(
 #[tauri::command]
 pub async fn repo_diff(stack_dir: Option<String>, path: Option<String>) -> Result<String, String> {
     blocking(move || crate::auth::repo_diff(stack_dir, path)).await?
+}
+
+/// Invoke as `{ stackDir? }`.
+#[tauri::command]
+pub async fn repo_branches(stack_dir: Option<String>) -> Result<RepoBranchesReport, String> {
+    blocking(move || crate::branches::repo_branches(stack_dir)).await?
+}
+
+/// Invoke as `{ stackDir?, branch, create? }`.
+#[tauri::command]
+pub async fn repo_switch_branch(
+    stack_dir: Option<String>,
+    branch: String,
+    create: Option<bool>,
+) -> Result<RepoSwitchReport, String> {
+    blocking(move || {
+        crate::branches::repo_switch_branch(stack_dir, branch, create.unwrap_or(false))
+    })
+    .await?
+}
+
+/// Invoke as `{ projectDir }`.
+#[tauri::command]
+pub async fn project_branches(project_dir: String) -> Result<ProjectBranchesReport, String> {
+    blocking(move || crate::branches::project_branches(project_dir)).await?
 }
 
 #[tauri::command]

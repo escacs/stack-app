@@ -186,9 +186,24 @@
   const json = (v) => ({ stdout: JSON.stringify(v, null, 2), stderr: "", code: 0, truncated: false });
   const err = (stderr) => ({ stdout: "", stderr, code: 1, truncated: false });
 
+  // The two workers, with their linked GitHub logins (stack.json "github").
+  const WORKERS = [
+    { name: "mel", summary: "How to work with Mel: semi-technical client who judges visible results.", tags: ["persona", "client"], github: ["9kdr"] },
+    { name: "yuno", summary: "How to work with Yuno: technical owner who expects autonomous agent work.", tags: ["persona", "engineering"], github: ["skyyuno"] },
+  ];
+  const workerEntry = (w) => ({
+    id: `workers/${w.name}`, kind: "worker", name: w.name, summary: w.summary, status: "experimental",
+    origin: "custom", usage: "reference", doc: `workers/${w.name}/README.md`, tags: [...w.tags], targets: ["any"],
+    github: [...w.github], committed: true, files: 2, bytes: 640, preview: null,
+  });
+
   const stackRouter = ({ subcommand: sub, args = [] }) => {
     if (!fx.node.ok) return err("node 22+ is required (fixture: no-node scenario)");
     const positional = args.filter((a) => a !== "--json" && a !== "--");
+    if (sub === "list" && positional[0] === "worker" && scenario !== "empty") {
+      const entries = WORKERS.map(workerEntry);
+      return json({ command: "list", kind: "worker", count: entries.length, entries, uncommitted: [] });
+    }
     if (sub === "list" || sub === "search") {
       return json({ command: sub, kind: null, count: 0, entries: [], uncommitted: [] });
     }
@@ -224,6 +239,11 @@
     },
     add_recent_project: async ({ path }) => {
       fx.config.recentProjects = [path, ...fx.config.recentProjects.filter((p) => p !== path)].slice(0, 10);
+      return structuredClone(fx.config);
+    },
+    remove_recent_project: async ({ path }) => {
+      fx.config.recentProjects = fx.config.recentProjects.filter((p) => p !== path);
+      if (fx.config.project === path) fx.config.project = null;
       return structuredClone(fx.config);
     },
     validate_project: async ({ path }) => fx.report(path),
@@ -278,6 +298,11 @@
         { environmentId: "env-prod-vps", name: "prod-vps", url: "https://prod-vps.example.net:3773", reachable: true, access: "full" },
       ],
       error: null,
+      discoveredHosts: [
+        { name: "devbox", host: "devbox", source: "ssh-config", hostName: "10.0.0.5", user: "dev", port: 2222 },
+        { name: "prod-vps", host: "prod-vps", source: "ssh-config", hostName: "prod-vps.example.net" },
+        { name: "gpu-box", host: "gpu-box.tail0.ts.net", source: "tailscale", os: "linux", online: true },
+      ],
     }),
     remote_list_ssh_hosts: async () => ["devbox", "prod-vps"],
     remote_test: async ({ target }) => {
@@ -366,6 +391,30 @@
       openPrs: [],
     }),
     repo_diff: async () => "",
+    repo_branches: async () => ({
+      current: "main",
+      branches: [
+        { name: "main", isCurrent: true, isRemote: false, upstream: "origin/main" },
+        { name: "stack/yuno/agent-chain-v2", isCurrent: false, isRemote: true, upstream: "origin/stack/yuno/agent-chain-v2" },
+      ],
+      dirty: false,
+    }),
+    repo_switch_branch: async ({ branch, create } = {}) => {
+      const name = String(branch ?? "").trim();
+      if (!name || name.startsWith("-")) throw "Branch name cannot start with '-'.";
+      return { branch: name, previous: "main", created: !!create, tracking: null, message: create ? `Created and switched to '${name}'.` : `Switched to '${name}'.` };
+    },
+    project_branches: async ({ projectDir } = {}) => {
+      const root = projectDir || "/home/dev/projects/folio";
+      return {
+        isGit: true,
+        mainRoot: root,
+        current: "main",
+        branches: [{ name: "main", isCurrent: true, isRemote: false, upstream: "origin/main", worktreePath: root }],
+        worktrees: [{ path: root, branch: "main", detached: false, isMain: true, isT3: false, hasLock: !!fx.lock.length, isCurrent: true }],
+        dirty: false,
+      };
+    },
     repo_publish: async ({ message, branch } = {}) => {
       if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({

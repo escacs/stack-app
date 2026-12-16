@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::paths::canonical_dir;
-use crate::stack::{find_binary_in, is_ref, run_with_timeout_hint, run_with_timeout_input, unpoison_env};
+use crate::stack::{is_ref, run_with_timeout_hint, run_with_timeout_input, unpoison_env};
 
 const T3_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const T3_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -129,10 +129,10 @@ fn validate_cli_value(s: &str, label: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// `PATH`, then the standard bin folders a GUI launch misses (`~/.local/bin`
+/// is where the T3 installer puts `t3`). See `remote::resolve_bin`.
 fn resolve_bin(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    find_binary_in(name, &path, &appdir)
+    crate::remote::resolve_bin(name)
 }
 
 fn is_t3_worktree_path_with(path: &str, t3code_home: Option<&str>) -> bool {
@@ -275,7 +275,7 @@ pub fn build_worktrees(raw: &str, current_canon: &Path, check_fs: bool) -> (Stri
     (main_root, worktrees)
 }
 
-fn discover_worktrees(current_canon: &Path) -> (String, Vec<WorktreeInfo>) {
+pub(crate) fn discover_worktrees(current_canon: &Path) -> (String, Vec<WorktreeInfo>) {
     let fallback = (
         current_canon.display().to_string(),
         vec![WorktreeInfo {

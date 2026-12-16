@@ -196,6 +196,33 @@ pub fn add_recent_project(app: AppHandle, path: String) -> Result<AppConfig, Str
     Ok(config)
 }
 
+/// Drop `path` from the recent-projects list; a remembered selection of the
+/// same path is cleared too, so the next launch does not reopen it. Touches
+/// only the config: the project folder on disk stays as it is. Returns
+/// whether anything changed.
+fn unlist_recent(config: &mut AppConfig, path: &str) -> bool {
+    let before = config.recent_projects.len();
+    config.recent_projects.retain(|p| p != path);
+    let was_selected = config.project.as_deref() == Some(path);
+    if was_selected {
+        config.project = None;
+    }
+    was_selected || config.recent_projects.len() != before
+}
+
+/// Remove `path` from the recent-projects list (the "unlist" action). Never
+/// deletes or moves anything on disk.
+#[tauri::command(async)]
+pub fn remove_recent_project(app: AppHandle, path: String) -> Result<AppConfig, String> {
+    let _guard = lock_config()?;
+    let config_path = config_path(&app)?;
+    let mut config = load_config_from(&config_path)?;
+    if unlist_recent(&mut config, &path) {
+        write_config_to(&config_path, &config)?;
+    }
+    Ok(config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,6 +329,45 @@ mod tests {
         assert!(!raw.contains("environmentId"), "None is skipped: {raw}");
         let back_remotes = load_config_from(&path).unwrap();
         assert_eq!(back_remotes.remotes, with_remotes.remotes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unlisting_a_project_only_edits_the_config() {
+        let dir = tmpdir("unlist");
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("stack.toml"), "").unwrap();
+        let p = project.display().to_string();
+        let path = dir.join("config.json");
+        let saved = AppConfig {
+            recent_projects: vec!["/tmp/a".to_string(), p.clone(), "/tmp/b".to_string()],
+            project: Some(p.clone()),
+            worker: Some("mel".to_string()),
+            ..AppConfig::default()
+        };
+        write_config_to(&path, &saved).unwrap();
+        let mut config = load_config_from(&path).unwrap();
+        assert!(unlist_recent(&mut config, &p));
+        write_config_to(&path, &config).unwrap();
+        let back = load_config_from(&path).unwrap();
+        assert_eq!(back.recent_projects, vec!["/tmp/a".to_string(), "/tmp/b".to_string()]);
+        assert_eq!(back.project, None, "the unlisted selection is forgotten");
+        assert_eq!(back.worker.as_deref(), Some("mel"), "other keys stay");
+        // The folder itself is untouched.
+        assert!(project.join("stack.toml").is_file());
+        // Unlisting something not listed changes nothing.
+        let mut again = back.clone();
+        assert!(!unlist_recent(&mut again, "/tmp/nope"));
+        assert_eq!(again.recent_projects, back.recent_projects);
+        // Another selected project stays selected.
+        let mut other = AppConfig {
+            recent_projects: vec!["/tmp/a".to_string()],
+            project: Some("/tmp/b".to_string()),
+            ..AppConfig::default()
+        };
+        assert!(unlist_recent(&mut other, "/tmp/a"));
+        assert_eq!(other.project.as_deref(), Some("/tmp/b"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

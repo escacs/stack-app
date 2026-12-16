@@ -2,8 +2,10 @@
 //! SSH, and list T3 Connect linked environments.
 //!
 //! Security contract:
-//! - Never builds a local shell string. `ssh`, `t3` are resolved from
-//!   absolute `PATH` entries only and run with an explicit argv.
+//! - Never builds a local shell string. `ssh`, `t3` and `tailscale` are
+//!   resolved from absolute `PATH` entries, then from a fixed list of
+//!   standard bin folders (see [`fallback_bin_dirs`]) that GUI launches
+//!   leave off `PATH`, and run with an explicit argv.
 //! - The one string that does reach a shell is the remote command, and every
 //!   user value in it goes through [`sh_quote`] after validation. Hosts are
 //!   checked by [`validate_ssh_host`] (no leading `-`, whitespace, shell
@@ -37,6 +39,7 @@ use crate::stack::{
 const SSH_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SSH_WRITE_TIMEOUT: Duration = Duration::from_secs(45);
 const T3_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Caps on one pushed entry: keeps a mistaken push (a huge asset folder)
 /// from streaming for minutes.
 const MAX_PUSH_FILES: usize = 2000;
@@ -61,12 +64,42 @@ pub struct T3LinkedEnv {
     pub access: Option<String>,
 }
 
+/// A machine found on this computer that could become a remote host: a
+/// concrete `Host` alias in `~/.ssh/config`, or an online Tailscale peer.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredHost {
+    /// Display name: the ssh alias, or the Tailscale machine name.
+    pub name: String,
+    /// What to save as `RemoteTarget.host`: the ssh alias (so its config
+    /// applies), or the peer's MagicDNS name / Tailscale IP.
+    pub host: String,
+    /// `"ssh-config"` or `"tailscale"`.
+    pub source: String,
+    /// `HostName` from ssh config (ssh-config only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// Peer OS as Tailscale reports it (`linux`, `macOS`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// Tailscale online flag (ssh-config hosts are not probed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct T3EnvironmentsReport {
     pub t3_available: bool,
     pub environments: Vec<T3LinkedEnv>,
     pub error: Option<String>,
+    /// SSH config hosts and online Tailscale peers, so the UI can offer
+    /// one-click hosts even when T3 Connect has nothing linked.
+    pub discovered_hosts: Vec<DiscoveredHost>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -280,10 +313,41 @@ const T3_NEEDS_SSH: &str = "This T3 Connect environment has no SSH host yet. T3 
 // Binaries and ssh
 // ---------------------------------------------------------------------------
 
-fn resolve_bin(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+/// Standard bin folders a GUI launch (AppImage, deb, dmg) leaves off `PATH`:
+/// per-user installers (`~/.local/bin`, `~/.bun/bin`) and Homebrew /
+/// system folders. Absolute paths only.
+pub fn fallback_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(h) = home.filter(|h| h.is_absolute()) {
+        dirs.push(h.join(".local").join("bin"));
+        dirs.push(h.join(".bun").join("bin"));
+    }
+    #[cfg(unix)]
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs
+}
+
+/// `name` on `PATH`, else in [`fallback_bin_dirs`]. Pure of the process env.
+pub fn resolve_bin_in(
+    name: &str,
+    path_var: Option<&std::ffi::OsStr>,
+    appdir: &std::ffi::OsStr,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(found) = path_var.and_then(|p| find_binary_in(name, p, appdir)) {
+        return Some(found);
+    }
+    let extra = std::env::join_paths(fallback_bin_dirs(home)).ok()?;
+    find_binary_in(name, &extra, appdir)
+}
+
+/// Shared with `t3` and `branches`, which need the same GUI-launch lookup.
+pub(crate) fn resolve_bin(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH");
     let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    find_binary_in(name, &path, &appdir)
+    resolve_bin_in(name, path.as_deref(), &appdir, home_dir().as_deref())
 }
 
 /// The fixed ssh argv for `host`, ending with the one remote command word.
@@ -451,6 +515,201 @@ pub fn parse_ssh_config_hosts(text: &str) -> Vec<String> {
         }
     }
     hosts
+}
+
+/// One concrete `Host` alias with the first `HostName`, `User` and `Port`
+/// that apply to it (ssh keeps the first value it sees).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SshConfigHost {
+    pub alias: String,
+    pub host_name: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+}
+
+/// [`parse_ssh_config_hosts`] plus each alias's `HostName`/`User`/`Port`
+/// from its own `Host` block. `Match` blocks end a `Host` block; wildcard
+/// blocks are not merged in.
+pub fn parse_ssh_config_entries(text: &str) -> Vec<SshConfigHost> {
+    let mut out: Vec<SshConfigHost> = Vec::new();
+    // Indices into `out` the current block applies to.
+    let mut current: Vec<usize> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, rest) = match line.find(|c: char| c.is_whitespace() || c == '=') {
+            Some(i) => (&line[..i], &line[i..]),
+            None => continue,
+        };
+        let value = rest.trim_start().trim_start_matches('=').trim();
+        let value = value.split('#').next().unwrap_or("").trim();
+        if key.eq_ignore_ascii_case("host") {
+            current.clear();
+            for alias in parse_ssh_config_hosts(&format!("Host {value}")) {
+                let idx = match out.iter().position(|h| h.alias == alias) {
+                    Some(i) => i,
+                    None => {
+                        out.push(SshConfigHost {
+                            alias,
+                            ..SshConfigHost::default()
+                        });
+                        out.len() - 1
+                    }
+                };
+                current.push(idx);
+            }
+            continue;
+        }
+        if key.eq_ignore_ascii_case("match") {
+            current.clear();
+            continue;
+        }
+        let first = value.split_whitespace().next().unwrap_or("").trim_matches('"');
+        if first.is_empty() {
+            continue;
+        }
+        for &i in &current {
+            let h = &mut out[i];
+            if key.eq_ignore_ascii_case("hostname") {
+                if h.host_name.is_none() && validate_ssh_host(first).is_ok() {
+                    h.host_name = Some(first.to_string());
+                }
+            } else if key.eq_ignore_ascii_case("user") {
+                if h.user.is_none() && validate_ssh_host(first).is_ok() && !first.contains('@') {
+                    h.user = Some(first.to_string());
+                }
+            } else if key.eq_ignore_ascii_case("port") && h.port.is_none() {
+                h.port = first.parse::<u16>().ok().filter(|p| *p != 0);
+            }
+        }
+    }
+    out
+}
+
+/// Online Tailscale peers from `tailscale status --json` (`Peer` map; the
+/// machine itself is skipped). `host` is the MagicDNS name without its
+/// trailing dot, else the first Tailscale IP; peers with neither are dropped.
+pub fn parse_tailscale_peers(raw: &str) -> Vec<DiscoveredHost> {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let Some(peers) = val.get("Peer").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out: Vec<DiscoveredHost> = Vec::new();
+    for peer in peers.values() {
+        if !peer.get("Online").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let dns = first_str(peer, &["DNSName"]).map(|d| d.trim_end_matches('.').to_string());
+        let ip = peer
+            .get("TailscaleIPs")
+            .and_then(Value::as_array)
+            .and_then(|ips| ips.iter().filter_map(Value::as_str).find(|ip| !ip.contains(':')))
+            .map(str::to_string);
+        let Some(host) = dns
+            .filter(|d| !d.is_empty() && validate_ssh_host(d).is_ok())
+            .or(ip.filter(|i| validate_ssh_host(i).is_ok()))
+        else {
+            continue;
+        };
+        let name = first_str(peer, &["HostName"])
+            .filter(|n| !n.contains(['\n', '\0']) && n.len() <= 200)
+            .unwrap_or_else(|| host.split('.').next().unwrap_or(&host).to_string());
+        if out.iter().any(|h| h.host == host) {
+            continue;
+        }
+        out.push(DiscoveredHost {
+            name,
+            host,
+            source: "tailscale".to_string(),
+            host_name: None,
+            user: None,
+            port: None,
+            os: first_str(peer, &["OS"]),
+            online: Some(true),
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+/// SSH config hosts first, then Tailscale peers that no ssh alias already
+/// reaches (same alias, `HostName`, or MagicDNS short name).
+pub fn merge_discovered_hosts(
+    ssh: Vec<SshConfigHost>,
+    tailscale: Vec<DiscoveredHost>,
+) -> Vec<DiscoveredHost> {
+    let mut out: Vec<DiscoveredHost> = ssh
+        .into_iter()
+        .map(|h| DiscoveredHost {
+            name: h.alias.clone(),
+            host: h.alias,
+            source: "ssh-config".to_string(),
+            host_name: h.host_name,
+            user: h.user,
+            port: h.port,
+            os: None,
+            online: None,
+        })
+        .collect();
+    for peer in tailscale {
+        let short = peer.host.split('.').next().unwrap_or(&peer.host).to_lowercase();
+        let known = out.iter().any(|h| {
+            let names = [Some(h.host.as_str()), h.host_name.as_deref()];
+            names.iter().flatten().any(|n| {
+                let n = n.to_lowercase();
+                n == peer.host.to_lowercase() || n == short || n == peer.name.to_lowercase()
+            })
+        });
+        if !known {
+            out.push(peer);
+        }
+    }
+    out
+}
+
+/// T3 Code data dirs under `home`: `.t3` and `.t3-*` folders holding
+/// `userdata/server-runtime.json` (a server has run from them), sorted.
+pub fn discover_t3_base_dirs(home: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(home) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = rd
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n == ".t3" || n.starts_with(".t3-")
+        })
+        .map(|e| e.path())
+        .filter(|p| p.join("userdata").join("server-runtime.json").is_file())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// Merge environment lists from several T3 homes: first sighting wins its
+/// slot, `reachable` is true if any home reached it, missing details fill in.
+pub fn merge_t3_environments(lists: Vec<Vec<T3LinkedEnv>>) -> Vec<T3LinkedEnv> {
+    let mut out: Vec<T3LinkedEnv> = Vec::new();
+    for env in lists.into_iter().flatten() {
+        match out.iter_mut().find(|e| e.environment_id == env.environment_id) {
+            Some(e) => {
+                e.reachable |= env.reachable;
+                if e.url.is_none() {
+                    e.url = env.url;
+                }
+                if e.access.is_none() {
+                    e.access = env.access;
+                }
+            }
+            None => out.push(env),
+        }
+    }
+    out
 }
 
 fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
@@ -850,63 +1109,152 @@ pub fn build_push_script(project_path: &str, dest: &str) -> String {
 // Commands
 // ---------------------------------------------------------------------------
 
-/// Linked T3 Connect environments. Never errors: a missing `t3` or a stopped
-/// daemon comes back as `t3Available: false` / an `error` line.
-pub fn remote_list_t3_environments() -> T3EnvironmentsReport {
-    let Some(t3) = resolve_bin("t3") else {
-        return T3EnvironmentsReport {
-            t3_available: false,
-            environments: Vec::new(),
-            error: None,
-        };
-    };
+/// One `t3 environment list --json` run, with `--base-dir` when given.
+/// `Ok(envs)` when it answered, `Err(detail)` when it failed.
+fn probe_t3_environments(t3: &Path, base_dir: Option<&Path>) -> Result<Vec<T3LinkedEnv>, String> {
     let mut cmd = Command::new(t3);
     unpoison_env(&mut cmd);
     cmd.args(["environment", "list", "--json"]);
+    if let Some(dir) = base_dir {
+        cmd.arg("--base-dir").arg(dir);
+    }
     match run_with_timeout_hint(
         &mut cmd,
         T3_LIST_TIMEOUT,
         "t3 environment list",
         "Make sure the T3 Code server is running.",
     ) {
-        Ok((0, out, _)) => {
-            let raw = String::from_utf8_lossy(&out.bytes);
-            match parse_t3_environments_json(&raw) {
-                Ok(environments) => T3EnvironmentsReport {
-                    t3_available: true,
-                    environments,
-                    error: None,
-                },
-                Err(e) => T3EnvironmentsReport {
-                    t3_available: true,
-                    environments: Vec::new(),
-                    error: Some(e),
-                },
-            }
-        }
+        Ok((0, out, _)) => parse_t3_environments_json(&String::from_utf8_lossy(&out.bytes)),
         Ok((code, out, err)) => {
             let msg = String::from_utf8_lossy(&err.bytes).trim().to_string();
             let out_s = String::from_utf8_lossy(&out.bytes).trim().to_string();
-            let detail = if !msg.is_empty() {
+            Err(if !msg.is_empty() {
                 msg
             } else if !out_s.is_empty() {
                 out_s
             } else {
                 format!("t3 environment list exited {code}")
-            };
-            // An old t3 without `environment`, or no running daemon: treat as
-            // "T3 Connect unavailable" rather than a hard error.
-            T3EnvironmentsReport {
-                t3_available: false,
-                environments: Vec::new(),
-                error: Some(detail),
+            })
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The T3 homes to ask: `T3CODE_HOME` when set, plus every discovered
+/// `~/.t3` / `~/.t3-*` with a server runtime, deduplicated. Empty means
+/// "ask t3 with its own default".
+fn t3_base_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(h) = std::env::var_os("T3CODE_HOME").filter(|h| !h.is_empty()) {
+        let p = PathBuf::from(h);
+        if p.is_absolute() && p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    if let Some(home) = home_dir() {
+        dirs.extend(discover_t3_base_dirs(&home));
+    }
+    let mut seen: Vec<PathBuf> = Vec::new();
+    dirs.retain(|d| {
+        let key = d.canonicalize().unwrap_or_else(|_| d.clone());
+        if seen.contains(&key) {
+            false
+        } else {
+            seen.push(key);
+            true
+        }
+    });
+    dirs
+}
+
+/// Linked T3 Connect environments across every T3 home on this machine.
+/// `(t3_available, environments, error)`: available when at least one home
+/// answered; the error is the first failure when none did.
+fn list_linked_t3_environments() -> (bool, Vec<T3LinkedEnv>, Option<String>) {
+    let Some(t3) = resolve_bin("t3") else {
+        return (false, Vec::new(), None);
+    };
+    let dirs = t3_base_dirs();
+    let results: Vec<Result<Vec<T3LinkedEnv>, String>> = if dirs.is_empty() {
+        vec![probe_t3_environments(&t3, None)]
+    } else {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = dirs
+                .iter()
+                .map(|d| {
+                    let t3 = &t3;
+                    s.spawn(move || probe_t3_environments(t3, Some(d)))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("t3 environment list failed".to_string()))
+                })
+                .collect()
+        })
+    };
+    let mut lists = Vec::new();
+    let mut first_err = None;
+    for r in results {
+        match r {
+            Ok(list) => lists.push(list),
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
             }
         }
-        Err(e) => T3EnvironmentsReport {
-            t3_available: false,
-            environments: Vec::new(),
-            error: Some(e),
-        },
+    }
+    if lists.is_empty() {
+        // An old t3 without `environment`, or no running daemon: treat as
+        // "T3 Connect unavailable" rather than a hard error.
+        return (false, Vec::new(), first_err);
+    }
+    (true, merge_t3_environments(lists), None)
+}
+
+/// Online Tailscale peers; best-effort (no tailscale, logged out, slow
+/// daemon: an empty list).
+fn tailscale_peers() -> Vec<DiscoveredHost> {
+    let Some(bin) = resolve_bin("tailscale") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(bin);
+    unpoison_env(&mut cmd);
+    cmd.args(["status", "--json"]);
+    match run_with_timeout_hint(&mut cmd, TAILSCALE_TIMEOUT, "tailscale status", "") {
+        Ok((0, out, _)) => parse_tailscale_peers(&String::from_utf8_lossy(&out.bytes)),
+        _ => Vec::new(),
+    }
+}
+
+fn ssh_config_entries() -> Vec<SshConfigHost> {
+    let Some(home) = home_dir() else {
+        return Vec::new();
+    };
+    match std::fs::read_to_string(home.join(".ssh").join("config")) {
+        Ok(text) => parse_ssh_config_entries(&text),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Linked T3 Connect environments plus hosts discovered on this machine
+/// (`~/.ssh/config` aliases, online Tailscale peers). Never fails: a
+/// missing `t3` is `t3Available: false`, discovery problems are empty lists.
+pub fn remote_list_t3_environments() -> T3EnvironmentsReport {
+    let (linked, peers) = std::thread::scope(|s| {
+        let peers = s.spawn(tailscale_peers);
+        let linked = list_linked_t3_environments();
+        (linked, peers.join().unwrap_or_default())
+    });
+    let (t3_available, environments, error) = linked;
+    T3EnvironmentsReport {
+        t3_available,
+        environments,
+        error,
+        discovered_hosts: merge_discovered_hosts(ssh_config_entries(), peers),
     }
 }
 
@@ -933,14 +1281,14 @@ pub fn remote_list_ssh_hosts() -> Vec<String> {
 pub fn remote_test(target: RemoteTarget) -> Result<RemoteTestReport, String> {
     validate_target(&target)?;
     if target.kind == KIND_T3 && !has_ssh_host(&target) {
-        let envs = remote_list_t3_environments();
+        let (_, environments, list_error) = list_linked_t3_environments();
         let id = target.environment_id.as_deref().unwrap_or("");
-        let env = envs.environments.iter().find(|e| e.environment_id == id);
+        let env = environments.iter().find(|e| e.environment_id == id);
         return Ok(RemoteTestReport {
             reachable: env.is_some_and(|e| e.reachable),
             error: Some(match env {
                 Some(_) => T3_NEEDS_SSH.to_string(),
-                None => envs.error.unwrap_or_else(|| {
+                None => list_error.unwrap_or_else(|| {
                     "This T3 Connect environment is not linked here any more.".to_string()
                 }),
             }),
@@ -1534,5 +1882,135 @@ id = \"ignored\"
         let r = remote_push_entry(None, t, "skill/x".into(), None).unwrap();
         assert!(!r.ok);
         assert!(r.message.contains("SSH host"));
+    }
+
+
+    fn scratch(name: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("stack-app-remote-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bin_lookup_falls_back_to_user_bin_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = scratch("home");
+        let bin = home.join(".local").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let t3 = bin.join("t3-fake-for-test");
+        std::fs::write(&t3, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&t3, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let empty = std::ffi::OsStr::new("");
+        // A GUI launch with a bare PATH still finds ~/.local/bin/<name>.
+        let found = resolve_bin_in("t3-fake-for-test", Some(std::ffi::OsStr::new("/nonexistent")), empty, Some(&home));
+        assert_eq!(found.as_deref(), Some(t3.as_path()));
+        // No PATH at all is not a dead end either.
+        assert_eq!(resolve_bin_in("t3-fake-for-test", None, empty, Some(&home)).as_deref(), Some(t3.as_path()));
+        // A relative home is never used.
+        assert!(resolve_bin_in("t3-fake-for-test", None, empty, Some(Path::new("rel"))).is_none());
+        let dirs = fallback_bin_dirs(Some(&home));
+        assert!(dirs.iter().all(|d| d.is_absolute()));
+        assert!(dirs.contains(&home.join(".bun").join("bin")));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(dirs.contains(&PathBuf::from("/usr/local/bin")));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn ssh_config_entries_keep_first_hostname_user_port() {
+        let text = "\
+Host devbox dev2
+  HostName 10.0.0.5
+  User mel
+  Port 2222
+  HostName ignored.example
+Host *.internal
+  User nobody
+Host prod-vps   # comment
+  hostname=prod.example.com
+Match host foo
+  User leaked
+Host bad;rm
+Host devbox
+  User other
+";
+        let hosts = parse_ssh_config_entries(text);
+        let aliases: Vec<&str> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        assert_eq!(aliases, vec!["devbox", "dev2", "prod-vps"]);
+        assert_eq!(hosts[0].host_name.as_deref(), Some("10.0.0.5"));
+        assert_eq!(hosts[0].user.as_deref(), Some("mel"));
+        assert_eq!(hosts[0].port, Some(2222));
+        assert_eq!(hosts[1].user.as_deref(), Some("mel"));
+        assert_eq!(hosts[2].host_name.as_deref(), Some("prod.example.com"));
+        assert_eq!(hosts[2].user, None, "Match blocks do not leak into hosts");
+    }
+
+    #[test]
+    fn tailscale_peers_are_online_only_and_merge_under_ssh_aliases() {
+        let raw = r#"{
+          "Self": { "HostName": "me", "DNSName": "me.tail.ts.net.", "Online": true },
+          "Peer": {
+            "a": { "HostName": "prod-vps", "DNSName": "prod-vps.tail.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.2"] },
+            "b": { "HostName": "laptop", "DNSName": "laptop.tail.ts.net.", "OS": "macOS", "Online": false, "TailscaleIPs": ["100.64.0.3"] },
+            "c": { "HostName": "gpu", "DNSName": "", "OS": "linux", "Online": true, "TailscaleIPs": ["fd7a::1", "100.64.0.4"] },
+            "d": { "HostName": "evil", "DNSName": "-oProxy.ts.net.", "Online": true, "TailscaleIPs": [] }
+          }
+        }"#;
+        let peers = parse_tailscale_peers(raw);
+        let hosts: Vec<(&str, &str)> = peers.iter().map(|p| (p.name.as_str(), p.host.as_str())).collect();
+        assert_eq!(hosts, vec![("gpu", "100.64.0.4"), ("prod-vps", "prod-vps.tail.ts.net")]);
+        assert!(peers.iter().all(|p| p.source == "tailscale" && p.online == Some(true)));
+        assert_eq!(peers[0].os.as_deref(), Some("linux"));
+        assert!(parse_tailscale_peers("not json").is_empty());
+        assert!(parse_tailscale_peers("{}").is_empty());
+
+        let ssh = parse_ssh_config_entries("Host prod\n  HostName prod-vps\nHost devbox\n");
+        let merged = merge_discovered_hosts(ssh, peers);
+        let names: Vec<(&str, &str)> = merged.iter().map(|h| (h.name.as_str(), h.source.as_str())).collect();
+        assert_eq!(
+            names,
+            vec![("prod", "ssh-config"), ("devbox", "ssh-config"), ("gpu", "tailscale")],
+            "prod-vps is already reachable as the ssh alias prod"
+        );
+        let json = serde_json::to_value(&merged[0]).unwrap();
+        assert_eq!(json["hostName"], "prod-vps");
+        assert!(json.get("os").is_none() && json.get("online").is_none());
+    }
+
+    #[test]
+    fn t3_base_dirs_need_a_server_runtime() {
+        let home = scratch("t3homes");
+        for d in [".t3", ".t3-2", ".t3-empty", ".t3x", "t3-3"] {
+            std::fs::create_dir_all(home.join(d).join("userdata")).unwrap();
+        }
+        for d in [".t3-2", ".t3x", "t3-3"] {
+            std::fs::write(home.join(d).join("userdata").join("server-runtime.json"), "{}").unwrap();
+        }
+        assert_eq!(discover_t3_base_dirs(&home), vec![home.join(".t3-2")]);
+        std::fs::write(home.join(".t3").join("userdata").join("server-runtime.json"), "{}").unwrap();
+        assert_eq!(discover_t3_base_dirs(&home), vec![home.join(".t3"), home.join(".t3-2")]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn t3_environments_merge_across_homes() {
+        let env = |id: &str, reachable: bool, url: Option<&str>| T3LinkedEnv {
+            environment_id: id.into(),
+            name: id.into(),
+            url: url.map(str::to_string),
+            reachable,
+            access: None,
+        };
+        let merged = merge_t3_environments(vec![
+            vec![env("env-a", false, None), env("env-b", true, None)],
+            vec![env("env-a", true, Some("https://a")), env("env-c", false, None)],
+        ]);
+        let ids: Vec<&str> = merged.iter().map(|e| e.environment_id.as_str()).collect();
+        assert_eq!(ids, vec!["env-a", "env-b", "env-c"]);
+        assert!(merged[0].reachable);
+        assert_eq!(merged[0].url.as_deref(), Some("https://a"));
     }
 }

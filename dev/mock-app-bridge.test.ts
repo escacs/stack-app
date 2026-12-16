@@ -251,3 +251,78 @@ describe('mock remote projects', () => {
     await expect(invoke('remote_test', { target: { ...t3, kind: 'ssh', host: '-oProxyCommand=x' } })).rejects.toMatch(/not allowed/);
   });
 });
+
+describe('mock stage-1 bridge additions', () => {
+  type AnyInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const STACK_PROJ = '/home/dev/projects/folio';
+
+  it('exposes worker GitHub logins in list and show, like the real CLI', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const listed = await invoke('stack_run', { subcommand: 'list', args: ['worker', '--json'], projectDir: STACK_PROJ });
+    const byId = new Map((JSON.parse(listed.stdout).entries as { id: string; github?: string[] }[]).map((e) => [e.id, e]));
+    expect(byId.get('workers/mel')?.github).toEqual(['9kdr']);
+    expect(byId.get('workers/yuno')?.github).toEqual(['skyyuno']);
+    const all = await invoke('stack_run', { subcommand: 'list', args: ['--json'], projectDir: STACK_PROJ });
+    for (const e of JSON.parse(all.stdout).entries as { id: string; github?: string[] }[]) {
+      if (!e.id.startsWith('workers/')) expect(e.github).toBeUndefined();
+    }
+    const show = await invoke('stack_run', { subcommand: 'show', args: ['workers/mel', '--json'], projectDir: STACK_PROJ });
+    expect(JSON.parse(show.stdout).manifest.github).toEqual(['9kdr']);
+  });
+
+  it('unlists a project from recents and forgets it as the selection', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const before = await invoke('get_config');
+    const path = before.project ?? before.recentProjects[0];
+    expect(before.recentProjects).toContain(path);
+    const after = await invoke('remove_recent_project', { path });
+    expect(after.recentProjects).not.toContain(path);
+    if (before.project === path) expect(after.project).toBeNull();
+  });
+
+  it('lists discovered ssh-config and Tailscale hosts with linked environments', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const envs = await invoke('remote_list_t3_environments');
+    const hosts = envs.discoveredHosts as { name: string; source: string }[];
+    expect(hosts.filter((h) => h.source === 'ssh-config').map((h) => h.name)).toEqual(['devbox', 'prod-vps']);
+    expect(hosts.some((h) => h.source === 'tailscale')).toBe(true);
+  });
+
+  it('lists, creates, tracks and refuses stack branch switches', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const first = await invoke('repo_branches');
+    expect(first.current).toBe('main');
+    expect(first.dirty).toBe(false);
+    expect(first.branches.find((b: { isRemote: boolean }) => b.isRemote)).toMatchObject({ name: 'stack/yuno/agent-chain-v2' });
+
+    const tracked = await invoke('repo_switch_branch', { branch: 'stack/yuno/agent-chain-v2' });
+    expect(tracked).toMatchObject({ previous: 'main', created: true, tracking: 'origin/stack/yuno/agent-chain-v2' });
+    const made = await invoke('repo_switch_branch', { branch: 'stack/mel/new', create: true });
+    expect(made).toMatchObject({ branch: 'stack/mel/new', created: true, tracking: null });
+    const now = await invoke('repo_branches');
+    expect(now.current).toBe('stack/mel/new');
+    expect(now.branches.some((b: { isRemote: boolean }) => b.isRemote)).toBe(false);
+
+    await expect(invoke('repo_switch_branch', { branch: '-f' })).rejects.toMatch(/start with '-'/);
+    await expect(invoke('repo_switch_branch', { branch: 'a..b', create: true })).rejects.toMatch(/not a valid branch name/);
+    await expect(invoke('repo_switch_branch', { branch: 'main', create: true })).rejects.toMatch(/already exists/);
+    await expect(invoke('repo_switch_branch', { branch: 'nope' })).rejects.toMatch(/no branch named/);
+
+    await invoke('repo_curate_entry', { source: 'skills/dirty-one' });
+    expect((await invoke('repo_branches')).dirty).toBe(true);
+    await expect(invoke('repo_switch_branch', { branch: 'main' })).rejects.toMatch(/would be overwritten/);
+  });
+
+  it('answers project branches without T3, and with T3 worktrees', async () => {
+    const plain = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const p = await plain('project_branches', { projectDir: STACK_PROJ });
+    expect(p).toMatchObject({ isGit: true, current: 'main' });
+    expect(p.worktrees).toHaveLength(1);
+    expect(p.branches.some((b: { isRemote: boolean }) => b.isRemote)).toBe(true);
+
+    const t3 = (await loadBridge('populated+t3')) as unknown as AnyInvoke;
+    const w = await t3('project_branches', { projectDir: STACK_PROJ });
+    expect(w.worktrees.map((x: { branch: string }) => x.branch)).toEqual(['main', 't3/feat-ui', 't3/spike']);
+    expect(w.branches.find((b: { name: string }) => b.name === 't3/feat-ui')?.worktreePath).toBe('/home/dev/.t3/worktrees/folio/feat-ui');
+  });
+});

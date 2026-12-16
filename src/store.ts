@@ -15,6 +15,7 @@ import {
   pickFolder,
   readProjectFile,
   provisionStack,
+  removeRecentProject,
   saveConfig,
   stackCliStatus,
   stackRun,
@@ -640,6 +641,38 @@ export async function chooseProject(path: string | null): Promise<void> {
   location.hash = href(parseHash(location.hash).scenario, 'project');
   void refreshT3Workspace(rep.path);
   await refreshLock();
+}
+
+/**
+ * Unlist a project: drop it from recents without touching any files. When it
+ * is the open project (or the repo the open worktree belongs to), the
+ * project closes the way chooseProject(null) does, back to the project step.
+ * Returns the error text, or null on success.
+ */
+export async function unlistProject(path: string): Promise<string | null> {
+  const c = config();
+  if (!c) return 'No configuration loaded.';
+  setActionError(null);
+  let cfg: AppConfig;
+  try {
+    cfg = await removeRecentProject(path);
+  } catch (e) {
+    const msg = errText(e);
+    setActionError(msg);
+    return msg;
+  }
+  const cur = config() ?? c;
+  const wasActive = cur.project === path || homeProject === path;
+  if (wasActive) {
+    homeProject = null;
+    setReport(null);
+    clearLock();
+    setProjectDone(false);
+    clearT3Workspace();
+  }
+  // The session's worker stays, as in chooseProject.
+  setConfig({ ...cfg, worker: cur.worker, project: wasActive ? null : cur.project });
+  return null;
 }
 
 /**

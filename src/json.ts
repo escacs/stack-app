@@ -26,6 +26,8 @@ export type JsonEntry = {
   source?: Record<string, unknown>;
   /** Present on components inside a known component library. */
   library?: EntryLibrary;
+  /** GitHub logins linked to a worker (`workers/<name>/stack.json` "github"). */
+  github?: string[];
   /** False when the entry is not in the stack's HEAD commit: unimportable. */
   committed: boolean;
   /** File count and total bytes (list/search rows). */
