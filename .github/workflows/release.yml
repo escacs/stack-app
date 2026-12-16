@@ -66,13 +66,14 @@ jobs:
         include:
           # Oldest supported Ubuntu so Linux bundles keep working on older glibc.
           - platform: ubuntu-22.04
-            args: ''
-          - platform: macos-14
-            args: '--target aarch64-apple-darwin'
-          - platform: macos-13
-            args: '--target x86_64-apple-darwin'
+            target: ''
+          # Apple Silicon runner builds both aarch64 and cross-compiled x86_64.
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
           - platform: windows-latest
-            args: ''
+            target: ''
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
@@ -84,7 +85,7 @@ jobs:
       # must not move under us.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          targets: ${{ matrix.platform == 'macos-14' && 'aarch64-apple-darwin' || (matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || '') }}
+          targets: ${{ matrix.target }}
       - name: install Linux webview deps
         if: matrix.platform == 'ubuntu-22.04'
         run: >
@@ -93,6 +94,8 @@ jobs:
           libwebkit2gtk-4.1-dev build-essential curl wget file
           libxdo-dev libssl-dev libayatana-appindicator3-dev
           librsvg2-dev patchelf
+      - name: fetch bundled Node.js runtime
+        run: node scripts/fetch-node-runtime.mjs ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}
       # Builds native bundles (Linux deb/rpm/AppImage, macOS dmg/app, Windows
       # nsis/msi) plus signed updater artifacts (.sig + merged latest.json).
       # Pinned: refresh with `gh api repos/tauri-apps/tauri-action/commits/v0 --jq .sha`
@@ -107,4 +110,4 @@ jobs:
           releaseDraft: false
           # A nightly must never become the "latest" release every install polls.
           prerelease: ${{ contains(github.ref_name, 'nightly') }}
-          args: ${{ matrix.args }}
+          args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }}

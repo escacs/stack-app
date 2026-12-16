@@ -4,6 +4,9 @@ dist/
 dist-ssr/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/runtime/node
+src-tauri/runtime/node.exe
+src-tauri/runtime/NODE-LICENSE
 *.tsbuildinfo
 coverage/
 packages/cli/*.tgz

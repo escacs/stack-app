@@ -538,11 +538,31 @@ fn has_bundle_entry(list: &OsStr, appdir: &OsStr) -> bool {
 /// every later child (`stack_run`) then starts node the same way. Each probe
 /// that finishes with a working node replaces it (plain success clears it).
 static SCRUB_ENV: AtomicBool = AtomicBool::new(false);
-/// A successful probe, kept so each stack call does not pay a second node
-/// start. Failures are never cached (installing node while the app is open
-/// must work); user actions (boot, pick, re-check) re-probe with
-/// [`probe_node_fresh`].
-static NODE_OK: Mutex<Option<NodeStatus>> = Mutex::new(None);
+/// A successful probe, kept along with the verified `node` binary so each
+/// stack call does not pay a second node start and always runs the exact
+/// binary that passed the probe. Failures are never cached (installing node
+/// while the app is open must work); user actions (boot, pick, re-check)
+/// re-probe with [`probe_node_fresh`].
+#[derive(Debug, Clone)]
+struct CachedNode {
+    status: NodeStatus,
+    path: PathBuf,
+}
+
+static NODE_OK: Mutex<Option<CachedNode>> = Mutex::new(None);
+/// Tauri's resource directory, set once at startup so [`resolve_node`] can
+/// locate the bundled private Node.js runtime (`runtime/node` / `node.exe`).
+static RESOURCE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Register the app's resource directory so bundled runtime lookup works.
+pub fn set_resource_dir(dir: PathBuf) {
+    if let Ok(mut g) = RESOURCE_DIR.lock() {
+        *g = Some(dir);
+    }
+    if let Ok(mut g) = NODE_OK.lock() {
+        *g = None;
+    }
+}
 
 /// Variables that make a system `node` die in the loader when the app was
 /// started from a bundle (AppImage) or a launcher. Their bundle entries are
@@ -603,6 +623,14 @@ fn clean_env_with(
 fn clean_env(cmd: &mut Command, deep: bool) {
     let appdir = std::env::var_os("APPDIR").unwrap_or_default();
     clean_env_with(cmd, &appdir, |k| std::env::var_os(k), deep);
+    // Avoid flashing a console window when spawning CLI tools from the
+    // Windows GUI subsystem.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
 }
 
 /// The environment for every stack child: default cleaning, or the retry
@@ -610,13 +638,6 @@ fn clean_env(cmd: &mut Command, deep: bool) {
 /// `gh`/`git` children inherit the same poisoned AppImage variables.
 pub(crate) fn unpoison_env(cmd: &mut Command) {
     clean_env(cmd, SCRUB_ENV.load(Ordering::Relaxed));
-}
-
-/// The `node` the probe tried, for the error text: the same lookup the
-/// spawn uses, so the message never names a `./node` the spawn would skip.
-/// Only looked up when a probe has failed.
-fn find_node_on_path() -> Option<PathBuf> {
-    resolve_node()
 }
 
 const NODE_NOT_FOUND: &str = "node was not found on PATH. Install Node.js 22 or newer (https://nodejs.org), then relaunch the app.";
@@ -672,26 +693,112 @@ pub(crate) fn find_binary_in(name: &str, path_var: &OsStr, appdir: &OsStr) -> Op
     None
 }
 
+#[cfg(windows)]
+const NODE_BIN_NAME: &str = "node.exe";
+#[cfg(not(windows))]
+const NODE_BIN_NAME: &str = "node";
+
 fn find_node_in(path_var: &OsStr, appdir: &OsStr) -> Option<PathBuf> {
     find_binary_in("node", path_var, appdir)
 }
 
-fn resolve_node() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    find_node_in(&path, &appdir)
+/// Locate the bundled private Node.js binary under `<resource_dir>/runtime/`.
+fn bundled_node_in(resource_dir: &Path) -> Option<PathBuf> {
+    let candidate = resource_dir.join("runtime").join(NODE_BIN_NAME);
+    if is_executable_file(&candidate) {
+        Some(candidate)
+    } else {
+        None
+    }
 }
 
-/// One `node --version` probe at an explicit cleaning level, independent of
-/// the global decision (a fresh probe must not be masked by an earlier one).
-/// Probes the same resolved binary the spawn runs (see [`find_node_in`]).
-fn spawn_node_version(deep: bool) -> std::io::Result<Output> {
-    let Some(node) = resolve_node() else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "node not found on PATH",
-        ));
+/// Standard OS locations where Node.js may be installed when GUI launches
+/// inherit a stripped `PATH` (or before a relaunch after installing Node).
+fn node_fallback_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(pf) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(pf).join("nodejs"));
+        }
+        if let Some(la) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(PathBuf::from(la).join("Programs").join("nodejs"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let h = PathBuf::from(home);
+            dirs.push(h.join(".local").join("bin"));
+            dirs.push(h.join(".volta").join("bin"));
+            dirs.push(h.join(".asdf").join("shims"));
+            dirs.push(h.join(".local").join("share").join("mise").join("shims"));
+        }
+        for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+            dirs.push(PathBuf::from(d));
+        }
+    }
+    dirs
+}
+
+/// Ordered candidate `node` executables: bundled private runtime first, then
+/// cleaned `PATH`, then standard OS fallback dirs. Deduplicated. Pure so unit
+/// tests can pin the resolution order without mutating globals.
+fn node_candidates_in(
+    resource_dir: Option<&Path>,
+    path_var: Option<&OsStr>,
+    appdir: &OsStr,
+    fallback_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !out.contains(&p) {
+            out.push(p);
+        }
     };
+    if let Some(res) = resource_dir {
+        if let Some(bundled) = bundled_node_in(res) {
+            push_unique(bundled);
+        }
+    }
+    if let Some(path) = path_var {
+        if let Some(on_path) = find_node_in(path, appdir) {
+            push_unique(on_path);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(fallback_dirs) {
+        if let Some(fb) = find_node_in(&joined, appdir) {
+            push_unique(fb);
+        }
+    }
+    out
+}
+
+fn node_candidates() -> Vec<PathBuf> {
+    let resource_dir = RESOURCE_DIR.lock().ok().and_then(|g| g.clone());
+    let path = std::env::var_os("PATH");
+    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
+    let fallbacks = node_fallback_dirs();
+    node_candidates_in(
+        resource_dir.as_deref(),
+        path.as_deref(),
+        &appdir,
+        &fallbacks,
+    )
+}
+
+/// Resolved `node` binary: the verified binary cached by [`probe_node`], or
+/// the first candidate (bundled runtime, then `PATH`, then OS fallback dirs).
+pub(crate) fn resolve_node() -> Option<PathBuf> {
+    if let Some(hit) = NODE_OK.lock().ok().and_then(|g| g.clone()) {
+        return Some(hit.path);
+    }
+    node_candidates().into_iter().next()
+}
+
+/// One `node --version` probe for an explicit `node` binary at a given
+/// environment cleaning level.
+fn spawn_node_version_at(node: &Path, deep: bool) -> std::io::Result<Output> {
     let mut cmd = Command::new(node);
     cmd.arg("--version");
     clean_env(&mut cmd, deep);
@@ -781,9 +888,12 @@ fn not_found_status() -> NodeStatus {
     )
 }
 
-fn remember(status: &NodeStatus) {
+fn remember(status: &NodeStatus, path: PathBuf) {
     if let Ok(mut g) = NODE_OK.lock() {
-        *g = Some(status.clone());
+        *g = Some(CachedNode {
+            status: status.clone(),
+            path,
+        });
     }
 }
 
@@ -791,7 +901,7 @@ fn remember(status: &NodeStatus) {
 /// call; user actions use [`probe_node_fresh`].
 pub fn probe_node() -> NodeStatus {
     if let Some(hit) = NODE_OK.lock().ok().and_then(|g| g.clone()) {
-        return hit;
+        return hit.status;
     }
     probe_uncached()
 }
@@ -807,17 +917,17 @@ pub fn probe_node_fresh() -> NodeStatus {
     probe_uncached()
 }
 
-fn probe_uncached() -> NodeStatus {
-    let first = spawn_node_version(false);
+/// Probe one candidate `node` binary, retrying once with deep env scrubbing
+/// when a loader crash is suspected. Returns `(status, used_deep_scrub)`.
+fn probe_candidate(node: &Path) -> (NodeStatus, bool) {
+    let first = spawn_node_version_at(node, false);
     let status = match &first {
         Ok(out) => node_status_from(out, None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return not_found_status(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (not_found_status(), false),
         Err(e) => node_failed(format!("could not run node: {e}"), None, None),
     };
     if status.ok {
-        SCRUB_ENV.store(false, Ordering::Relaxed);
-        remember(&status);
-        return status;
+        return (status, false);
     }
     // A loader crash prints nothing or exits non-zero; a wrapper that prints
     // a banner or a too-old version is not helped by a clean environment.
@@ -830,21 +940,19 @@ fn probe_uncached() -> NodeStatus {
     };
     let base = status.error.clone();
     let mut failure = match &first {
-        Ok(out) if status.major.is_none() => node_status_from(out, find_node_on_path().as_deref()),
+        Ok(out) if status.major.is_none() => node_status_from(out, Some(node)),
         _ => status,
     };
     if !retryable {
-        return failure;
+        return (failure, false);
     }
     // Retry once with the loader and bundle variables stripped. If that
     // works, every later child starts that way.
-    match spawn_node_version(true) {
+    match spawn_node_version_at(node, true) {
         Ok(out2) => {
             let second = node_status_from(&out2, None);
             if second.ok {
-                SCRUB_ENV.store(true, Ordering::Relaxed);
-                remember(&second);
-                return second;
+                return (second, true);
             }
             // Say what the retry hit only when it differs from the first
             // failure (`base` is the first message without its node path).
@@ -860,7 +968,27 @@ fn probe_uncached() -> NodeStatus {
             }
         }
     }
-    failure
+    (failure, false)
+}
+
+fn probe_uncached() -> NodeStatus {
+    let candidates = node_candidates();
+    if candidates.is_empty() {
+        return not_found_status();
+    }
+    let mut last_failure: Option<NodeStatus> = None;
+    for candidate in candidates {
+        let (status, deep) = probe_candidate(&candidate);
+        if status.ok {
+            SCRUB_ENV.store(deep, Ordering::Relaxed);
+            remember(&status, candidate);
+            return status;
+        }
+        if last_failure.is_none() {
+            last_failure = Some(status);
+        }
+    }
+    last_failure.unwrap_or_else(not_found_status)
 }
 
 pub fn node_status() -> NodeStatus {
@@ -2057,5 +2185,90 @@ mod tests {
         let found = find_node_in(OsStr::new(&with_bundle), no_appdir).expect("user entry resolves");
         assert_eq!(found, booby);
         let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn node_candidates_prefers_bundled_then_path_then_fallback() {
+        let root = proj("nodecands");
+        let res_dir = root.join("resources");
+        let runtime_dir = res_dir.join("runtime");
+        let path_dir = root.join("pathbin");
+        let fb_dir = root.join("fallbackbin");
+        std::fs::create_dir_all(&runtime_dir).unwrap();
+        std::fs::create_dir_all(&path_dir).unwrap();
+        std::fs::create_dir_all(&fb_dir).unwrap();
+
+        let make_bin = |dir: &Path| {
+            let bin = dir.join(NODE_BIN_NAME);
+            std::fs::write(&bin, "#!/bin/sh\necho v22.24.0\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            bin
+        };
+
+        let bundled = make_bin(&runtime_dir);
+        let on_path = make_bin(&path_dir);
+        let on_fb = make_bin(&fb_dir);
+        let path_os = std::env::join_paths([&path_dir]).unwrap();
+        let no_appdir = OsStr::new("");
+
+        let cands = node_candidates_in(
+            Some(&res_dir),
+            Some(&path_os),
+            no_appdir,
+            std::slice::from_ref(&fb_dir),
+        );
+        assert_eq!(cands, vec![bundled.clone(), on_path.clone(), on_fb.clone()]);
+
+        // Duplicate PATH and fallback entries are collapsed.
+        let dedup = node_candidates_in(
+            Some(&res_dir),
+            Some(&path_os),
+            no_appdir,
+            std::slice::from_ref(&path_dir),
+        );
+        assert_eq!(dedup, vec![bundled.clone(), on_path.clone()]);
+
+        // Without a bundled binary (local dev/tests), PATH then fallback are returned.
+        std::fs::remove_file(&bundled).unwrap();
+        let dev = node_candidates_in(
+            Some(&res_dir),
+            Some(&path_os),
+            no_appdir,
+            std::slice::from_ref(&fb_dir),
+        );
+        assert_eq!(dev, vec![on_path, on_fb]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_candidate_accepts_node_22_and_rejects_older() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = proj("nodeprobe");
+        let write_stub = |name: &str, body: &str| {
+            let p = root.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let good = write_stub("node-good", "#!/bin/sh\nprintf 'v22.24.0\\n'\n");
+        let old = write_stub("node-old", "#!/bin/sh\nprintf 'v20.11.0\\n'\n");
+
+        let (st_good, deep) = probe_candidate(&good);
+        assert!(st_good.ok, "expected ok: {st_good:?}");
+        assert_eq!(st_good.major, Some(22));
+        assert!(!deep);
+
+        let (st_old, _) = probe_candidate(&old);
+        assert!(!st_old.ok);
+        assert_eq!(st_old.major, Some(20));
+        assert!(st_old.error.as_deref().unwrap_or("").contains("22+"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

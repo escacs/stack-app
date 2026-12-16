@@ -27,10 +27,10 @@ web-vendor/          snapshot of escacs/stack web/style.css (re-copy, never edit
 Stack operations (`list`, `show`, `import`, `status`, `update` and so on) run as `node <stack>/tools/stack/cli.mjs … --project <dir>` from Rust. The alternatives were a bundled sidecar binary or a Rust port of the import logic. Shell-out wins for three reasons.
 
 1. One source of truth. Import, status, update, remove and the three-way merge live in the stack checkout's `tools/stack/*.mjs`. A port would drift, and every CLI fix would need an app release.
-2. The stack keeps its tooling dependency-free. Shell-out reuses the user's Node, which the stack already requires.
+2. The stack keeps its tooling dependency-free. Release installers bundle a private Node.js 22 LTS runtime in the app's resource directory (`src-tauri/runtime/`, fetched by `scripts/fetch-node-runtime.mjs`), with automatic fallback to the user's `node` on `PATH` (and standard OS bin locations) for local development or non-standard systems (such as NixOS).
 3. The CLI already owns git and the import record (`stack.toml`). The app runs git only for first-run provisioning with fixed commands, and never commits or pushes in a project.
 
-The cost is that Node must be on `PATH`. The `node_status` probe runs at startup and the setup screen names the fix; every `stack_run` re-probes and fails with the same message.
+The `node_status` probe runs at startup (checking the bundled runtime first, then `PATH` and fallback dirs) and caches the verified executable path for `stack_run`, `marketplace_fetch`, and dev CLI calls.
 
 ## The bridge
 

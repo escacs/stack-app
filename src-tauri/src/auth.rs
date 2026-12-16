@@ -21,8 +21,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::stack::{
-    find_binary_in, probe_node, resolve_stack_dir, run_with_timeout_hint, unpoison_env,
-    StackRunOutput, WRITE_TIMEOUT,
+    find_binary_in, probe_node, resolve_node, resolve_stack_dir, run_with_timeout_hint,
+    unpoison_env, StackRunOutput, WRITE_TIMEOUT,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -959,8 +959,8 @@ pub(crate) fn stack_cli_command(label: &str) -> Result<Command, String> {
                 .error
                 .unwrap_or_else(|| "node 22+ is required".to_string()));
         }
-        let Some(node) = resolve_bin("node") else {
-            return Err("node was not found on PATH".to_string());
+        let Some(node) = resolve_node() else {
+            return Err("node was not found".to_string());
         };
         let mut c = Command::new(node);
         c.arg(script);

@@ -2,14 +2,14 @@
 //! loosening the webview CSP `connect-src`) and confined `marketplace install`
 //! execution via the standalone `@escacs/stack-cli`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::process::Command;
 use std::time::Duration;
 
 use crate::auth::stack_cli_command;
 use crate::paths::{canonical_dir, join_inside};
 use crate::stack::{
-    find_binary_in, probe_node, run_with_timeout_hint, unpoison_env, StackRunOutput, WRITE_TIMEOUT,
+    probe_node, resolve_node, run_with_timeout_hint, unpoison_env, StackRunOutput, WRITE_TIMEOUT,
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
@@ -58,12 +58,6 @@ pub fn validate_marketplace_source(source: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn resolve_bin(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    find_binary_in(name, &path, &appdir)
-}
-
 /// Cross-platform HTTPS fetch via Node 22+'s built-in `fetch`, capped at 2 MiB
 /// and 15 s. Keeps the Tauri webview CSP `connect-src` locked down.
 const NODE_FETCH_SCRIPT: &str = r#"
@@ -100,8 +94,8 @@ pub fn marketplace_fetch(url: String) -> Result<String, String> {
             .error
             .unwrap_or_else(|| "node 22+ is required to fetch marketplaces".to_string()));
     }
-    let Some(node) = resolve_bin("node") else {
-        return Err("node was not found on PATH".to_string());
+    let Some(node) = resolve_node() else {
+        return Err("node was not found".to_string());
     };
     let mut cmd = Command::new(node);
     unpoison_env(&mut cmd);

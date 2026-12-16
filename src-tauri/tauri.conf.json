@@ -59,6 +59,9 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "resources": [
+      "runtime/*"
+    ],
     "category": "DeveloperTool",
     "shortDescription": "Browse the stack catalog and keep imported skills, styles and components up to date",
     "longDescription": "Stack is a desktop client for the escacs stack: browse the catalog of agent assets, import entries with an Import plan, keep imports healthy in your project (updates, edits, missing files) and send entries to T3 Code threads.",

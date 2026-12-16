@@ -15,8 +15,9 @@ Download the latest desktop installer from [GitHub Releases](https://github.com/
 
 ## Prerequisites
 
-- **Node.js 22 or newer** on `PATH` — both the desktop app and `@escacs/stack-cli` run stack operations through Node.js. Get it from [nodejs.org](https://nodejs.org) or your version manager (`nvm`, `fnm`, `mise`, `volta`).
+- **Desktop app (Windows, macOS, Linux releases):** Bundles its own private **Node.js 22 LTS** runtime, so no separate Node.js installation is required.
 - **Git** on `PATH` — used to clone or sync Git-backed stack repositories.
+- **Node.js 22 or newer** on `PATH` — required for the standalone `@escacs/stack-cli` and local source builds. Get it from [nodejs.org](https://nodejs.org) or your version manager (`nvm`, `fnm`, `mise`, `volta`).
 - **GitHub CLI (`gh`)** *(optional)* — sign in with `gh auth login` if you want to clone private stack repositories or publish edits and pull requests directly from the app.
 
 <details>
@@ -46,9 +47,7 @@ Download the latest desktop installer from [GitHub Releases](https://github.com/
 
 1. Download the `.dmg` for your Mac (`aarch64` for Apple Silicon or `x64` for Intel) from [GitHub Releases](https://github.com/escacs/stack-app/releases/latest).
 2. Open the `.dmg` and drag **Stack** into your **Applications** folder.
-3. Launch **Stack** from Applications or Spotlight.
-
-> **Tip:** Make sure Node.js 22+ is installed in a standard location (such as `/opt/homebrew/bin`, `/usr/local/bin`, or via a version manager that configures your login shell) so the app finds `node` when launched from Finder.
+3. Launch **Stack** from Applications or Spotlight. Release `.dmg` builds bundle a private Node.js 22 LTS runtime, so no separate Node.js setup is needed.
 
 ---
 
@@ -56,7 +55,7 @@ Download the latest desktop installer from [GitHub Releases](https://github.com/
 
 1. Download `Stack_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/escacs/stack-app/releases/latest).
 2. Run the installer. It installs per-user with no UAC elevation prompt and adds **Stack** to your Start Menu and Desktop.
-3. Launch **Stack**. (Windows 10 and 11 include Microsoft Edge WebView2 automatically.)
+3. Launch **Stack**. (Windows 10 and 11 include Microsoft Edge WebView2 automatically, and the installer bundles a private Node.js 22 LTS runtime.)
 
 ---
 
@@ -142,7 +141,7 @@ If you already have Haskell's `stack` on `PATH`, run `stack-cli` — both binari
 
 When you open the Stack desktop app for the first time, it checks for **Node.js 22+** and a **stack repository** (a Git repository containing your skills, components, styles, and presets):
 
-1. **Create new local stack repository…** — scaffolds a fresh standalone stack repo in the folder you choose (complete with a starter skill, starter preset, and initial commit).
+1. **Create a new local stack** — scaffolds a fresh standalone Git-backed stack repo in the folder you choose (`skills/`, `components/`, `styles/`, `presets/`, `catalog.json`, `tools/stack/cli.mjs`, and an initial commit).
 2. **Clone repository** — enter an `owner/repo` slug (for example `escacs/stack`) or Git URL (`https://…`, `ssh://…`, or `git@…`). Stack uses your existing `gh` login or SSH agent — it never asks for or stores passwords.
 3. **Pick existing folder…** — point Stack at a repository you already cloned.
 

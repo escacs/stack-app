@@ -158,6 +158,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            if let Ok(res_dir) = app.path().resource_dir() {
+                stack::set_resource_dir(res_dir);
+            }
             let window = build_main_window(app)?;
             if is_nightly(env!("CARGO_PKG_VERSION")) {
                 if let Err(e) = window.set_title(NIGHTLY_TITLE) {
