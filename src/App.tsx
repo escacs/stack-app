@@ -16,7 +16,8 @@ import { modalOpen } from './modal';
 import { ToastRegion } from './toast';
 import { Overlays } from './views/Palette';
 import TitleBar from './views/TitleBar';
-import { Destinations, HeaderTools, ScopeSwitcher } from './views/TopBar';
+import { Destinations, HeaderTools, ScopeSwitcher, SettingsBack } from './views/TopBar';
+import { ContextMenuHost } from './layout';
 import Marketplaces from './views/Marketplaces';
 import Home from './views/Home';
 import Browse from './views/Browse';
@@ -101,6 +102,12 @@ export default function App() {
       refreshActiveView();
       return;
     }
+    // Settings is its own page: Esc goes back to where it was opened from.
+    if (ev.key === 'Escape' && !typing && !ev.defaultPrevented && view() === 'settings' && !document.querySelector('[role="menu"], .popover, .modal-root')) {
+      ev.preventDefault();
+      location.hash = settingsBackHref();
+      return;
+    }
     runShortcut(ev);
   };
   onMount(() => {
@@ -169,6 +176,13 @@ export default function App() {
   };
   const segs = () => hash().segs;
   const view = () => resolveView(segs());
+  // Settings opens over the app, not inside a project: remember the last other route for its Back.
+  let lastRoute: string[] = [];
+  createEffect(() => {
+    if (view() !== 'settings' && view() !== 'missing') lastRoute = segs();
+  });
+  const settingsBackHref = () => href(hash().scenario, ...(lastRoute.length ? lastRoute : ['home']));
+  const onSettings = () => view() === 'settings';
   const blocked = () => (stack() != null && !stack()?.valid) || showSetup();
   // First run: one question per screen (who, then which project) instead
   // of the router. The shell chrome hides until both are answered.
@@ -207,11 +221,13 @@ export default function App() {
         homeHref={calm() ? href(hash().scenario, 'home') : undefined}
         scope={
           <Show when={calm() && view() !== 'home'}>
-            <ScopeSwitcher />
+            <Show when={onSettings()} fallback={<ScopeSwitcher />}>
+              <SettingsBack href={settingsBackHref()} />
+            </Show>
           </Show>
         }
         center={
-          <Show when={calm() && view() !== 'home'}>
+          <Show when={calm() && view() !== 'home' && !onSettings()}>
             <Destinations scenario={hash().scenario} segs={segs()} />
           </Show>
         }
@@ -299,6 +315,7 @@ export default function App() {
       </div>
     </div>
     <ToastRegion />
+    <ContextMenuHost />
     <DialogHost />
     <Overlays />
     </>

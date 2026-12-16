@@ -69,9 +69,10 @@ html[data-square], html[data-square] body { background: var(--ground); }
 .destinations::after { top: 50%; height: 28px; margin-top: -14px; border-radius: var(--radius-control); background: var(--active); }
 .destinations__badge {
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill);
-  background: rgb(var(--warning-rgb) / 0.14); color: var(--warning-text);
-  font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2);
+  font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
 }
+.destinations__tab[data-active] .destinations__badge { background: color-mix(in srgb, var(--ink) 11%, transparent); color: var(--ink); }
 @media (max-width: 860px) { .destinations__tab { padding: 0 8px; } }
 
 .hstatus { display: inline-flex; align-items: center; min-width: 0; max-width: 28ch; font-size: var(--text-meta); color: var(--ink-2); }
@@ -87,10 +88,31 @@ html[data-square], html[data-square] body { background: var(--ground); }
 .avatar-btn { position: relative; overflow: visible; width: 26px; height: 26px; border-color: var(--line); background: var(--panel); }
 .avatar-btn__img { border-radius: 50%; }
 .avatar-btn__dot {
-  position: absolute; top: -1px; right: -1px; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--info); box-shadow: 0 0 0 2px var(--ground);
+  position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ink-2); box-shadow: 0 0 0 2px var(--ground);
 }
 .pillmenu { background: var(--raised); }
+/* Recent projects in the switcher: an Unlist × appears on hover. */
+.pillmenu__row { position: relative; display: flex; align-items: center; }
+.pillmenu__row > .pillmenu__item { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
+.pillmenu__x {
+  position: absolute; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border: 0; border-radius: var(--radius-control); background: none; color: var(--ink-3); cursor: pointer; opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+.pillmenu__row:hover .pillmenu__x, .pillmenu__x:focus-visible { opacity: 1; }
+.pillmenu__x:hover { background: var(--active); color: var(--ink); }
+.pillmenu__row:hover > .pillmenu__item .pillmenu__meta { visibility: hidden; }
+
+/* Settings is its own page: the header's left slot is Back and the page name. */
+.setback { display: flex; align-items: center; gap: var(--space-2); min-width: 0; -webkit-app-region: no-drag; }
+.setback__btn {
+  display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 10px 0 6px; border-radius: var(--radius-control);
+  color: var(--ink-2); text-decoration: none; font-size: var(--text-body); font-weight: 500;
+}
+.setback__btn:hover { background: var(--active-hover); color: var(--ink); }
+.setback__sep { width: 1px; height: 16px; background: var(--line); }
+.setback__title { margin: 0; font-size: var(--text-body); line-height: var(--leading-body); font-weight: 600; color: var(--ink); white-space: nowrap; }
 .pillmenu__group { margin: var(--space-1) 0 2px; padding: 0 var(--space-2); font-size: var(--text-meta); color: var(--ink-3); font-weight: 500; }
 
 /* ---- buttons ------------------------------------------------------------ */
@@ -139,7 +161,7 @@ html[data-square], html[data-square] body { background: var(--ground); }
 .pane-head__tabs { align-self: stretch; display: flex; flex: none; min-width: 0; }
 .pane-head__end { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); flex: 1 1 auto; min-width: 0; }
 .pane-head__meta { flex: 0 1 auto; min-width: 0; font-size: var(--text-meta); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.pane-head__controls { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.pane-head__controls { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 .pane-head__controls:empty { display: none; }
 @media (max-width: 760px) { .pane-head__meta { display: none; } }
 
@@ -292,27 +314,25 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .metastrip__copy { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: var(--radius-pill); background: none; color: var(--ink-3); cursor: pointer; }
 .metastrip__copy:hover { background: var(--active); color: var(--ink); }
 
-/* Compact windows: the details pane is a sheet over the list (which stays mounted and visible, so its scroll and selection survive). */
+/* Compact windows: the details pane fills the workspace, with Back in its header.
+   The list stays mounted underneath (hidden, not removed), so its scroll and selection survive. */
 @media (max-width: 960px) {
   .workspace[data-detail] > .details,
   .workspace > .details[data-leaving] {
-    position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(100%, 560px);
-    box-shadow: var(--elevation-4);
+    position: absolute; z-index: 8; inset: 0; width: auto; flex: none; box-shadow: none;
   }
-  .workspace[data-detail] > .pane--list { flex: 1 1 auto; }
-}
-@media (max-width: 640px) {
-  .workspace[data-detail] > .details, .workspace > .details[data-leaving] { width: 100%; box-shadow: none; }
+  .workspace[data-detail] > .pane--list { visibility: hidden; }
   .details__back { display: inline-flex; }
   .details__close { display: none; }
 }
 
 /* ---- popover, search ---------------------------------------------------- */
 .popover {
-  position: fixed; z-index: 45; min-width: 18rem; max-width: min(26rem, calc(100vw - 16px));
+  position: fixed; z-index: 45; top: 0; left: 0; min-width: 18rem; max-width: min(26rem, calc(100vw - 16px));
   padding: var(--space-3) var(--space-4); border-radius: var(--radius-panel);
   background: var(--raised); color: var(--ink); box-shadow: var(--elevation-4);
 }
+.ctxmenu { min-width: 12rem; max-width: min(20rem, calc(100vw - 16px)); }
 .searchfield { position: relative; display: inline-flex; align-items: center; color: var(--ink-3); }
 .searchfield > svg { position: absolute; left: 9px; pointer-events: none; }
 .searchfield input[type="search"] {
@@ -387,13 +407,32 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 
 /* ---- Repo --------------------------------------------------------------- */
 .gitstate { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-meta); color: var(--ink-3); }
-.gitstate__branch { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); line-height: 1; }
+.gitstate__branch {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 8px; border: 0; border-radius: var(--radius-pill);
+  background: none; color: var(--ink-2); font: inherit; line-height: 1; cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.gitstate__branch:hover, .gitstate__branch[aria-expanded="true"] { background: var(--active); color: var(--ink); }
+.gitstate__caret { color: var(--ink-3); }
+.branchpop { min-width: 17rem; max-width: min(24rem, calc(100vw - 16px)); padding: var(--space-2); }
+.branchpop__body { display: flex; flex-direction: column; }
+.branchpop__list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
+.branchpop__check { flex: none; display: inline-flex; width: 14px; justify-content: center; color: var(--ink); }
+.branchpop__note, .branchpop__err { margin: var(--space-1) var(--space-2); font-size: var(--text-meta); line-height: var(--leading-meta); color: var(--ink-3); }
+.branchpop__err { color: var(--error); overflow-wrap: anywhere; }
+.branchpop__new { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-1); }
+.branchpop__new input[type="text"] {
+  flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control);
+  background: var(--active); color: var(--ink); font-size: var(--text-meta);
+}
+.branchpop__new input[type="text"]:focus { outline: none; background: var(--panel); box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color); }
+.branchpop__new input[aria-invalid="true"] { box-shadow: 0 0 0 1px var(--error); }
 .gitstate__branch > .mono { font-size: var(--text-meta); line-height: var(--leading-meta); }
 .gitstate__pull {
   display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 0; border-radius: var(--radius-pill);
-  background: rgb(var(--info-rgb) / 0.12); color: var(--info); font: inherit; font-size: var(--text-meta); font-weight: 500; cursor: pointer;
+  background: var(--active); color: var(--ink); font: inherit; font-size: var(--text-meta); font-weight: 500; cursor: pointer;
 }
-.gitstate__pull:hover:not(:disabled) { background: rgb(var(--info-rgb) / 0.2); }
+.gitstate__pull:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .gitstate__pr { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); text-decoration: none; font-weight: 500; }
 .gitstate__pr:hover { color: var(--ink); }
 .gitstate__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
@@ -516,12 +555,15 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .browse__scroll > .morph, .browse__scroll .fsection { min-width: 0; }
 .browse { position: relative; }
 .browse > .epv[data-leaving] { position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: clamp(380px, 38%, 520px); }
-/* Compact windows: the inspector is a sheet over the list, which stays visible beside it. */
+/* Compact windows: the inspector fills the workspace with Back in its header; the list stays mounted (hidden) under it. */
 .browse[data-narrow][data-open] { grid-template-columns: minmax(0, 1fr); }
-.browse[data-narrow][data-open] .browse__list { display: flex; }
-.browse[data-narrow] > .epv { position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(100%, 560px); box-shadow: var(--elevation-4); }
+.browse[data-narrow][data-open] .browse__list { display: flex; visibility: hidden; }
+.browse[data-narrow] > .epv { position: absolute; z-index: 8; inset: 0; width: auto; box-shadow: none; }
 .browse[data-narrow] > .epv:not([data-leaving]) { animation-name: calm-sheet-in; }
-@media (max-width: 640px) { .browse[data-narrow] > .epv { width: 100%; box-shadow: none; } }
+.epv__backbtn { display: inline-flex; margin-right: var(--space-1); }
+.epv__backbtn + .epv__crumb { margin-right: auto; }
+.epv__github { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-2) 0 0; }
+.erow__gh { flex: none; font-size: var(--text-meta); color: var(--ink-3); white-space: nowrap; }
 /* The inspector's Overview / Files underline glides like the pane tabs. */
 .epv__tab[data-active]::after { content: none; }
 .epv .doc-preview { border: 0; box-shadow: none; background: color-mix(in srgb, var(--ink) 3%, var(--panel)); }
@@ -622,14 +664,14 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .fcard__action { flex: none; display: inline-flex; align-items: center; padding-right: var(--space-3); }
 
 /* ---- scrolling ------------------------------------------------------------ */
-/* Native scrolling only (no JS wheel handling, see smooth.ts). Each scroller is
-   a hint-only layer for the compositor and keeps its overscroll to itself;
-   sticky headers get their own layer so a scroll frame moves them instead of
-   repainting the list under them. */
+/* Native scrolling only (no JS wheel handling, see smooth.ts): one scroller per
+   pane, keeping its overscroll to itself. No will-change hints: on WebKitGTK
+   `will-change: scroll-position` forces extra layers that tile and repaint
+   badly while scrolling, and `will-change: transform` on sticky headers made
+   each one the containing block of any fixed popup inside it. */
 .pane__body, .browse__scroll, .details__body, .epv__scroll, .changes__list, .sheet__body {
-  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; will-change: scroll-position;
+  overscroll-behavior: contain;
 }
-.section, .pane__toolbar--sticky { will-change: transform; }
 
 /* ---- motion -------------------------------------------------------------- */
 /* Caelestia-style spatial motion, GPU-only (transform + opacity): views and
@@ -646,7 +688,11 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 }
 @keyframes calm-pane-out {
   from { opacity: 1; transform: none; }
-  to   { opacity: 0; transform: translate3d(32px, 0, 0); }
+  to   { opacity: 0; transform: translate3d(16px, 0, 0); }
+}
+@keyframes calm-pop-out {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translate3d(0, -2px, 0) scale(0.985); }
 }
 @keyframes calm-sheet-in {
   from { opacity: 0; transform: translate3d(48px, 0, 0) scale(0.985); }
@@ -686,7 +732,7 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 }
 .details[data-leaving],
 .epv[data-leaving] {
-  animation: calm-pane-out var(--dur-exit) var(--ease-exit) both;
+  animation: calm-pane-out 180ms var(--ease-exit) both;
   pointer-events: none;
 }
 /* A pane that is closing leaves the flow at once, so the list widens under it while it slides out. */
@@ -698,7 +744,6 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 .morph[data-dir="in"] { animation: calm-drill-in var(--dur-panel) var(--ease-panel) both; }
 .morph[data-dir="out"] { animation: calm-drill-out var(--dur-panel) var(--ease-panel) both; }
 .morph[data-dir="none"] { animation: calm-view-in var(--dur-panel) var(--ease-panel) both; }
-.fgrid > .fcard { animation: calm-card-in var(--dur-morph) var(--ease-morph) both; }
 .fgrid > .fcard:nth-child(2) { animation-delay: 25ms; }
 .fgrid > .fcard:nth-child(3) { animation-delay: 50ms; }
 .fgrid > .fcard:nth-child(4) { animation-delay: 75ms; }
@@ -712,6 +757,22 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
   transform-origin: top center;
   animation: calm-pop-in 160ms var(--ease-panel) both;
 }
+.pillmenu[data-leaving],
+.popover[data-leaving] {
+  animation: calm-pop-out 120ms var(--ease-exit) both;
+  pointer-events: none;
+}
+.ctxmenu { transform-origin: top left; }
+.fgrid > .fcard, .ecards > .ecard { animation: calm-card-in var(--dur-morph) var(--ease-morph) both; }
+.ecards > .ecard:nth-child(2) { animation-delay: 20ms; }
+.ecards > .ecard:nth-child(3) { animation-delay: 40ms; }
+.ecards > .ecard:nth-child(4) { animation-delay: 60ms; }
+.ecards > .ecard:nth-child(5) { animation-delay: 80ms; }
+.ecards > .ecard:nth-child(n + 6) { animation-delay: 100ms; }
+/* An entrance plays once per element (layout.tsx installEnterOnce marks it when
+   it ends). After that no restyle can replay it and no filled transform
+   lingers. Exits ([data-leaving]) still play. */
+[data-entered]:not([data-leaving]) { animation: none !important; }
 .section__rows {
   animation: calm-section-in 130ms var(--ease-standard) both;
 }
@@ -747,3 +808,62 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
   transition-duration: var(--duration-fast), var(--duration-fast), var(--duration-fast), var(--duration-base), var(--duration-fast);
   transition-timing-function: var(--ease-standard), var(--ease-standard), var(--ease-standard), var(--ease-morph), var(--ease-standard);
 }
+
+/* ---- entry cards (the grid view inside a folder) --------------------------- */
+.ecards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-2); padding: var(--space-2) var(--pane-pad) 0; }
+.ecard {
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 112px;
+  border-radius: var(--radius-panel); background: color-mix(in srgb, var(--ink) 3.5%, var(--panel));
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.ecard:hover { background: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
+.ecard[data-selected] { background: var(--active); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); }
+.ecard[data-dim] .ecard__text { opacity: 0.55; }
+.ecard__hit {
+  display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-3) var(--space-2);
+  border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer;
+}
+/* The whole card opens: the hit area stretches over it, the foot's action sits above. */
+.ecard__hit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.ecard__hit:focus-visible { outline: none; }
+.ecard__hit:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; }
+.ecard__lead { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-control); background: var(--panel); color: var(--ink-2); overflow: hidden; }
+.ecard__text { flex: 1 1 auto; min-width: 0; min-height: 32px; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+.ecard__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); line-height: var(--leading-body); font-weight: 600; color: var(--ink); }
+.ecard__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); line-height: var(--leading-meta); color: var(--ink-3); }
+.ecard__desc {
+  margin: 0 var(--space-3); min-height: calc(var(--leading-meta) * 2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: var(--text-meta); line-height: var(--leading-meta); color: var(--ink-2); overflow-wrap: anywhere;
+}
+.ecard__desc:empty { min-height: 0; }
+.ecard__foot { margin-top: auto; display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3); }
+.ecard__state { flex: 1 1 auto; min-width: 0; display: inline-flex; font-size: var(--text-meta); color: var(--ink-3); }
+.ecard__action { position: relative; z-index: 1; flex: none; display: inline-flex; gap: var(--space-1); }
+
+/* ---- GitHub avatars ----------------------------------------------------------- */
+.ghav { position: relative; flex: none; display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--active); color: var(--ink-2); font-weight: 600; line-height: 1; }
+.ghav__img { width: 100%; height: 100%; object-fit: cover; }
+.ecard__lead > .ghav, .fcard__icon > .ghav { border-radius: var(--radius-control); }
+.ghhandle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-meta); }
+.ghhandle__link { color: var(--ink); text-decoration: none; font-weight: 500; }
+.ghhandle__link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ghhandle__you { height: 16px; padding: 0 6px; font-size: 10.5px; }
+.remote-item__src { margin-left: var(--space-2); height: 16px; padding: 0 6px; font-size: 10.5px; vertical-align: 1px; }
+
+/* Home rows: Unlist appears on hover in the row's action column. */
+.rowx {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: var(--radius-control);
+  background: none; color: var(--ink-3); cursor: pointer;
+}
+.rowx:hover { background: var(--active); color: var(--ink); }
+
+/* ---- text selection --------------------------------------------------------- */
+/* Chrome is not text: a click or drag on headers, tabs, rows, cards, menus and
+   badges never paints a selection. Content stays selectable: diffs, code,
+   rendered SKILL.md / markdown, fields, error text and copyable values. */
+#shell, .pillmenu, .popover, .ctxmenu, .sa-dialog { user-select: none; -webkit-user-select: none; }
+:is(#shell, .popover, .sa-dialog) :is(input, textarea, [contenteditable="true"], pre, code, .diff, .doc, .doc-preview, .epv__summary, .details__summary,
+  .kv__v, .metastrip__v, .sa-alert__description, .cli-err, .oplog, .opout, .review__body, .entryfiles__doc, .settings__path, .raw, .epv__kv-v, .remote-item__meta) {
+  user-select: text; -webkit-user-select: text;
+}
+:is(.lrow, .fcard, .ecard, .erow, .tabs, .crumbs, .pill, .stateword) :is(*) { user-select: none; -webkit-user-select: none; }

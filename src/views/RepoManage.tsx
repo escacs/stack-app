@@ -1,5 +1,5 @@
 // Stack repository (`#/repo/…`): "Curate the stack and ship it".
-// One pane whose header carries the repo's git state (branch, Pull N, the
+// One pane whose header carries the repo's git state (the branch switcher, Pull N, the
 // branch's open PR), the Catalog · Changes tabs and the role chip (its
 // popover holds the permissions that used to be a tab).
 // - Catalog (`#/repo/catalog`): entries in clearly divided, counted,
@@ -12,14 +12,17 @@
 // - Changes (`#/repo/changes`): changed files grouped by entry + the PR
 //   composer on the left, the selected file's diff on the right.
 // Marketplaces are their own destination (`#/marketplaces`).
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import {
   errText,
+  repoBranches,
+  repoSwitchBranch,
   repoDiff,
   repoPublish,
   repoRemoveEntry,
   repoUpdateEntry,
   stackRun,
+  type RepoBranchesReport,
   type RepoPublishResult,
 } from '../bridge';
 import { fromStackOut, showFileArgs, toShowDoc, toShowFile, type JsonEntry, type ShowFileJson, type ShowJson } from '../json';
@@ -29,7 +32,8 @@ import { visibleTags } from '../tags';
 import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
 import { Button, CliErr, Empty, OverflowMenu, Picker } from '../ui';
-import { Crumbs, DetailsPane, EmptyState, FolderGrid, KeyValue, ListRow, MetaStrip, Pane, PaneHeader, Popover, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, type Crumb } from '../layout';
+import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, KeyValue, ListRow, MetaStrip, Pane, PaneHeader, Popover, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type MenuItem } from '../layout';
+import { pushToast } from '../toast';
 import { Icon, kindIcon } from '../icons';
 import { REFRESH_VIEW, useAction } from '../actions';
 import { modalOpen } from '../modal';
@@ -188,10 +192,7 @@ function RepoGitState() {
     <Show when={repoSync()}>
       {(st) => (
         <span class="gitstate">
-          <span class="gitstate__branch" title={`On branch ${st().branch}`}>
-            <Icon name="branch" size={12} />
-            <span class="mono">{shortBranch(st().branch)}</span>
-          </span>
+          <BranchSwitcher branch={st().branch} />
           <Show when={st().behind > 0}>
             <button
               type="button"
@@ -225,6 +226,161 @@ function RepoGitState() {
         </span>
       )}
     </Show>
+  );
+}
+
+/**
+ * The branch in the Repo header, as a switcher: local branches (the current
+ * one checked), remote-only branches (switching tracks them), and an inline
+ * "New branch…" that creates one from HEAD and switches to it. Never forces:
+ * the CLI refuses when local changes would be overwritten, and the toast says so.
+ */
+function BranchSwitcher(props: { branch: string }) {
+  const [report, setReport] = createSignal<RepoBranchesReport | null>(null);
+  const [err, setErr] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal<string | null>(null);
+  const [creating, setCreating] = createSignal(false);
+  const [name, setName] = createSignal('');
+  let seq = 0;
+  async function load(): Promise<void> {
+    const mine = ++seq;
+    setErr(null);
+    setCreating(false);
+    setName('');
+    try {
+      const r = await repoBranches(repoStackDir());
+      if (mine === seq) setReport(r);
+    } catch (e) {
+      if (mine === seq) setErr(errText(e));
+    }
+  }
+  const local = () => (report()?.branches ?? []).filter((b) => !b.isRemote);
+  const remote = () => (report()?.branches ?? []).filter((b) => b.isRemote);
+  const nameOk = () => isValidBranch(name().trim());
+  async function switchTo(branch: string, create: boolean, close: () => void): Promise<void> {
+    if (busy()) return;
+    setBusy(branch);
+    try {
+      const r = await repoSwitchBranch({ stackDir: repoStackDir(), branch, create });
+      close();
+      pushToast({ tone: 'success', title: r.message || `Switched to ${r.branch}`, ttl: 3000 });
+      await Promise.all([refreshRepoSync(), reloadCatalog(config())]);
+    } catch (e) {
+      setErr(errText(e));
+      toastFailure(`Could not switch to ${branch}`, e);
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <Popover
+      label="Switch branch"
+      title={`On branch ${props.branch}. Switch branch`}
+      triggerClass="gitstate__branch"
+      class="branchpop"
+      align="start"
+      onOpen={() => void load()}
+      trigger={
+        <>
+          <Icon name="branch" size={12} />
+          <span class="mono">{shortBranch(props.branch)}</span>
+          <Icon name="chevronDown" size={10} class="gitstate__caret" />
+        </>
+      }
+    >
+      {(close) => (
+        <div class="branchpop__body">
+          <Show when={report()} fallback={<Show when={err()} fallback={<p class="branchpop__note">Reading branches…</p>}>{(m) => <p class="branchpop__err">{m()}</p>}</Show>}>
+            <Show when={report()?.dirty}>
+              <p class="branchpop__note">Uncommitted changes: a switch that would overwrite them is refused.</p>
+            </Show>
+            <p class="pillmenu__group">Branches</p>
+            <div class="branchpop__list" role="menu" aria-label="Local branches">
+              <For each={local()}>
+                {(b) => (
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={b.isCurrent}
+                    class="pillmenu__item"
+                    disabled={!!busy()}
+                    title={[b.name, b.upstream && `tracks ${b.upstream}`, b.worktreePath && `checked out in ${b.worktreePath}`].filter(Boolean).join(' · ')}
+                    onClick={() => (b.isCurrent ? close() : void switchTo(b.name, false, close))}
+                  >
+                    <span class="branchpop__check" aria-hidden="true">
+                      <Show when={b.isCurrent}>
+                        <Icon name="check" size={13} />
+                      </Show>
+                    </span>
+                    <span class="pillmenu__label mono">{busy() === b.name ? 'Switching…' : b.name}</span>
+                    <Show when={b.upstream}>
+                      <span class="pillmenu__meta">{b.upstream}</span>
+                    </Show>
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={remote().length}>
+              <p class="pillmenu__group">Remote only</p>
+              <div class="branchpop__list" role="menu" aria-label="Remote branches">
+                <For each={remote()}>
+                  {(b) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="pillmenu__item"
+                      disabled={!!busy()}
+                      title={`Create a local ${b.name} that tracks ${b.upstream ?? `origin/${b.name}`}, and switch to it`}
+                      onClick={() => void switchTo(b.name, false, close)}
+                    >
+                      <span class="branchpop__check" aria-hidden="true" />
+                      <span class="pillmenu__label mono">{busy() === b.name ? 'Switching…' : b.upstream ?? `origin/${b.name}`}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <div class="pillmenu__sep" role="separator" />
+            <Show
+              when={creating()}
+              fallback={
+                <button type="button" class="pillmenu__item" disabled={!!busy()} onClick={() => setCreating(true)}>
+                  <span class="branchpop__check" aria-hidden="true">
+                    <Icon name="plus" size={13} />
+                  </span>
+                  <span class="pillmenu__label">New branch…</span>
+                </button>
+              }
+            >
+              <form
+                class="branchpop__new"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  if (nameOk()) void switchTo(name().trim(), true, close);
+                }}
+              >
+                <input
+                  type="text"
+                  class="mono"
+                  value={name()}
+                  placeholder="feature/my-change"
+                  aria-label="New branch name"
+                  aria-invalid={!!name().trim() && !nameOk()}
+                  spellcheck={false}
+                  autocomplete="off"
+                  ref={(el) => queueMicrotask(() => el.focus())}
+                  onInput={(ev) => setName(ev.currentTarget.value)}
+                />
+                <Button type="submit" size="sm" variant="obsidian" disabled={!nameOk() || !!busy()}>
+                  {busy() ? 'Creating…' : 'Create'}
+                </Button>
+              </form>
+            </Show>
+            <Show when={err()}>{(m) => <p class="branchpop__err">{m()}</p>}</Show>
+          </Show>
+        </div>
+      )}
+    </Popover>
   );
 }
 
@@ -312,6 +468,41 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
   const searching = () => query().trim().length > 0 || status() !== 'any';
   /** The root as folder cards: no kind chosen, no filter. */
   const gridMode = () => view() === 'folders' && section() === 'all' && !searching();
+  /** Inside a kind the toggle stays put: Folders shows its entries as cards, List as rows. */
+  const cardMode = () => view() === 'folders' && section() !== 'all';
+  const copyId = async (id: string) => {
+    const ok = await copyText(id);
+    pushToast({ tone: ok ? 'success' : 'info', title: ok ? 'Copied entry ID' : 'Entry ID', description: id, ttl: 2500 });
+  };
+  const entryMenu = (id: string): MenuItem[] => [
+    { key: 'open', label: canManageRepo(authInfo()) ? 'Open and edit' : 'Open', icon: 'chevronRight', onPick: () => (location.hash = entryHref(id)) },
+    { key: 'browse', label: 'View in Browse', icon: 'search', onPick: () => (location.hash = href(props.scenario, 'browse', ...id.split('/'))) },
+    { key: 'sep', separator: true },
+    { key: 'copy', label: 'Copy ID', icon: 'copy', onPick: () => void copyId(id) },
+  ];
+  const entryLead = (e: JsonEntry, size: number) => (
+    <Show when={e.github?.[0]} fallback={<Icon name={kindIcon(e.kind)} size={size > 18 ? 16 : 15} />}>
+      {(gh) => <GithubAvatar login={gh()} size={size} />}
+    </Show>
+  );
+  const cardItems = (): CardItem[] =>
+    sections().flatMap((sec) =>
+      sec.entries.map((e): CardItem => {
+        const st = normalizeEntryStatus(e.status);
+        return {
+          key: e.id,
+          lead: entryLead(e, 32),
+          name: e.name ?? e.id,
+          sub: e.github?.[0] ? `@${e.github[0]}` : st !== 'active' ? st : undefined,
+          desc: e.summary,
+          state: modified().has(e.id) ? <StateWord tone="warning">Modified</StateWord> : undefined,
+          href: entryHref(e.id),
+          selected: props.openId === e.id,
+          title: [e.id, e.summary].filter(Boolean).join(' · '),
+          onContextMenu: (ev) => openContextMenu(ev, entryMenu(e.id), `Entry ${e.id}`),
+        };
+      }),
+    );
   const sectionLabel = (k: string) => REPO_SECTIONS.find((x) => x.key === k)?.label ?? k;
 
   const toggle = (key: string) => {
@@ -335,7 +526,10 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
   return (
     <>
       <div class="pane__toolbar pane__toolbar--sticky">
-        <Crumbs label="Entries path" items={crumbs()} back={section() !== 'all' ? { label: 'Back to all entries', onClick: () => setSection('all') } : undefined} />
+        {/* The Entries tab already names the root: the crumbs show once drilled into a kind. */}
+        <Show when={section() !== 'all'} fallback={<span class="toolbar__spacer" />}>
+          <Crumbs label="Entries path" items={crumbs()} back={{ label: 'Back to all entries', onClick: () => setSection('all') }} />
+        </Show>
         <SearchField value={query()} onInput={setQuery} placeholder={section() === 'all' ? 'Filter entries' : `Filter ${sectionLabel(section()).toLowerCase()}`} />
         <Show when={view() === 'list'}>
           <Picker
@@ -378,9 +572,9 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
         />
       </div>
       <Show when={catalogLoaded() || catalogEntries().length} fallback={<Skeleton rows={8} label="Loading catalog" />}>
-        <Show when={`${section()}|${gridMode() ? 'grid' : 'list'}`} keyed>
+        <Show when={`${section()}|${gridMode() ? 'grid' : cardMode() ? 'cards' : 'list'}`} keyed>
           {(_key) => (
-            <div class="morph" data-dir={drill()}>
+            <div class="morph" data-dir={untrack(drill)}>
               <Show
                 when={!gridMode()}
                 fallback={
@@ -406,7 +600,10 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
                   when={sections().length}
                   fallback={<EmptyState title="No entries match" body="Clear the filter, or pick another kind or status." />}
                 >
-                  <For each={sections()}>
+                  <Show when={cardMode()}>
+                    <CardGrid label={`${sectionLabel(section())} entries`} items={cardItems()} />
+                  </Show>
+                  <For each={cardMode() ? [] : sections()}>
                     {(sec) => {
                       const isCollapsed = () => !searching() && section() === 'all' && collapsed().has(sec.key);
                       return (
@@ -421,8 +618,10 @@ function RepoCatalogList(props: { scenario: string; openId: string }) {
                                   const st = () => normalizeEntryStatus(e.status);
                                   return (
                                     <ListRow
-                                      icon={kindIcon(e.kind)}
+                                      lead={entryLead(e, 18)}
                                       name={e.name ?? e.id}
+                                      meta={e.github?.[0] ? `@${e.github[0]}` : undefined}
+                                      onContextMenu={(ev) => openContextMenu(ev, entryMenu(e.id), `Entry ${e.id}`)}
                                       title={[e.id, e.summary].filter(Boolean).join(' · ')}
                                       href={entryHref(e.id)}
                                       selected={props.openId === e.id}
@@ -732,6 +931,10 @@ function RepoEntryDetails(props: { scenario: string; id: string; canContribute: 
                 items={[
                   { label: 'Kind', value: entry()?.kind ?? '…' },
                   { label: 'Folder', value: entry() ? entryDirOf(entry() as JsonEntry) : '…', mono: true, copy: entry() ? entryDirOf(entry() as JsonEntry) : undefined },
+                  ...(entry()?.github ?? []).map((gh) => ({
+                    label: 'GitHub',
+                    value: <GithubHandle login={gh} you={!!authInfo()?.login && authInfo()?.login?.toLowerCase() === gh.toLowerCase()} />,
+                  })),
                 ]}
               />
               <Show when={saveErr()}>{(m) => <CliErr text={m()} />}</Show>

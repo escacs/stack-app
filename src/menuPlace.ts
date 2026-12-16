@@ -4,14 +4,20 @@
 // (scrolling inside) when neither side fits it.
 const EDGE = 8;
 
-/** Place a `position: fixed` menu under (or over) `anchor`, aligned to its right edge. */
-export function placeFixed(menu: HTMLElement, anchor: DOMRect, gap = 6): void {
+/**
+ * Place a `position: fixed` menu under (or over) `anchor`, aligned to its
+ * right edge (or its left edge with `align: 'start'`). The menu must be
+ * mounted outside any transformed ancestor (a `<Portal>`), or `fixed` resolves
+ * against that ancestor instead of the window.
+ */
+export function placeFixed(menu: HTMLElement, anchor: DOMRect, gap = 6, align: 'start' | 'end' = 'end'): void {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   menu.style.maxHeight = '';
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
-  const left = Math.min(Math.max(EDGE, anchor.right - w), Math.max(EDGE, vw - w - EDGE));
+  const want = align === 'start' ? anchor.left : anchor.right - w;
+  const left = Math.min(Math.max(EDGE, want), Math.max(EDGE, vw - w - EDGE));
   const below = vh - anchor.bottom - gap - EDGE;
   const above = anchor.top - gap - EDGE;
   const useAbove = h > below && above > below;
@@ -22,6 +28,24 @@ export function placeFixed(menu: HTMLElement, anchor: DOMRect, gap = 6): void {
   menu.style.top = `${Math.round(useAbove ? anchor.top - gap - height : anchor.bottom + gap)}px`;
   if (h > room) {
     menu.style.maxHeight = `${Math.round(height)}px`;
+    menu.style.overflowY = 'auto';
+  }
+}
+
+/** Place a `position: fixed` menu at a pointer (a context menu): down-right of it, flipped back inside the window. */
+export function placeAt(menu: HTMLElement, x: number, y: number): void {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  menu.style.maxHeight = '';
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const left = x + w > vw - EDGE ? Math.max(EDGE, x - w) : x;
+  let top = y + h > vh - EDGE ? y - h : y;
+  if (top < EDGE) top = Math.max(EDGE, vh - h - EDGE);
+  menu.style.left = `${Math.round(Math.max(EDGE, left))}px`;
+  menu.style.top = `${Math.round(Math.max(EDGE, top))}px`;
+  if (h > vh - 2 * EDGE) {
+    menu.style.maxHeight = `${vh - 2 * EDGE}px`;
     menu.style.overflowY = 'auto';
   }
 }

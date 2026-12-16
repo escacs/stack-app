@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  discoveredMeta,
   draftError,
+  draftForDiscovered,
   draftForEnv,
   draftToRemote,
   emptyDraft,
@@ -94,5 +96,20 @@ describe('remote feedback lines', () => {
     const ok = { ok: true, entryId: 'skill/foo', remotePath: '~/code/app/.agents/skills/foo', filesTransferred: 2, message: '' };
     expect(pushLine(ok, devbox)).toBe('Pushed to devbox:~/code/app/.agents/skills/foo');
     expect(pushLine({ ...ok, ok: false, message: 'no SSH host' }, devbox)).toBe('no SSH host');
+  });
+});
+
+describe('discovered hosts', () => {
+  it('prefills an ssh draft with the alias and a non-default port, leaving the path to type', () => {
+    const d = draftForDiscovered({ name: 'devbox', host: 'devbox', port: 2222 });
+    expect(d).toMatchObject({ label: 'devbox', kind: 'ssh', host: 'devbox', port: '2222', projectPath: '' });
+    expect(draftForDiscovered({ name: 'gpu', host: 'gpu.tail0.ts.net', port: 22 }).port).toBe('');
+    expect(draftError(d)).not.toBeNull();
+  });
+
+  it('describes an ssh alias by its target and a Tailscale peer by OS and address', () => {
+    expect(discoveredMeta({ host: 'devbox', source: 'ssh-config', hostName: '10.0.0.5', user: 'dev', port: 2222 })).toBe('dev@10.0.0.5:2222');
+    expect(discoveredMeta({ host: 'web', source: 'ssh-config' })).toBe('web');
+    expect(discoveredMeta({ host: 'gpu.tail0.ts.net', source: 'tailscale', os: 'linux' })).toBe('linux · gpu.tail0.ts.net');
   });
 });

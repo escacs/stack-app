@@ -1,7 +1,7 @@
 // Tests for the remembered route (src/remember.ts): what is worth saving and
 // when a saved route is restored at launch.
-import { describe, expect, it } from 'vitest';
-import { parseCollapsed, readViewMode, restoreRoute, routeToRemember, toggleKey, writeViewMode } from './remember';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseCollapsed, readProjectTab, readViewMode, restoreRoute, routeToRemember, toggleKey, writeProjectTab, writeViewMode } from './remember';
 
 describe('routeToRemember', () => {
   it('remembers the real views and their deep paths', () => {
@@ -73,5 +73,30 @@ describe('view mode', () => {
   it('opens on folders when nothing is stored or storage is unavailable', () => {
     expect(readViewMode('project')).toBe('folders');
     expect(() => writeViewMode('project', 'list')).not.toThrow();
+  });
+});
+
+describe('project tab', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stubStorage = () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    return store;
+  };
+
+  it('opens a remembered Worktrees tab as Branches', () => {
+    const store = stubStorage();
+    store.set('stack-app.project-tab', JSON.stringify({ '/p': ['worktrees'] }));
+    expect(readProjectTab('/p')).toBe('branches');
+  });
+
+  it('keeps Branches and Threads per project, Imports otherwise', () => {
+    stubStorage();
+    writeProjectTab('/p', 'threads');
+    writeProjectTab('/q', 'branches');
+    expect(readProjectTab('/p')).toBe('threads');
+    expect(readProjectTab('/q')).toBe('branches');
+    expect(readProjectTab('/r')).toBe('imports');
+    expect(readProjectTab(null)).toBe('imports');
   });
 });

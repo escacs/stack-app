@@ -22,6 +22,7 @@ export function FolderRow(props: {
   onPick: (ev: MouseEvent) => void;
   onOpen: () => void;
   onImport: () => void;
+  onContextMenu?: (ev: MouseEvent) => void;
 }) {
   const f = () => props.folder;
   const tip = () => {
@@ -53,6 +54,7 @@ export function FolderRow(props: {
       title={tip()}
       onClick={(ev) => props.onPick(ev)}
       onDblClick={() => props.onOpen()}
+      onContextMenu={(ev) => props.onContextMenu?.(ev)}
     >
       <span class="erow__lead">
         <Icon name="folder" size={15} class="erow__fold" />

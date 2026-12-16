@@ -12,6 +12,7 @@
 //   each already has one home (Settings › General, the brand).
 import { placeFixed } from '../menuPlace';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import {
   appUpdate,
   attentionCount,
@@ -25,9 +26,11 @@ import {
   switchProject,
   switchTargetDir,
   switchWorker,
+  unlistProject,
   workerName,
   workers,
 } from '../store';
+import { pushToast } from '../toast';
 import { DESTINATIONS, destinationOf, href, resolveView, type Destination } from '../router';
 import { Icon } from '../icons';
 import { openPalette } from '../overlays';
@@ -36,7 +39,7 @@ import { t3Info, worktreeLabel } from '../t3';
 import { rovingGroup } from '../roving';
 import { roleLabel } from '../repoAccess';
 import { Keys } from './Palette';
-import { slideIndicator } from '../layout';
+import { slideIndicator, usePresence } from '../layout';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
@@ -50,6 +53,7 @@ const DEST_LABEL: Record<Destination, string> = {
 /** Menus share one keyboard model: arrows move, Home/End jump, Esc/Tab close. */
 function useMenu() {
   const [open, setOpen] = createSignal(false);
+  const pres = usePresence(open);
   const [pos, setPos] = createSignal({ top: 0, left: 0, right: 0 });
   let trigger: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
@@ -67,11 +71,12 @@ function useMenu() {
     if (open()) return close(true);
     trigger = btn;
     const r = btn.getBoundingClientRect();
-    setPos({ top: r.bottom + 6, left: r.left, right: Math.max(8, window.innerWidth - r.right) });
+    const align = r.left + r.width / 2 < window.innerWidth / 2 ? 'start' : 'end';
+    setPos({ top: r.bottom + 4, left: r.left, right: Math.max(8, window.innerWidth - r.right) });
     setOpen(true);
     document.addEventListener('pointerdown', onDoc, true);
     queueMicrotask(() => {
-      if (menu) placeFixed(menu, r);
+      if (menu) placeFixed(menu, r, 4, align);
       items()[0]?.focus();
     });
   }
@@ -96,7 +101,7 @@ function useMenu() {
     close(false);
     fn();
   };
-  return { open, pos, show, close, onKey, pick, setMenu: (el: HTMLDivElement) => (menu = el) };
+  return { open, mounted: pres.mounted, leaving: pres.leaving, pos, show, close, onKey, pick, setMenu: (el: HTMLDivElement) => (menu = el) };
 }
 
 /** `my-app · main ▾`: the open project and worktree, and the way to switch either. */
@@ -126,12 +131,14 @@ export function ScopeSwitcher() {
           <Icon name="chevronDown" size={11} class="scopepill__caret" />
         </Show>
       </button>
-      <Show when={m.open()}>
+      <Show when={m.mounted()}>
+        <Portal>
         <div
           ref={m.setMenu}
           class="pillmenu"
           role="menu"
           aria-label="Project and worktree"
+          data-leaving={m.leaving() ? '' : undefined}
           style={{ top: `${m.pos().top}px`, left: `${m.pos().left}px` }}
           onKeyDown={m.onKey}
         >
@@ -159,11 +166,23 @@ export function ScopeSwitcher() {
             <p class="pillmenu__group">Recent projects</p>
             <For each={recents()}>
               {(p) => (
-                <button type="button" role="menuitem" class="pillmenu__item" title={p} onClick={m.pick(() => void chooseProject(p))}>
-                  <Icon name="folder" size={14} />
-                  <span class="pillmenu__label">{leaf(p)}</span>
-                  <span class="pillmenu__meta">{p.split(/[\\/]+/).filter(Boolean).slice(-3, -1).join('/')}</span>
-                </button>
+                <div class="pillmenu__row">
+                  <button type="button" role="menuitem" class="pillmenu__item" title={p} onClick={m.pick(() => void chooseProject(p))}>
+                    <Icon name="folder" size={14} />
+                    <span class="pillmenu__label">{leaf(p)}</span>
+                    <span class="pillmenu__meta">{p.split(/[\\/]+/).filter(Boolean).slice(-3, -1).join('/')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="pillmenu__x"
+                    tabindex="-1"
+                    aria-label={`Unlist ${leaf(p)}`}
+                    title="Unlist: remove from recent projects (files on disk stay)"
+                    onClick={() => void unlistWithToast(p)}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
               )}
             </For>
             <div class="pillmenu__sep" role="separator" />
@@ -174,8 +193,30 @@ export function ScopeSwitcher() {
             <Keys combo={{ mod: true, key: 'o' }} />
           </button>
         </div>
+        </Portal>
       </Show>
     </>
+  );
+}
+
+/** Unlist a recent project and say so; nothing on disk is touched. */
+export async function unlistWithToast(path: string): Promise<void> {
+  const err = await unlistProject(path);
+  if (err) pushToast({ tone: 'error', title: 'Could not unlist the project', description: err });
+  else pushToast({ tone: 'success', title: 'Removed from list', description: `${leaf(path)}: files on disk untouched.`, ttl: 3000 });
+}
+
+/** On Settings the header swaps the project scope and destinations for one way back and the page name. */
+export function SettingsBack(props: { href: string }) {
+  return (
+    <div class="setback">
+      <a class="setback__btn" href={props.href} title="Back (Esc)" aria-label="Back">
+        <Icon name="chevronLeft" size={16} />
+        <span>Back</span>
+      </a>
+      <span class="setback__sep" aria-hidden="true" />
+      <h1 class="setback__title">Settings</h1>
+    </div>
   );
 }
 
@@ -283,12 +324,14 @@ export function HeaderTools(props: { scenario: string; segs: string[] }) {
         </Show>
       </button>
 
-      <Show when={m.open()}>
+      <Show when={m.mounted()}>
+        <Portal>
         <div
           ref={m.setMenu}
           class="pillmenu"
           role="menu"
           aria-label="Account"
+          data-leaving={m.leaving() ? '' : undefined}
           style={{ top: `${m.pos().top}px`, right: `${m.pos().right}px` }}
           onKeyDown={m.onKey}
         >
@@ -340,6 +383,7 @@ export function HeaderTools(props: { scenario: string; segs: string[] }) {
             </button>
           </Show>
         </div>
+        </Portal>
       </Show>
     </>
   );

@@ -145,14 +145,16 @@ export function writeCollapsed(scope: string, keys: ReadonlySet<string>): void {
 
 const PROJECT_TAB_KEY = 'stack-app.project-tab';
 
-export type ProjectTab = 'imports' | 'worktrees' | 'threads';
+/** `worktrees` is the old name of Branches (it listed worktrees only). */
+export type ProjectTab = 'imports' | 'branches' | 'threads';
 
 export function readProjectTab(project: string | null): ProjectTab {
   if (!project) return 'imports';
   try {
     const all = parseCollapsed(localStorage.getItem(PROJECT_TAB_KEY));
     const v = all[project]?.[0];
-    return v === 'worktrees' || v === 'threads' ? v : 'imports';
+    if (v === 'worktrees' || v === 'branches') return 'branches';
+    return v === 'threads' ? v : 'imports';
   } catch {
     return 'imports';
   }

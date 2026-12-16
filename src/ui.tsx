@@ -1,9 +1,10 @@
 // Shared bits: structured op results, state chips, git markers, errors.
 import { placeFixed, placePicker } from './menuPlace';
 import { For, Show, createSignal, createUniqueId, onCleanup, splitProps, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { Icon, type IconName } from './icons';
 import { rovingGroup } from './roving';
-import { slideIndicator } from './layout';
+import { slideIndicator, usePresence } from './layout';
 import type { OpSection } from './json';
 import { STATE_WORD } from './vocab';
 import { humanizeCliError, humanizeOp, nameIds, type Human } from './humanize';
@@ -693,6 +694,7 @@ export type OverflowItem = {
 export function OverflowMenu(props: { disabled?: boolean; items: () => OverflowItem[]; label?: string }) {
   const [open, setOpen] = createSignal(false);
   const [pos, setPos] = createSignal({ top: 0, right: 0 });
+  const pres = usePresence(open);
   let btn: HTMLButtonElement | undefined;
   let menu: HTMLDivElement | undefined;
   const label = () => props.label ?? 'More actions';
@@ -724,10 +726,10 @@ export function OverflowMenu(props: { disabled?: boolean; items: () => OverflowI
     if (props.disabled || !props.items().length) return;
     const r = btn?.getBoundingClientRect();
     if (!r) return;
-    setPos({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    setPos({ top: r.bottom + 4, right: window.innerWidth - r.right });
     setOpen(true);
     queueMicrotask(() => {
-      if (menu) placeFixed(menu, r);
+      if (menu) placeFixed(menu, r, 4);
       menu?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     });
     document.addEventListener('pointerdown', onDoc, true);
@@ -762,12 +764,15 @@ export function OverflowMenu(props: { disabled?: boolean; items: () => OverflowI
       >
         <span aria-hidden="true">⋯</span>
       </button>
-      <Show when={open()}>
+      {/* In a Portal: a transformed pane would otherwise anchor `position: fixed` and drop the menu far below ⋯. */}
+      <Show when={pres.mounted()}>
+        <Portal>
         <div
           ref={menu}
           class="pillmenu"
           role="menu"
           aria-label={label()}
+          data-leaving={pres.leaving() ? '' : undefined}
           style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
           onKeyDown={onMenuKey}
         >
@@ -791,6 +796,7 @@ export function OverflowMenu(props: { disabled?: boolean; items: () => OverflowI
             )}
           </For>
         </div>
+        </Portal>
       </Show>
     </>
   );

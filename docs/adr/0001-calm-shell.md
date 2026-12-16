@@ -48,7 +48,9 @@ Do not reintroduce a context sidebar or a second home for an action listed above
 - Project › Imports, Browse and Repo › Entries open on folder cards, one per kind
   (`layout.tsx` `FolderGrid`), with a Folders / List toggle (`ViewToggle`, remembered per
   machine) and a crumb trail when drilled in (`Crumbs`: `Imports / Workers`,
-  `Catalog / Skills`, `Entries / Skills`). A search always lists matches across every kind.
+  `Catalog / Skills`, `Entries / Skills`). At the root the tab names the list, so no root
+  crumb repeats it. Inside a folder the toggle stays in that folder: Folders shows its
+  entries as cards (`CardGrid`), List as rows. A search always lists matches across every kind.
 - Project's overview leads with "Needs you" cards, one per attention group. Each card is
   that group's header in the overview, so Update all N and Restore N files sit on it; the
   list view keeps them on the group header. These are not stat chips: every card opens
@@ -61,7 +63,16 @@ Do not reintroduce a context sidebar or a second home for an action listed above
   and `--ease-exit`: a sliding indicator on the header destinations, pane tabs and
   segmented controls (`slideIndicator`), a drill morph between folder levels, and a
   details pane that slides in and out (`Presence`). At 960px and below the details pane
-  is a sheet over the list. Reduced motion turns all of it off.
+  fills the workspace with Back in its header; the list stays mounted under it. An
+  entrance plays once per element (`installEnterOnce` marks it `data-entered`), so no click
+  or state change replays it. Menus and popovers render in a `<Portal>` and fade out.
+  Reduced motion turns all of it off.
+- Right-click opens one context menu (`openContextMenu`) on project, import, catalog and
+  repo rows and cards; it only repeats actions that already have a home.
+- Settings is an app-level page: the header shows Back and "Settings" in place of the
+  project scope and destinations.
+- Project's second tab is Branches (git branches and worktrees, no T3 Code needed);
+  Threads shows only when T3 Code has threads for the project.
 
 ## Transitional
 

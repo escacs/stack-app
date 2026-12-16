@@ -20,7 +20,7 @@ import {
   type ShowJson,
 } from '../json';
 import { createAnswerCache, previewCache, previewKey, type CatalogIndex } from '../browseData';
-import { config, lock } from '../store';
+import { authInfo, config, lock } from '../store';
 import { fileCountLabel } from '../plan';
 import { visibleTags } from '../tags';
 import { remotesOf } from '../remotes';
@@ -31,7 +31,7 @@ import { pushToast } from '../toast';
 import { Alert, Button, CliErr, Empty, IconButton, LinkButton } from '../ui';
 import { LABEL } from '../vocab';
 import { Icon } from '../icons';
-import { slideIndicator } from '../layout';
+import { GithubAvatar, GithubHandle, slideIndicator } from '../layout';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
 import { href } from '../router';
 import { T3Inject } from './T3Inject';
@@ -299,7 +299,12 @@ export function EntryPreview(props: {
     <section id={props.leaving ? undefined : 'entry-preview'} class="epv" tabindex="-1" aria-label="Entry details" data-leaving={props.leaving ? '' : undefined} inert={props.leaving || undefined}>
       <header class="epv__top">
         <div class="epv__top-bar">
-          {/* The kind crumb and the close button read the same at every width: on a compact window the pane is a sheet over the list. */}
+          {/* On a compact window the inspector fills the workspace: Back returns to the list. */}
+          <Show when={props.narrow}>
+            <button type="button" class="details__back epv__backbtn" title="Back to the list (Esc)" aria-label="Back to the list" onClick={() => props.onBack()}>
+              <Icon name="chevronLeft" size={16} />
+            </button>
+          </Show>
           <a class="epv__crumb" href={href(props.scenario, 'browse', pluralOf(e()?.kind ?? ''))}>
             {pluralOf(e()?.kind ?? '').replace(/^./, (c) => c.toUpperCase())}
           </a>
@@ -445,7 +450,9 @@ export function EntryPreview(props: {
         </div>
         <div class="epv__titleblock">
           <h1 class="epv__title" id="stack-entry">
-            <Sprite kind={e()?.kind ?? ''} origin={e()?.origin ?? ''} />
+            <Show when={e()?.github?.[0]} fallback={<Sprite kind={e()?.kind ?? ''} origin={e()?.origin ?? ''} />}>
+              {(gh) => <GithubAvatar login={gh()} size={24} />}
+            </Show>
             <span class="epv__title-text">{e()?.name ?? id()}</span>
             <Show when={e()?.status && e().status !== 'stable'}>
               <Face status={e()?.status ?? ''} />
@@ -453,6 +460,13 @@ export function EntryPreview(props: {
           </h1>
           <Show when={e()?.summary}>
             <p class="epv__summary">{e()?.summary}</p>
+          </Show>
+          <Show when={e()?.github?.length}>
+            <p class="epv__github">
+              <For each={e()?.github ?? []}>
+                {(gh) => <GithubHandle login={gh} you={!!authInfo()?.login && authInfo()?.login?.toLowerCase() === gh.toLowerCase()} />}
+              </For>
+            </p>
           </Show>
         </div>
         <div class="epv__tabs" role="tablist" aria-label="Entry sections" ref={(el) => slideIndicator(el, '.epv__tab[data-active]')}>

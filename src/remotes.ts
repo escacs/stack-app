@@ -145,3 +145,15 @@ export function pushLine(r: RemotePushResult, t: RemoteTarget): string {
   if (!r.ok) return r.message;
   return `Pushed to ${t.label || t.host}:${r.remotePath}`;
 }
+
+/** A host found in ~/.ssh/config or on the tailnet, as a form draft: name and host filled, only the project path left to type. */
+export function draftForDiscovered(h: { name: string; host: string; port?: number }): RemoteDraft {
+  return { ...emptyDraft(), label: h.name, kind: 'ssh', host: h.host, port: h.port && h.port !== 22 ? String(h.port) : '' };
+}
+
+/** One quiet line for a discovered host: `user@HostName:port` for an ssh alias, the OS and address for a Tailscale peer. */
+export function discoveredMeta(h: { host: string; source: string; hostName?: string; user?: string; port?: number; os?: string }): string {
+  if (h.source === 'tailscale') return [h.os, h.host].filter(Boolean).join(' · ');
+  const target = `${h.user ? `${h.user}@` : ''}${h.hostName ?? h.host}${h.port && h.port !== 22 ? `:${h.port}` : ''}`;
+  return target;
+}

@@ -4,8 +4,9 @@
 // one 48px header row, an optional single notice strip, and its own scroll.
 // Lists are `SectionHeader` groups of fixed-slot `ListRow`s. Nothing here
 // knows about stack data.
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount, untrack, type JSX } from 'solid-js';
-import { placeFixed } from './menuPlace';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { placeAt, placeFixed } from './menuPlace';
 import { Icon, type IconName } from './icons';
 
 /** A pane surface: header slot, one notice strip, a scrolling body. */
@@ -76,6 +77,26 @@ export function PaneHeader(props: {
 const reducedMotion = (): boolean =>
   document.documentElement.dataset.reduceMotion === 'true' ||
   (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+/** Entrance keyframes (calm.css) that must play once per element, never again. */
+const ENTRANCES = new Set(['calm-view-in', 'calm-pane-in', 'calm-sheet-in', 'calm-drill-in', 'calm-drill-out', 'calm-card-in', 'calm-pop-in', 'calm-section-in']);
+
+/**
+ * Entrances play exactly once per mounted element. When one ends, the element
+ * gets `data-entered` and calm.css drops its animation for good, so a later
+ * restyle (a click or focus changing an attribute, a state flag, the
+ * engine re-resolving the animation list) can never replay it, and no filled
+ * transform lingers to become the containing block of fixed popups. A
+ * remount (a real route or folder change) is a new element and animates again.
+ */
+export function installEnterOnce(root: Document = document): () => void {
+  const done = (ev: AnimationEvent) => {
+    const el = ev.target as HTMLElement | null;
+    if (el && ENTRANCES.has(ev.animationName) && !el.hasAttribute('data-leaving')) el.setAttribute('data-entered', '');
+  };
+  root.addEventListener('animationend', done, true);
+  return () => root.removeEventListener('animationend', done, true);
+}
 
 /** How long the sliding indicator glides (matches `--dur-morph` in calm.css). */
 const SLIDE_MS = 420;
@@ -287,6 +308,8 @@ export function ListRow(props: {
   tall?: boolean;
   id?: string;
   dim?: boolean;
+  /** Right-click: open this row's context menu (see `openContextMenu`). */
+  onContextMenu?: (ev: MouseEvent) => void;
 }) {
   const lead = () =>
     props.lead ?? (props.icon ? <Icon name={props.icon} size={15} /> : null);
@@ -315,6 +338,7 @@ export function ListRow(props: {
       data-dim={props.dim ? '' : undefined}
       data-open={props.href || props.onOpen ? '' : undefined}
       title={props.title}
+      onContextMenu={(ev) => props.onContextMenu?.(ev)}
     >
       <Show
         when={props.href}
@@ -583,25 +607,50 @@ export type FolderItem = {
   action?: JSX.Element;
   title?: string;
   dim?: boolean;
+  onContextMenu?: (ev: MouseEvent) => void;
 };
+
+/**
+ * Render items by their `key`, not by object identity: hosts rebuild their
+ * item objects whenever any data behind them changes (a lock re-read, the
+ * catalog landing), and a plain `<For>` over fresh objects would remount every
+ * card and replay its entrance. Here a card mounts once per key and reads the
+ * latest item through `item()`.
+ */
+function ByKey<T extends { key: string }>(props: { items: T[]; children: (item: () => T, index: () => number) => JSX.Element }) {
+  const byKey = createMemo(() => new Map(props.items.map((it) => [it.key, it])));
+  const keys = createMemo(() => props.items.map((it) => it.key), undefined, {
+    equals: (a, b) => a.length === b.length && a.every((k, i) => k === b[i]),
+  });
+  return (
+    <For each={keys()}>
+      {(k, i) => {
+        // The last value is kept, so a card that is leaving never reads undefined.
+        let last = untrack(byKey).get(k) as T;
+        const item = () => (last = byKey().get(k) ?? last);
+        return props.children(item, i);
+      }}
+    </For>
+  );
+}
 
 /** A calm grid of folder cards: borderless panel fills, one icon tile, a label and one quiet line. */
 export function FolderGrid(props: { label: string; items: FolderItem[]; variant?: 'attention' }) {
   return (
     <div class="fgrid" role="list" aria-label={props.label} data-variant={props.variant}>
-      <For each={props.items}>
+      <ByKey items={props.items}>
         {(it) => {
           const body = (
             <>
               <span class="fcard__icon" aria-hidden="true">
-                <Show when={it.tone} fallback={<Icon name={it.icon ?? 'folder'} size={16} />}>
-                  <span class="statedot" data-tone={it.tone} />
+                <Show when={it().tone} fallback={<Icon name={it().icon ?? 'folder'} size={16} />}>
+                  <span class="statedot" data-tone={it().tone} />
                 </Show>
               </span>
               <span class="fcard__text">
-                <span class="fcard__label">{it.label}</span>
-                <Show when={it.meta}>
-                  <span class="fcard__meta">{it.meta}</span>
+                <span class="fcard__label">{it().label}</span>
+                <Show when={it().meta}>
+                  <span class="fcard__meta">{it().meta}</span>
                 </Show>
               </span>
               <span class="fcard__chev" aria-hidden="true">
@@ -610,27 +659,142 @@ export function FolderGrid(props: { label: string; items: FolderItem[]; variant?
             </>
           );
           return (
-            <div class="fcard" role="listitem" data-tone={it.tone} data-dim={it.dim ? '' : undefined} data-has-action={it.action ? '' : undefined}>
+            <div
+              class="fcard"
+              role="listitem"
+              data-tone={it().tone}
+              data-dim={it().dim ? '' : undefined}
+              data-has-action={it().action ? '' : undefined}
+              onContextMenu={(ev) => it().onContextMenu?.(ev)}
+            >
               <Show
-                when={it.href}
+                when={it().href}
                 fallback={
-                  <button type="button" class="fcard__hit" title={it.title} onClick={() => it.onOpen?.()}>
+                  <button type="button" class="fcard__hit" title={it().title} onClick={() => it().onOpen?.()}>
                     {body}
                   </button>
                 }
               >
-                <a class="fcard__hit" href={it.href} title={it.title} onClick={() => it.onOpen?.()}>
+                <a class="fcard__hit" href={it().href} title={it().title} onClick={() => it().onOpen?.()}>
                   {body}
                 </a>
               </Show>
-              <Show when={it.action}>
-                <span class="fcard__action">{it.action}</span>
+              <Show when={it().action}>
+                <span class="fcard__action">{it().action}</span>
               </Show>
             </div>
           );
         }}
-      </For>
+      </ByKey>
     </div>
+  );
+}
+
+export type CardItem = {
+  key: string;
+  icon?: IconName;
+  /** Replaces the icon tile's content (a kind sprite, a GitHub avatar). */
+  lead?: JSX.Element;
+  name: JSX.Element;
+  /** A quiet line beside the name (`@login`). */
+  sub?: JSX.Element;
+  /** One short state (a StateWord) in the card's foot. */
+  state?: JSX.Element;
+  /** A two-line snippet: the summary. */
+  desc?: JSX.Element;
+  href?: string;
+  onOpen?: () => void;
+  /** One action in the foot, outside the hit area. */
+  action?: JSX.Element;
+  selected?: boolean;
+  dim?: boolean;
+  title?: string;
+  onContextMenu?: (ev: MouseEvent) => void;
+};
+
+/**
+ * The grid view inside a drilled-in folder: one card per entry (icon or
+ * avatar, name, a two-line summary, one state and one action), filling wide
+ * windows instead of stretching a single-line row across them.
+ */
+export function CardGrid(props: { label: string; items: CardItem[] }) {
+  return (
+    <div class="ecards" role="list" aria-label={props.label}>
+      <ByKey items={props.items}>
+        {(it) => {
+          const body = (
+            <>
+              <span class="ecard__lead" aria-hidden="true">
+                <Show when={it().lead} fallback={<Icon name={it().icon ?? 'box'} size={16} />}>
+                  {it().lead}
+                </Show>
+              </span>
+              <span class="ecard__text">
+                <span class="ecard__name">{it().name}</span>
+                <Show when={it().sub}>
+                  <span class="ecard__sub">{it().sub}</span>
+                </Show>
+              </span>
+            </>
+          );
+          return (
+            <div
+              class="ecard"
+              role="listitem"
+              data-selected={it().selected ? '' : undefined}
+              data-dim={it().dim ? '' : undefined}
+              onContextMenu={(ev) => it().onContextMenu?.(ev)}
+            >
+              <Show
+                when={it().href}
+                fallback={
+                  <button type="button" class="ecard__hit" title={it().title} aria-current={it().selected ? 'true' : undefined} onClick={() => it().onOpen?.()}>
+                    {body}
+                  </button>
+                }
+              >
+                <a class="ecard__hit" href={it().href} title={it().title} aria-current={it().selected ? 'true' : undefined} onClick={() => it().onOpen?.()}>
+                  {body}
+                </a>
+              </Show>
+              <span class="ecard__desc">{it().desc}</span>
+              <span class="ecard__foot">
+                <span class="ecard__state">{it().state}</span>
+                <Show when={it().action}>
+                  <span class="ecard__action">{it().action}</span>
+                </Show>
+              </span>
+            </div>
+          );
+        }}
+      </ByKey>
+    </div>
+  );
+}
+
+/** A GitHub login's avatar (`github.com/<login>.png`), with its first letter when the image cannot load. */
+export function GithubAvatar(props: { login: string; size?: number; class?: string }) {
+  const [failed, setFailed] = createSignal(false);
+  createEffect(on(() => props.login, () => setFailed(false), { defer: true }));
+  const size = () => props.size ?? 20;
+  return (
+    <span
+      class={`ghav${props.class ? ` ${props.class}` : ''}`}
+      style={{ width: `${size()}px`, height: `${size()}px`, 'font-size': `${Math.max(9, Math.round(size() * 0.48))}px` }}
+      aria-hidden="true"
+    >
+      <Show when={!failed()} fallback={<span class="ghav__letter">{props.login.slice(0, 1).toUpperCase()}</span>}>
+        <img
+          class="ghav__img"
+          src={`https://github.com/${encodeURIComponent(props.login)}.png?size=64`}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          referrerpolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      </Show>
+    </span>
   );
 }
 
@@ -734,10 +898,78 @@ export function ViewToggle<T extends string>(props: { label: string; value: T; o
   );
 }
 
-/** A click-to-open popover anchored under its trigger (role details, source pickers). */
-export function Popover(props: { trigger: JSX.Element; label: string; class?: string; triggerClass?: string; title?: string; children: JSX.Element }) {
+/** `@login` with its avatar, linking to the GitHub profile, and a quiet "You" when it is the signed-in account. */
+export function GithubHandle(props: { login: string; you?: boolean }) {
+  return (
+    <span class="ghhandle">
+      <GithubAvatar login={props.login} size={16} />
+      <a class="ghhandle__link" href={`https://github.com/${encodeURIComponent(props.login)}`} target="_blank" rel="noopener noreferrer" title={`Open @${props.login} on GitHub`}>
+        @{props.login}
+      </a>
+      <Show when={props.you}>
+        <span class="pill ghhandle__you">You</span>
+      </Show>
+    </span>
+  );
+}
+
+/**
+ * Keeps a popup mounted for `ms` after it closes, with `leaving()` true, so it
+ * fades out instead of vanishing. Reopening while it fades reuses the element.
+ */
+export function usePresence(open: () => boolean, ms = 120): { mounted: () => boolean; leaving: () => boolean } {
+  const [mounted, setMounted] = createSignal(untrack(open));
+  const [leaving, setLeaving] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(
+    on(
+      open,
+      (o) => {
+        if (timer) clearTimeout(timer);
+        timer = undefined;
+        if (o) {
+          setLeaving(false);
+          setMounted(true);
+          return;
+        }
+        if (!untrack(mounted)) return;
+        if (reducedMotion()) {
+          setMounted(false);
+          return;
+        }
+        setLeaving(true);
+        timer = setTimeout(() => {
+          timer = undefined;
+          setLeaving(false);
+          setMounted(false);
+        }, ms);
+      },
+      { defer: true },
+    ),
+  );
+  onCleanup(() => timer && clearTimeout(timer));
+  return { mounted, leaving };
+}
+
+/**
+ * A click-to-open popover anchored 4px under its trigger (role details, source
+ * pickers, the branch switcher). It renders in a `<Portal>` on `document.body`:
+ * a pane's transform or containment would otherwise become the containing
+ * block of `position: fixed` and drop the popover far from its trigger.
+ * `children` may take a `close` callback.
+ */
+export function Popover(props: {
+  trigger: JSX.Element;
+  label: string;
+  class?: string;
+  triggerClass?: string;
+  title?: string;
+  align?: 'start' | 'end';
+  onOpen?: () => void;
+  children: JSX.Element | ((close: () => void) => JSX.Element);
+}) {
   const [open, setOpen] = createSignal(false);
-  const [pos, setPos] = createSignal({ top: 0, right: 0 });
+  const pres = usePresence(open);
   let btn: HTMLButtonElement | undefined;
   let pop: HTMLDivElement | undefined;
   const onDoc = (ev: PointerEvent) => {
@@ -751,25 +983,54 @@ export function Popover(props: { trigger: JSX.Element; label: string; class?: st
       close(true);
     }
   };
-  function close(refocus: boolean) {
-    setOpen(false);
+  const onResize = () => close(false);
+  function detach() {
     document.removeEventListener('pointerdown', onDoc, true);
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', onResize);
+  }
+  function close(refocus: boolean) {
+    setOpen(false);
+    detach();
     if (refocus) btn?.focus();
   }
+  // Content that lands after opening (a list read on open) re-places the popover, so it never grows off-screen.
+  let ro: ResizeObserver | undefined;
+  let placed = '';
+  const place = () => {
+    const r = btn?.getBoundingClientRect();
+    if (!pop || !r || !open()) return;
+    // Placing can cap the height; that resize must not trigger another placement.
+    if (`${pop.offsetWidth}x${pop.offsetHeight}` === placed) return;
+    placeFixed(pop, r, 4, props.align ?? 'end');
+    placed = `${pop.offsetWidth}x${pop.offsetHeight}`;
+  };
   function show() {
     const r = btn?.getBoundingClientRect();
     if (!r) return;
-    setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
     setOpen(true);
-    queueMicrotask(() => pop && placeFixed(pop, r));
+    props.onOpen?.();
+    queueMicrotask(() => {
+      placed = '';
+      place();
+      if (pop && typeof ResizeObserver === 'function') {
+        ro?.disconnect();
+        ro = new ResizeObserver(place);
+        ro.observe(pop);
+      }
+    });
     document.addEventListener('pointerdown', onDoc, true);
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onResize);
   }
   onCleanup(() => {
-    document.removeEventListener('pointerdown', onDoc, true);
-    document.removeEventListener('keydown', onKey, true);
+    detach();
+    ro?.disconnect();
   });
+  const body = () => {
+    const c = props.children;
+    return typeof c === 'function' ? (c as (close: () => void) => JSX.Element)(() => close(true)) : c;
+  };
   return (
     <>
       <button
@@ -783,19 +1044,163 @@ export function Popover(props: { trigger: JSX.Element; label: string; class?: st
       >
         {props.trigger}
       </button>
-      <Show when={open()}>
-        <div
-          ref={pop}
-          class={`popover${props.class ? ` ${props.class}` : ''}`}
-          role="dialog"
-          aria-label={props.label}
-          style={{ top: `${pos().top}px`, right: `${pos().right}px` }}
-        >
-          {props.children}
-        </div>
+      <Show when={pres.mounted()}>
+        <Portal>
+          <div
+            ref={pop}
+            class={`popover${props.class ? ` ${props.class}` : ''}`}
+            role="dialog"
+            aria-label={props.label}
+            data-leaving={pres.leaving() ? '' : undefined}
+          >
+            {body()}
+          </div>
+        </Portal>
       </Show>
     </>
   );
+}
+
+export type MenuItem =
+  | { key: string; label: string; icon?: IconName; danger?: boolean; disabled?: boolean; title?: string; onPick: () => void; separator?: undefined }
+  | { key: string; separator: true };
+
+type ContextState = { x: number; y: number; items: MenuItem[]; label: string };
+const [ctxMenu, setCtxMenu] = createSignal<ContextState | null>(null);
+
+/**
+ * Open the app's right-click menu at the pointer (or under the focused element
+ * when the keyboard's menu key fired it). Nothing opens, and the webview's own
+ * menu stays, when no item is actionable.
+ */
+export function openContextMenu(ev: MouseEvent, items: MenuItem[], label = 'Actions'): void {
+  const list = items.filter((it, i, all) => {
+    if (!it.separator) return true;
+    // No leading, trailing or doubled separators.
+    return i > 0 && i < all.length - 1 && !all[i - 1].separator;
+  });
+  if (!list.some((it) => !it.separator)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  let { clientX: x, clientY: y } = ev;
+  if (!x && !y) {
+    const r = (ev.currentTarget as HTMLElement | null)?.getBoundingClientRect?.();
+    if (r) {
+      x = r.left + 16;
+      y = r.bottom;
+    }
+  }
+  setCtxMenu({ x, y, items: list, label });
+}
+
+/** Mounted once by the shell: the menu `openContextMenu` shows, on the raised surface, dismissed by Esc, a click outside, scroll or resize. */
+export function ContextMenuHost() {
+  const pres = usePresence(() => ctxMenu() != null);
+  const [shown, setShown] = createSignal<ContextState | null>(null);
+  let menu: HTMLDivElement | undefined;
+  let back: HTMLElement | null = null;
+  const items = (): HTMLElement[] => [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  const close = (refocus = false) => {
+    setCtxMenu(null);
+    if (refocus) back?.focus?.();
+  };
+  const onDoc = (ev: PointerEvent) => {
+    if (!menu?.contains(ev.target as Node)) close();
+  };
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' || ev.key === 'Tab') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      close(true);
+    }
+  };
+  const onAway = () => close();
+  createEffect(
+    on(ctxMenu, (c) => {
+      if (!c) return;
+      setShown(c);
+      back = document.activeElement as HTMLElement | null;
+      queueMicrotask(() => {
+        if (!menu) return;
+        placeAt(menu, c.x, c.y);
+        items()[0]?.focus({ preventScroll: true });
+      });
+      document.addEventListener('pointerdown', onDoc, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('resize', onAway);
+      window.addEventListener('blur', onAway);
+      document.addEventListener('wheel', onAway, { capture: true, passive: true });
+      onCleanup(() => {
+        document.removeEventListener('pointerdown', onDoc, true);
+        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('resize', onAway);
+        window.removeEventListener('blur', onAway);
+        document.removeEventListener('wheel', onAway, { capture: true });
+      });
+    }),
+  );
+  const onMenuKey = (ev: KeyboardEvent) => {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'ArrowDown') list[(i + 1) % list.length]?.focus();
+    else if (ev.key === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus();
+    else if (ev.key === 'Home') list[0]?.focus();
+    else if (ev.key === 'End') list[list.length - 1]?.focus();
+    else return;
+    ev.preventDefault();
+  };
+  return (
+    <Show when={pres.mounted() && shown()}>
+      {(c) => (
+        <Portal>
+          <div
+            ref={menu}
+            class="pillmenu ctxmenu"
+            role="menu"
+            aria-label={c().label}
+            data-leaving={pres.leaving() ? '' : undefined}
+            style={{ left: `${c().x}px`, top: `${c().y}px` }}
+            onKeyDown={onMenuKey}
+            onContextMenu={(ev) => ev.preventDefault()}
+          >
+            <For each={c().items}>
+              {(it) =>
+                it.separator ? (
+                  <div class="pillmenu__sep" role="separator" />
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="pillmenu__item"
+                    data-danger={it.danger ? '' : undefined}
+                    disabled={it.disabled}
+                    title={it.title}
+                    onClick={() => {
+                      close(true);
+                      it.onPick();
+                    }}
+                  >
+                    <Show when={it.icon}>{(n) => <Icon name={n()} size={14} />}</Show>
+                    <span class="pillmenu__label">{it.label}</span>
+                  </button>
+                )
+              }
+            </For>
+          </div>
+        </Portal>
+      )}
+    </Show>
+  );
+}
+
+/** Copy text to the clipboard; resolves false when the webview refuses. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A search field sized for a pane header (`/` focus is wired by the host when it wants it). */

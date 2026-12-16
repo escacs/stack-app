@@ -1,5 +1,6 @@
-// Settings → Remote hosts: linked T3 Connect environments, saved remote
-// projects (test / remove) and the inline add form. Remotes live in the app
+// Settings → Remote hosts: linked T3 Connect environments, hosts detected on
+// this machine (~/.ssh/config aliases, Tailscale peers) with a one-click Add,
+// saved remote projects (test / remove) and the inline add form. Remotes live in the app
 // config (hosts and paths only); auth stays with the user's ssh agent.
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import {
@@ -13,6 +14,8 @@ import {
 import { config, saveAppConfig } from '../store';
 import {
   draftError,
+  discoveredMeta,
+  draftForDiscovered,
   draftForEnv,
   draftToRemote,
   emptyDraft,
@@ -42,6 +45,11 @@ export function RemoteHosts() {
   const [saving, setSaving] = createSignal(false);
 
   const remotes = createMemo(() => remotesOf(config()));
+  // Detected hosts that no saved remote already points at.
+  const detected = createMemo(() => {
+    const saved = new Set(remotes().map((r) => r.host.replace(/^[^@]*@/, '')));
+    return (envs()?.discoveredHosts ?? []).filter((h) => !saved.has(h.host));
+  });
   const suggestions = createMemo(() => hostSuggestions(sshHosts(), envs()?.environments ?? []));
   const patch = (p: Partial<RemoteDraft>) => {
     setDraft((d) => ({ ...d, ...p }));
@@ -71,6 +79,8 @@ export function RemoteHosts() {
     setDraft(d);
     setFormErr(null);
     setAdding(true);
+    // A prefilled host leaves only the project path: start there.
+    if (d.host) queueMicrotask(() => document.querySelector<HTMLInputElement>('.remote-form input.mono')?.focus());
   }
 
   function editRemote(t: RemoteTarget): void {
@@ -180,6 +190,34 @@ export function RemoteHosts() {
           )}
         </Show>
       </div>
+
+      {/* Hosts detected on this machine */}
+      <Show when={detected().length > 0}>
+        <div class="settings__subgroup">
+          <div class="remote-head">
+            <h3 class="settings__subhead">Detected on this machine</h3>
+          </div>
+          <ul class="settings__list remote-list">
+            <For each={detected()}>
+              {(h) => (
+                <li class="remote-item">
+                  <span class="remote-dot" data-on={h.online ? '' : undefined} title={h.source === 'tailscale' ? 'Online on your tailnet' : 'From ~/.ssh/config (not probed)'} />
+                  <span class="remote-item__main">
+                    <span class="remote-item__name">
+                      {h.name}
+                      <span class="pill remote-item__src">{h.source === 'tailscale' ? 'Tailscale' : 'SSH config'}</span>
+                    </span>
+                    <span class="remote-item__meta mono" title={discoveredMeta(h)}>{discoveredMeta(h)}</span>
+                  </span>
+                  <Button size="sm" variant="ghost" title={`Add ${h.name} as a remote project: only the project path is left to fill in`} onClick={() => openForm(draftForDiscovered(h))}>
+                    <Icon name="plus" size={13} /> Add
+                  </Button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </div>
+      </Show>
 
       {/* Saved remote projects */}
       <div class="settings__subgroup">

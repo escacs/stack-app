@@ -53,7 +53,8 @@ import { t3Info } from '../t3';
 import { LABEL } from '../vocab';
 import { Alert, Button, CliErr, IconButton, LinkButton, OverflowMenu, Picker, TechDetails, type OverflowItem } from '../ui';
 import { Icon, kindIcon } from '../icons';
-import { Crumbs, FolderGrid, Presence, StateWord, ViewToggle, type Crumb } from '../layout';
+import { CardGrid, Crumbs, FolderGrid, GithubAvatar, Presence, StateWord, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type MenuItem } from '../layout';
+import { Sprite } from '../site';
 import { rovingBar } from '../roving';
 import { REFRESH_VIEW, useAction } from '../actions';
 import { BROWSE_TOGGLE_DETAILS } from '../nav';
@@ -115,7 +116,9 @@ import {
   folderImport,
   folderKey,
   foldersTouched,
+  folderSummary,
   listRows,
+  memberCountLabel,
   rowIds,
   selectionLabel,
   stableRows,
@@ -373,13 +376,15 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   /** The catalog root as folder cards: no kind, no search, no filter chips. */
   const gridMode = createMemo(() => view() === 'folders' && !specialMode() && !kind() && !library() && !searching() && chips().size === 0 && !routeSel().missing);
+  /** Inside a kind or library the toggle stays put: Folders shows its entries as cards, List as rows. */
+  const cardMode = createMemo(() => view() === 'folders' && !specialMode() && !!(kind() || library()) && !routeSel().missing);
   // Which way the list morphs: deeper (a folder opened) or back up.
   const depth = (): number => (library() ? 2 : kind() || presetsMode() ? 1 : 0);
-  const drillKey = createMemo(() => `${presetsMode() ? 'presets' : (kind() ?? '')}|${library() ?? ''}|${gridMode() ? 'grid' : 'list'}`);
+  const drillKey = createMemo(() => `${presetsMode() ? 'presets' : (kind() ?? '')}|${library() ?? ''}|${gridMode() ? 'grid' : cardMode() ? 'cards' : 'list'}`);
   let lastDepth: number | null = null;
   const drill = createMemo<'in' | 'out' | 'none'>(() => {
     drillKey();
-    const d = depth();
+    const d = untrack(depth);
     const p = lastDepth;
     lastDepth = d;
     return p === null || p === d ? 'none' : d > p ? 'in' : 'out';
@@ -1563,6 +1568,79 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     );
   };
 
+  const copyLabelled = async (title: string, text: string): Promise<void> => {
+    const ok = await copyText(text);
+    pushToast({ tone: ok ? 'success' : 'info', title: ok ? `Copied ${title.toLowerCase()}` : title, description: text, ttl: 2500 });
+  };
+  // Right-click on a catalog entry: open it, import it (when it can be), copy its id.
+  const entryMenu = (e: JsonEntry): MenuItem[] => [
+    { key: 'open', label: 'Open details', icon: 'chevronRight', onPick: () => openDetail(e) },
+    ...(!hasImported(e.id) && e.committed ? [{ key: 'import', label: 'Import…', icon: 'download' as const, disabled: importBusy(), onPick: () => openPlan(e) }] : []),
+    ...(hasImported(e.id) ? [{ key: 'project', label: 'Open in project', icon: 'folder' as const, onPick: () => (location.hash = href(props.scenario, 'project', ...e.id.split('/'))) }] : []),
+    { key: 'sep', separator: true },
+    { key: 'copy', label: 'Copy ID', icon: 'copy', onPick: () => void copyLabelled('Entry ID', e.id) },
+  ];
+  const folderMenu = (f: Folder): MenuItem[] => {
+    const imp = folderImport(f.members, hasImported);
+    return [
+      { key: 'open', label: 'Open folder', icon: 'folder', onPick: () => openFolder(f) },
+      ...(imp.state !== 'imported' && imp.state !== 'none' ? [{ key: 'import', label: 'Import all…', icon: 'download' as const, disabled: importBusy(), onPick: () => importFolder(f) }] : []),
+      { key: 'sep', separator: true },
+      { key: 'copy', label: 'Copy ID', icon: 'copy', onPick: () => void copyLabelled('Library ID', f.name) },
+    ];
+  };
+  const entryLead = (e: JsonEntry, size: number) => (
+    <Show when={e.github?.[0]} fallback={<Sprite kind={e.kind} origin={e.origin} />}>
+      {(gh) => <GithubAvatar login={gh()} size={size} />}
+    </Show>
+  );
+  // A kind or library in the Folders view: the same rows as cards.
+  const entryCards = (): CardItem[] =>
+    rows().map((r): CardItem => {
+      if (r.kind === 'folder') {
+        const f = r.folder;
+        const imp = folderImport(f.members, hasImported);
+        return {
+          key: r.key,
+          icon: 'folder',
+          name: f.name,
+          sub: memberCountLabel(f.members.length),
+          desc: folderSummary(f) || undefined,
+          state: imp.state === 'imported' ? <StateWord tone="success">Imported</StateWord> : undefined,
+          action:
+            imp.state !== 'imported' && imp.state !== 'none' ? (
+              <Button size="sm" variant="ghost" disabled={importBusy()} title={imp.reason ?? `Import its ${imp.ready.length} components`} onClick={() => importFolder(f)}>
+                Import all
+              </Button>
+            ) : undefined,
+          onOpen: () => openFolder(f),
+          title: `${f.name} library · ${memberCountLabel(f.members.length)}`,
+          onContextMenu: (ev) => openContextMenu(ev, folderMenu(f), `Library ${f.name}`),
+        };
+      }
+      const e = r.entry;
+      const imported = hasImported(e.id);
+      const upd = hasUpdate(e.id);
+      return {
+        key: r.key,
+        lead: entryLead(e, 32),
+        name: e.name ?? e.id,
+        sub: e.github?.[0] ? `@${e.github[0]}` : e.status && e.status !== 'stable' ? e.status : undefined,
+        desc: e.summary,
+        state: imported ? <StateWord tone={upd ? 'warning' : 'success'}>{upd ? 'Update' : 'Imported'}</StateWord> : !e.committed ? <StateWord tone="warning">Not committed</StateWord> : undefined,
+        action:
+          !imported && e.committed ? (
+            <Button size="sm" variant="ghost" disabled={importBusy()} aria-label={`Import ${e.name ?? e.id}`} onClick={() => openPlan(e)}>
+              Import
+            </Button>
+          ) : undefined,
+        selected: isOpenEntry(e.id),
+        href: entryHref(e.id),
+        title: [e.id, e.summary].filter(Boolean).join(' · '),
+        onContextMenu: (ev) => openContextMenu(ev, entryMenu(e), `Entry ${e.id}`),
+      };
+    });
+
   // Render one row (EntryRow or FolderRow) with its flat listbox index.
   const renderRow = (r: ListRow) => {
     const idx = () => rowIndexByKey().get(r.key) ?? 0;
@@ -1579,6 +1657,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         onPick={(ev) => onFolderPick(r.folder, ev)}
         onOpen={() => openFolder(r.folder)}
         onImport={() => importFolder(r.folder)}
+        onContextMenu={(ev) => openContextMenu(ev, folderMenu(r.folder), `Library ${r.folder.name}`)}
       />
     ) : (
       <EntryRow
@@ -1598,6 +1677,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         onPick={(ev) => onRowPick(r.entry, ev)}
         onOpen={() => openDetail(r.entry)}
         onImport={() => openPlan(r.entry)}
+        onContextMenu={(ev) => openContextMenu(ev, entryMenu(r.entry), `Entry ${r.entry.id}`)}
       />
     );
   };
@@ -1650,7 +1730,18 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       <FolderGrid
         label="Catalog folders"
         items={[
-          ...presentKinds().map((k) => ({ key: k, label: kindTitle(k), icon: kindIcon(k), href: kindHref(k), meta: kindCardMeta(k) })),
+          ...presentKinds().map((k) => ({
+            key: k,
+            label: kindTitle(k),
+            icon: kindIcon(k),
+            href: kindHref(k),
+            meta: kindCardMeta(k),
+            onContextMenu: (ev: MouseEvent) =>
+              openContextMenu(ev, [
+                { key: 'open', label: 'Open folder', icon: 'folder', onPick: () => (location.hash = kindHref(k)) },
+                { key: 'copy', label: 'Copy ID', icon: 'copy', onPick: () => void copyLabelled('Kind', pluralOf(k)) },
+              ]),
+          })),
           ...(presetCount() > 0
             ? [{ key: 'presets', label: 'Presets', icon: 'box' as const, href: href(props.scenario, 'browse', 'presets'), meta: `${presetCount()} ${presetCount() === 1 ? 'preset' : 'presets'}` }]
             : []),
@@ -1888,7 +1979,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           <Show when={!(note() && !entries().length)} fallback={<ListError text={note() as string} onRetry={() => void load()} />}>
             <Show when={drillKey()} keyed>
               {(_key) => (
-                <div class="morph" data-dir={drill()}>
+                <div class="morph" data-dir={untrack(drill)}>
                   <Switch>
                     <Match when={!loaded()}>
                       <div class="browse__skeleton" role="status" aria-label="Loading the catalog">
@@ -1911,6 +2002,9 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                       <PresetList query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
                     </Match>
                     <Match when={gridMode()}>{folderCards()}</Match>
+                    <Match when={cardMode() && visible().length}>
+                      <CardGrid label={`${library() ?? kindTitle(kind() ?? '')}, ${visible().length}`} items={entryCards()} />
+                    </Match>
                     <Match when={!visible().length}>
                       <div class="browse__empty">
                         <p class="browse__empty-title">{searching() ? `No entries match “${q().trim()}”` : 'No entries match these filters'}</p>

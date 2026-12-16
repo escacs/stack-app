@@ -10,7 +10,9 @@ import { attentionCount, authInfo, authLoading, chooseProject, config, lock, pro
 import { catalogEntries, ensureCatalog } from '../catalog';
 import { href } from '../router';
 import { Button } from '../ui';
-import { EmptyState, ListRow, SectionHeader, StateWord } from '../layout';
+import { EmptyState, ListRow, SectionHeader, StateWord, copyText, openContextMenu } from '../layout';
+import { pushToast } from '../toast';
+import { unlistWithToast } from './TopBar';
 import { Icon } from '../icons';
 import { toastFailure } from '../mutations';
 import { remoteMeta, remotesOf } from '../remotes';
@@ -69,6 +71,15 @@ export default function Home(props: { scenario: string }) {
     }
   }
 
+  const openProject = (p: string) => {
+    if (p === project()) location.hash = href(props.scenario, 'project');
+    else void chooseProject(p);
+  };
+  const copyPath = async (p: string) => {
+    const ok = await copyText(p);
+    pushToast({ tone: ok ? 'success' : 'info', title: ok ? 'Copied path' : 'Project path', description: p, ttl: 2500 });
+  };
+
   const projectState = (p: string) => {
     if (p !== project()) return null;
     const n = lock().rows.length;
@@ -118,10 +129,30 @@ export default function Home(props: { scenario: string }) {
                     </span>
                   </Show>
                 }
-                onOpen={() => {
-                  if (p === project()) location.hash = href(props.scenario, 'project');
-                  else void chooseProject(p);
-                }}
+                onOpen={() => openProject(p)}
+                menu={
+                  <button
+                    type="button"
+                    class="rowx"
+                    aria-label={`Unlist ${leaf(p)}`}
+                    title="Unlist: remove from this list (files on disk stay)"
+                    onClick={() => void unlistWithToast(p)}
+                  >
+                    <Icon name="x" size={13} />
+                  </button>
+                }
+                onContextMenu={(ev) =>
+                  openContextMenu(
+                    ev,
+                    [
+                      { key: 'open', label: 'Open', icon: 'folder', onPick: () => openProject(p) },
+                      { key: 'copy', label: 'Copy path', icon: 'copy', onPick: () => void copyPath(p) },
+                      { key: 'sep', separator: true },
+                      { key: 'unlist', label: 'Unlist project', icon: 'x', title: 'Remove from the list; files on disk stay', onPick: () => void unlistWithToast(p) },
+                    ],
+                    `Project ${leaf(p)}`,
+                  )
+                }
               />
             )}
           </For>

@@ -6,7 +6,9 @@
 // the search switch to the flat list grouped by what each import needs. A row opens
 // the import in the details pane beside the list (`#/project/<kind>/<name>`),
 // whose header holds that import's one primary action; the list keeps its
-// place. Worktrees and T3 threads are tabs of the same pane. Adopt runs in a
+// place. Inside a folder the toggle switches its imports between cards and
+// rows. Branches (git branches and worktrees, any git project) and, when T3
+// Code has threads here, Threads are tabs of the same pane. Adopt runs in a
 // dialog. Every op reports its outcome as a toast (with Undo where a real
 // inverse exists, see undo.ts); the output stays on screen only when it needs
 // a look (conflicts, kept files, failures). One op runs at a time; the lock
@@ -49,9 +51,9 @@ import {
 } from '../json';
 import { countUpdates, editedOf, hasMissing, kindOf, missingOf, pluralOf, type StatusRow } from '../parse';
 import { href } from '../router';
-import { config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
-import { Alert, Button, CliErr, LinkButton, OpResult, OverflowMenu, type OverflowItem } from '../ui';
-import { Crumbs, DetailsPane, EmptyState, FolderGrid, ListRow, MetaStrip, NoticeStrip, Pane, PaneHeader, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, type Crumb, type FolderItem } from '../layout';
+import { authInfo, config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
+import { Alert, Button, CliErr, OpResult, OverflowMenu, type OverflowItem } from '../ui';
+import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, ListRow, MetaStrip, NoticeStrip, Pane, PaneHeader, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type FolderItem, type MenuItem } from '../layout';
 import { nameIds, nameOf } from '../humanize';
 import { LABEL } from '../vocab';
 import { Icon, kindIcon } from '../icons';
@@ -77,7 +79,7 @@ import {
 import { IMPORT_GROUPS, folderLine, groupImports, importFolders, importGroupOf, importStateText, importTag, kindTitle, missingFileCount, type ImportGroupKey } from '../projectGroups';
 import { readCollapsed, readProjectTab, readViewMode, toggleKey, writeCollapsed, writeProjectTab, writeViewMode, type ProjectTab, type ViewMode } from '../remember';
 import { AdoptDialog } from './project/AdoptDialog';
-import { ThreadsTab, WorktreesTab } from './project/WorkspaceTabs';
+import { BranchesTab, ThreadsTab, branchInfo, refreshProjectBranches } from './project/WorkspaceTabs';
 
 
 /** Up to date opens collapsed once it holds more rows than this. */
@@ -159,7 +161,6 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const [lockSettled, setLockSettled] = createSignal(lock().rows.length > 0);
   onMount(() => void refreshLock({ maxAge: 10_000, silent: lock().rows.length > 0 }).finally(() => setLockSettled(true)));
 
-  const worktrees = () => t3Info()?.worktrees ?? [];
   async function registerInT3(): Promise<void> {
     const proj = config()?.project;
     if (!proj || t3Busy()) return;
@@ -665,14 +666,16 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   // ---- workspace tabs, filter, collapsed groups -------------------------------------
   const [tab, setTabSignal] = createSignal<ProjectTab>(readProjectTab(config()?.project ?? null));
   createEffect(on(() => config()?.project ?? null, (p) => setTabSignal(readProjectTab(p)), { defer: true }));
-  const showWorktrees = () => worktrees().length > 1;
-  const showThreads = () => !!t3Info()?.t3Available || (t3Info()?.t3Version != null && !!t3Info()?.t3Error);
+  // Branches is there for any git project; Threads only once T3 Code is detected and has threads here.
+  const showBranches = () => branchInfo()?.isGit !== false;
+  const showThreads = () => !!t3Info()?.t3Available && (t3Info()?.threads.length ?? 0) > 0;
   const activeTab = (): ProjectTab => {
     const t = tab();
-    if (t === 'worktrees' && !showWorktrees()) return 'imports';
+    if (t === 'branches' && !showBranches()) return 'imports';
     if (t === 'threads' && !showThreads()) return 'imports';
     return t;
   };
+  createEffect(() => void refreshProjectBranches(config()?.project ?? null));
   const setTab = (t: ProjectTab) => {
     setTabSignal(t);
     writeProjectTab(config()?.project ?? null, t);
@@ -686,9 +689,9 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     setDrill(f ? 'in' : 'out');
     setFolderSignal(f);
   };
+  // The toggle never leaves the folder: inside one it switches its imports between cards and rows.
   const setView = (v: ViewMode) => {
     setDrill('none');
-    setFolderSignal(null);
     setViewSignal(v);
     writeViewMode('project', v);
   };
@@ -823,25 +826,18 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     items.push({
       key: 'refresh',
       label: 'Refresh',
-      title: 'Re-read the lock, the worktrees and the T3 threads',
+      title: 'Re-read the lock, the branches and the T3 threads',
       onPick: () => {
         void refreshLock();
+        void refreshProjectBranches(config()?.project ?? null);
         void refreshT3Workspace(config()?.project ?? null);
       },
     });
     return items;
   };
 
-  const paneMeta = () => {
-    const bits: string[] = [];
-    const n = lock().rows.length;
-    if (n) bits.push(`${n} ${n === 1 ? 'import' : 'imports'}`);
-    if (lock().commit) bits.push(`stack @${(lock().commit ?? '').slice(0, 7)}`);
-    return bits.join(' · ');
-  };
-
   const headerAction = () => {
-    if (activeTab() === 'worktrees')
+    if (activeTab() === 'branches')
       return (
         <>
           <Show when={syncRes()}>
@@ -853,7 +849,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
               </span>
             )}
           </Show>
-          <Show when={lockedWorktrees() > 0}>
+          <Show when={lockedWorktrees() > 0 && (branchInfo()?.worktrees.length ?? 0) > 1}>
             <Button size="sm" disabled={syncing()} title="Sync missing imports across every worktree that holds a lock entry" onClick={() => void runSyncAllWorktrees()}>
               {syncing() ? 'Syncing…' : 'Sync all worktrees'}
             </Button>
@@ -906,21 +902,74 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     </Show>
   );
 
+  // Right-click on an import row or card: open, its update, copy the path, remove.
+  const importMenu = (r: StatusRow): MenuItem[] => {
+    const canUpdate = !r.gone && (r.upstreamCount ?? 0) > 0;
+    return [
+      { key: 'open', label: 'Open details', icon: 'chevronRight', onPick: () => (location.hash = detailHref(r.id)) },
+      ...(canUpdate ? [{ key: 'update', label: needsReview(r) ? LABEL.reviewChanges : LABEL.update, icon: 'download' as const, disabled: !!pending(), onPick: () => void requestUpdate(r) }] : []),
+      { key: 'copy', label: 'Copy path', icon: 'copy', onPick: () => void copyPath(r.path) },
+      { key: 'catalog', label: 'View in catalog', icon: 'search', onPick: () => (location.hash = href(props.scenario, 'browse', ...r.id.split('/'))) },
+      { key: 'sep', separator: true },
+      { key: 'remove', label: 'Remove import', icon: 'x', danger: true, disabled: !!pending(), onPick: () => void requestRemove(r) },
+    ];
+  };
+  const copyPath = async (path: string) => {
+    const ok = await copyText(path);
+    pushToast({ tone: ok ? 'success' : 'info', title: ok ? 'Copied path' : 'Path', description: path, ttl: 2500 });
+  };
+  // Workers linked to GitHub show that login's avatar in place of the kind icon.
+  const githubOf = (id: string): string | null => entries().find((e) => e.id === id)?.github?.[0] ?? null;
+  const importLead = (id: string, size = 18) => (
+    <Show when={githubOf(id)} fallback={<Icon name={kindIcon(kindOf(id))} size={size === 18 ? 15 : 16} />}>
+      {(gh) => <GithubAvatar login={gh()} size={size} />}
+    </Show>
+  );
+
   // One import row: icon, name, (in a kind folder) one short state tag, and its one action.
   const importRow = (r: StatusRow, group: ImportGroupKey, tagged: boolean) => {
     const tag = () => (tagged ? importTag(r) : null);
     return (
       <ListRow
-        icon={kindIcon(kindOf(r.id))}
+        lead={importLead(r.id)}
         name={nameOf(r.id)}
+        meta={<Show when={githubOf(r.id)}>{(gh) => <span>@{gh()}</span>}</Show>}
         title={`${r.id} · ${importStateText(r)}`}
         href={detailHref(r.id)}
         selected={detailId() === r.id}
         state={<Show when={tag()}>{(t) => <StateWord tone={t().tone}>{t().text}</StateWord>}</Show>}
         action={rowAction(r, group)}
         menu={<OverflowMenu label={`More for ${r.id}`} disabled={!!pending()} items={rowMenu(r)} />}
+        onContextMenu={(ev) => openContextMenu(ev, importMenu(r), `Import ${r.id}`)}
       />
     );
+  };
+
+  // A drilled-in folder in the grid view: one card per import, the ones that need you first.
+  const importCards = () => {
+    const order = IMPORT_GROUPS.map((g) => g.key);
+    const items = (): CardItem[] =>
+      groups()
+        .flatMap((g) => g.rows.map((r) => ({ r, g: g.key })))
+        .sort((a, b) => order.indexOf(a.g) - order.indexOf(b.g))
+        .map(({ r, g }) => {
+          const tag = importTag(r);
+          const gh = githubOf(r.id);
+          return {
+            key: r.id,
+            lead: importLead(r.id, 32),
+            name: nameOf(r.id),
+            sub: gh ? `@${gh}` : undefined,
+            desc: entries().find((e) => e.id === r.id)?.summary ?? <span class="mono">{r.path}</span>,
+            state: tag ? <StateWord tone={tag.tone}>{tag.text}</StateWord> : <StateWord tone="success">Up to date</StateWord>,
+            action: rowAction(r, g),
+            href: detailHref(r.id),
+            selected: detailId() === r.id,
+            title: `${r.id} · ${importStateText(r)}`,
+            onContextMenu: (ev: MouseEvent) => openContextMenu(ev, importMenu(r), `Import ${r.id}`),
+          };
+        });
+    return <CardGrid label={folderLabel(folder() as string)} items={items()} />;
   };
 
   // A kind folder lists its imports flat, the ones that need you first, each with its state tag.
@@ -1054,12 +1103,18 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     );
   };
 
+  // Folder cards, a folder's cards, or rows. Keyed on folder and view, so each level mounts (and enters) once.
+  const cardsInFolder = () => view() === 'folders' && !!folder() && folder() !== 'found';
+  const levelKey = () => `${folder() ?? ''}|${view()}`;
   const importsList = () => (
     <>
       <Show when={!detailId() && !overview()}>{opOutput()}</Show>
-      <div class="morph" data-dir={drill()}>
+      <Show when={levelKey()} keyed>
+      {(_k) => (
+      <div class="morph" data-dir={untrack(drill)}>
         <Switch>
           <Match when={overview()}>{overviewCards()}</Match>
+          <Match when={cardsInFolder() && groups().length}>{importCards()}</Match>
           <Match when={folderKind() && !searchingImports()}>{kindList()}</Match>
           <Match when={true}>
             {groupedList()}
@@ -1070,6 +1125,8 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           <EmptyState title={`Nothing matches “${filter().trim()}”`} body={folder() ? 'The filter matches import ids and paths in this folder.' : 'The filter matches import ids and paths.'} />
         </Show>
       </div>
+      )}
+      </Show>
     </>
   );
 
@@ -1079,9 +1136,10 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     const root: Crumb = { label: 'Imports', count: f ? null : lock().rows.length, onClick: f ? () => openFolder(null) : undefined };
     return f ? [root, { label: folderLabel(f), count: f === 'found' ? candidates().length : scopedRows().length }] : [root];
   };
-  const importsToolbar = () => (
+  // The Imports tab already names the list: the crumbs row shows only once drilled in; search and the toggle sit in the header.
+  const importsToolbar = () => <Crumbs label="Imports path" items={importsCrumbs()} back={{ label: 'Back to all imports', onClick: () => openFolder(null) }} />;
+  const importsControls = () => (
     <>
-      <Crumbs label="Imports path" items={importsCrumbs()} back={folder() ? { label: 'Back to all imports', onClick: () => openFolder(null) } : undefined} />
       <SearchField value={filter()} onInput={setFilter} placeholder={folder() ? `Filter ${folderLabel(folder() as string).toLowerCase()}` : 'Filter imports'} />
       <ViewToggle
         label="Show imports as"
@@ -1100,13 +1158,10 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
       <EmptyState
         icon="box"
         title="Nothing imported yet"
-        body="Import from the catalog, or adopt folders that are already here."
+        body="Import entries from Browse, or adopt folders that are already here."
         actions={
           <>
-            <LinkButton variant="obsidian" href={href(props.scenario, 'browse')}>
-              Browse the catalog
-            </LinkButton>
-            <Button disabled={!!pending() || picking()} onClick={() => void pickFlow()}>
+            <Button variant="obsidian" disabled={!!pending() || picking()} onClick={() => void pickFlow()}>
               {picking() ? 'Picking…' : 'Adopt a folder…'}
             </Button>
             <Show when={needsInit()}>
@@ -1185,6 +1240,9 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
             { label: 'State', value: <StateWord tone={tone()}>{importStateText(r())}</StateWord> },
             { label: 'Path', value: r().path, mono: true, copy: r().path, title: r().path },
             { label: 'Source', value: `@${r().commit.slice(0, 7)}`, mono: true, copy: r().commit, title: `Imported from stack commit ${r().commit}` },
+            ...(githubOf(r().id)
+              ? [{ label: 'GitHub', value: <GithubHandle login={githubOf(r().id) as string} you={!!authInfo()?.login && authInfo()?.login?.toLowerCase() === githubOf(r().id)?.toLowerCase()} /> }]
+              : []),
           ]}
         />
         <Show when={hasChanges(r())} fallback={<p class="details__note dimtxt">Files match the lock: nothing changed upstream or here.</p>}>
@@ -1239,21 +1297,21 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
                   onChange={setTab}
                   items={[
                     { key: 'imports' as ProjectTab, label: 'Imports', count: lock().rows.length || null },
-                    ...(showWorktrees() ? [{ key: 'worktrees' as ProjectTab, label: 'Worktrees', count: worktrees().length }] : []),
+                    ...(showBranches() ? [{ key: 'branches' as ProjectTab, label: 'Branches', count: branchInfo()?.branches.filter((b) => !b.isRemote).length || null }] : []),
                     ...(showThreads() ? [{ key: 'threads' as ProjectTab, label: 'Threads', count: t3Info()?.threads.length || null }] : []),
                   ]}
                 />
               }
-              meta={activeTab() === 'imports' ? paneMeta() : undefined}
               controls={
                 <>
+                  <Show when={activeTab() === 'imports' && lock().rows.length}>{importsControls()}</Show>
                   {headerAction()}
                   <OverflowMenu label="Project actions" disabled={!!pending() || picking() || t3Loading()} items={paneMenu} />
                 </>
               }
             />
           }
-          toolbar={activeTab() === 'imports' && lock().rows.length ? importsToolbar() : undefined}
+          toolbar={activeTab() === 'imports' && lock().rows.length && folder() ? importsToolbar() : undefined}
           notice={
             <Show when={report()?.errors?.[0] ?? lockError()}>
               {(e) => <NoticeStrip tone="error" role="alert">{e()}</NoticeStrip>}
@@ -1261,8 +1319,8 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           }
         >
           <Switch>
-            <Match when={activeTab() === 'worktrees'}>
-              <WorktreesTab />
+            <Match when={activeTab() === 'branches'}>
+              <BranchesTab />
             </Match>
             <Match when={activeTab() === 'threads'}>
               <ThreadsTab />

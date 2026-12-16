@@ -28,6 +28,7 @@ import App from './App';
 import { initTheme } from './theme';
 import { initTooltips } from './tooltip';
 import { trackWindowShape } from './windowShape';
+import { installEnterOnce } from './layout';
 
 // Dotted leaders in the vendored web stylesheet read this var (the stack
 // website's web/app.js sets the same value).
@@ -36,6 +37,7 @@ document.documentElement.style.setProperty('--dots', JSON.stringify('. '.repeat(
 initTheme();
 const detachTips = initTooltips();
 trackWindowShape();
+installEnterOnce();
 if (import.meta.hot) import.meta.hot.dispose(() => detachTips());
 
 const root = document.getElementById('root');

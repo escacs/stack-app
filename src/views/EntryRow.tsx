@@ -12,7 +12,7 @@ import type { JsonEntry } from '../json';
 import { fmtBytes } from '../parse';
 import { fileCountLabel } from '../plan';
 import { Sprite } from '../site';
-import { StateWord } from '../layout';
+import { GithubAvatar, StateWord } from '../layout';
 import { Button } from '../ui';
 
 function Marked(props: { text: string; query: string }) {
@@ -50,6 +50,7 @@ export function EntryRow(props: {
   onPick: (ev: MouseEvent) => void;
   onOpen: () => void;
   onImport: () => void;
+  onContextMenu?: (ev: MouseEvent) => void;
 }) {
   const status = createMemo(() => rowStatus(props.e));
   const pill = () => rowStatusPill(props.e);
@@ -74,9 +75,12 @@ export function EntryRow(props: {
       title={tip()}
       onClick={(ev) => props.onPick(ev)}
       onDblClick={() => props.onOpen()}
+      onContextMenu={(ev) => props.onContextMenu?.(ev)}
     >
       <span class="erow__lead">
-        <Sprite kind={props.e.kind} origin={props.e.origin} />
+        <Show when={props.e.github?.[0]} fallback={<Sprite kind={props.e.kind} origin={props.e.origin} />}>
+          {(gh) => <GithubAvatar login={gh()} size={18} />}
+        </Show>
       </span>
       <span class="erow__main">
         <span class="erow__name">
@@ -84,6 +88,9 @@ export function EntryRow(props: {
         </span>
         <Show when={pill()}>
           {(p) => <span class="pill" data-status={p()}>{p()}</span>}
+        </Show>
+        <Show when={props.e.github?.[0]}>
+          {(gh) => <span class="erow__gh">@{gh()}</span>}
         </Show>
         <Show when={base()}>
           <span class="erow__lib">{base()}</span>
