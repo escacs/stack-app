@@ -99,6 +99,7 @@
   background: var(--outline-variant);
 }
 .rscan__dot[data-on] { background: var(--success); }
+.rscan__dot[data-err] { background: var(--error); }
 .rscan__ico { flex: none; color: var(--ink-3); }
 .rscan__main { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
 .rscan__name {
@@ -127,3 +128,66 @@
   font-size: var(--text-meta);
   color: var(--ink-3);
 }
+
+/* Live readiness strip and guided setup / troubleshooting cards inside Step 2. */
+.rscan__status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--active);
+  font-size: var(--text-meta);
+}
+.rscan__status-text { font-weight: var(--font-weight-medium); color: var(--ink); }
+.rscan__status-meta { color: var(--ink-3); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rscan__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--active);
+}
+.rscan__card-head { display: flex; align-items: center; gap: var(--space-2); }
+.rscan__card-title { font-size: var(--text-body); font-weight: var(--font-weight-medium); color: var(--ink); }
+.rscan__card-desc { margin: 0; font-size: var(--text-meta); color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+
+.rscan__checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rscan__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-meta);
+  color: var(--ink-3);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rscan__check[data-ok] { color: var(--ink-2); }
+.rscan__check[data-ok] svg { color: var(--success); flex: none; }
+.rscan__check[data-missing] { color: var(--ink); }
+.rscan__check[data-missing] svg { color: var(--error); flex: none; }
+
+.rscan__cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  font-size: var(--text-meta);
+  color: var(--ink);
+}
+.rscan__cmd code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rscan__card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

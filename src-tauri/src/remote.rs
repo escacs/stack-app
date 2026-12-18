@@ -164,6 +164,35 @@ pub struct RemoteDiscoveredProject {
     pub markers: Vec<String>,
 }
 
+/// Host-level readiness probe for the guided remote connection wizard.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteHostProbe {
+    pub reachable: bool,
+    pub latency_ms: u64,
+    pub remote_os: Option<String>,
+    pub git_available: bool,
+    pub tar_available: bool,
+    pub node_available: bool,
+    pub node_version: Option<String>,
+    pub npm_available: bool,
+    pub cli_available: bool,
+    pub cli_version: Option<String>,
+    /// `"auth"`, `"hostkey"`, `"unreachable"`, or `"other"` when `reachable` is false.
+    pub error_kind: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Outcome of one-click remote `stack-cli` installation over SSH.
+#[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSetupResult {
+    pub ok: bool,
+    pub cli_available: bool,
+    pub cli_version: Option<String>,
+    pub message: String,
+}
+
 // ---------------------------------------------------------------------------
 // Validation and quoting
 // ---------------------------------------------------------------------------
@@ -2400,6 +2429,180 @@ pub fn remote_marketplace_install(
     })
 }
 
+const SSH_SETUP_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Classify a failed SSH probe stderr into a compact UI hint bucket.
+pub fn classify_ssh_error(stderr: &str, exit_code: i32) -> &'static str {
+    if exit_code != 255 {
+        return "other";
+    }
+    if stderr.contains("Permission denied")
+        || stderr.contains("Authentication failed")
+        || stderr.contains("publickey")
+    {
+        return "auth";
+    }
+    if stderr.contains("Host key verification failed")
+        || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+    {
+        return "hostkey";
+    }
+    "unreachable"
+}
+
+/// Fixed read-only host readiness probe script (no user input interpolated).
+pub fn build_host_probe_script() -> &'static str {
+    "printf '@@ok=1\\n'; \
+     printf '@@uname=%s\\n' \"$(uname -sm 2>/dev/null || true)\"; \
+     if command -v git >/dev/null 2>&1; then printf '@@git=1\\n'; else printf '@@git=0\\n'; fi; \
+     if command -v tar >/dev/null 2>&1; then printf '@@tar=1\\n'; else printf '@@tar=0\\n'; fi; \
+     if command -v node >/dev/null 2>&1; then printf '@@node=%s\\n' \"$(node -v 2>/dev/null | head -n1)\"; else printf '@@node=\\n'; fi; \
+     if command -v npm >/dev/null 2>&1; then printf '@@npm=1\\n'; else printf '@@npm=0\\n'; fi; \
+     if command -v stack-cli >/dev/null 2>&1; then printf '@@cli=1\\n@@cliver=%s\\n' \"$(stack-cli --version 2>/dev/null | head -n1)\"; \
+     elif command -v stack >/dev/null 2>&1; then printf '@@cli=1\\n@@cliver=%s\\n' \"$(stack --version 2>/dev/null | head -n1)\"; \
+     else printf '@@cli=0\\n@@cliver=\\n'; fi"
+}
+
+/// Parse stdout of [`build_host_probe_script`] into a [`RemoteHostProbe`].
+pub fn parse_host_probe_output(stdout: &str, latency_ms: u64) -> Option<RemoteHostProbe> {
+    if probe_value(stdout, "ok") != Some("1") {
+        return None;
+    }
+    let flag = |k: &str| probe_value(stdout, k) == Some("1");
+    let clean = |k: &str| {
+        probe_value(stdout, k)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let node_version = clean("node");
+    let cli_version = clean("cliver");
+    Some(RemoteHostProbe {
+        reachable: true,
+        latency_ms,
+        remote_os: clean("uname"),
+        git_available: flag("git"),
+        tar_available: flag("tar"),
+        node_available: node_version.is_some(),
+        node_version,
+        npm_available: flag("npm"),
+        cli_available: flag("cli"),
+        cli_version,
+        error_kind: None,
+        error: None,
+    })
+}
+
+/// Probe an SSH host's reachability and tooling (OS, git, tar, node, npm, stack-cli).
+pub fn remote_probe_host(host: String, port: Option<u16>) -> Result<RemoteHostProbe, String> {
+    let host = validate_ssh_host(&host)?;
+    if port == Some(0) {
+        return Err("port must be between 1 and 65535".to_string());
+    }
+    let started = Instant::now();
+    let out = run_ssh(
+        &host,
+        port,
+        &sh_wrap(build_host_probe_script(), true),
+        None,
+        SSH_READ_TIMEOUT,
+        "ssh host probe",
+    );
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            return Ok(RemoteHostProbe {
+                latency_ms,
+                error_kind: Some("unreachable".to_string()),
+                error: Some(e),
+                ..RemoteHostProbe::default()
+            });
+        }
+    };
+    if out.code != 0 {
+        return Ok(RemoteHostProbe {
+            latency_ms,
+            error_kind: Some(classify_ssh_error(&out.stderr, out.code).to_string()),
+            error: Some(ssh_error(&out, &host)),
+            ..RemoteHostProbe::default()
+        });
+    }
+    match parse_host_probe_output(&out.stdout, latency_ms) {
+        Some(probe) => Ok(probe),
+        None => Ok(RemoteHostProbe {
+            latency_ms,
+            error_kind: Some("other".to_string()),
+            error: Some(ssh_error(&out, &host)),
+            ..RemoteHostProbe::default()
+        }),
+    }
+}
+
+/// Fixed non-interactive remote `stack-cli` install script (no user input interpolated).
+pub fn build_setup_cli_script() -> &'static str {
+    "if ! command -v npm >/dev/null 2>&1; then \
+       echo '@@err=npm was not found on this machine. Install Node.js 22+ first, or enable Experimental Shadow sync.' >&2; \
+       exit 2; \
+     fi; \
+     npm install -g @escacs/stack-cli >/dev/null 2>&1 || { \
+       echo '@@err=npm install -g @escacs/stack-cli failed. Check npm permissions or run it manually over SSH.' >&2; \
+       exit 3; \
+     }; \
+     if command -v stack-cli >/dev/null 2>&1; then \
+       printf '@@cli=1\\n@@cliver=%s\\n' \"$(stack-cli --version 2>/dev/null | head -n1)\"; \
+     elif command -v stack >/dev/null 2>&1; then \
+       printf '@@cli=1\\n@@cliver=%s\\n' \"$(stack --version 2>/dev/null | head -n1)\"; \
+     else \
+       echo '@@err=Installed @escacs/stack-cli, but stack-cli is not on PATH. Add your npm global bin folder to PATH.' >&2; \
+       exit 4; \
+     fi"
+}
+
+/// Install `@escacs/stack-cli` globally on a remote SSH host via npm.
+pub fn remote_setup_cli(host: String, port: Option<u16>) -> Result<RemoteSetupResult, String> {
+    let host = validate_ssh_host(&host)?;
+    if port == Some(0) {
+        return Err("port must be between 1 and 65535".to_string());
+    }
+    let out = run_ssh(
+        &host,
+        port,
+        &sh_wrap(build_setup_cli_script(), true),
+        None,
+        SSH_SETUP_TIMEOUT,
+        "ssh install stack-cli",
+    )?;
+    if out.code != 0 {
+        let custom = out
+            .stderr
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("@@err="))
+            .map(str::to_string);
+        return Ok(RemoteSetupResult {
+            ok: false,
+            cli_available: false,
+            cli_version: None,
+            message: custom.unwrap_or_else(|| ssh_error(&out, &host)),
+        });
+    }
+    let cli_available = probe_value(&out.stdout, "cli") == Some("1");
+    let cli_version = probe_value(&out.stdout, "cliver")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok(RemoteSetupResult {
+        ok: cli_available,
+        cli_available,
+        cli_version: cli_version.clone(),
+        message: match cli_version {
+            Some(v) => format!("Installed stack-cli ({v}) on {host}."),
+            None if cli_available => format!("Installed stack-cli on {host}."),
+            None => format!("stack-cli did not report ready on {host}."),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3020,5 +3223,29 @@ path = "../../etc/passwd"
         assert!(extract_tar_confined(&bad_tar, &dst).is_err());
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn host_probe_parses_readiness_and_classifies_ssh_errors() {
+        let out = "Welcome banner\n@@ok=1\n@@uname=Linux x86_64\n@@git=1\n@@tar=1\n@@node=v22.14.0\n@@npm=1\n@@cli=1\n@@cliver=0.4.3\n";
+        let p = parse_host_probe_output(out, 24).unwrap();
+        assert!(p.reachable);
+        assert_eq!(p.latency_ms, 24);
+        assert_eq!(p.remote_os.as_deref(), Some("Linux x86_64"));
+        assert!(p.git_available && p.tar_available && p.node_available && p.npm_available && p.cli_available);
+        assert_eq!(p.node_version.as_deref(), Some("v22.14.0"));
+        assert_eq!(p.cli_version.as_deref(), Some("0.4.3"));
+
+        let no_cli = "@@ok=1\n@@uname=Darwin arm64\n@@git=1\n@@tar=1\n@@node=\n@@npm=0\n@@cli=0\n@@cliver=\n";
+        let p2 = parse_host_probe_output(no_cli, 12).unwrap();
+        assert!(p2.reachable && p2.git_available && p2.tar_available);
+        assert!(!p2.node_available && !p2.npm_available && !p2.cli_available);
+        assert!(parse_host_probe_output("not a probe", 5).is_none());
+
+        assert_eq!(classify_ssh_error("Permission denied (publickey).", 255), "auth");
+        assert_eq!(classify_ssh_error("Host key verification failed.", 255), "hostkey");
+        assert_eq!(classify_ssh_error("Connection timed out", 255), "unreachable");
+        assert_eq!(classify_ssh_error("some script error", 1), "other");
+        assert!(build_setup_cli_script().contains("npm install -g @escacs/stack-cli"));
     }
 }

@@ -450,12 +450,50 @@ export type RemoteDiscoveredProject = {
   markers: string[];
 };
 
+export type RemoteHostProbe = {
+  reachable: boolean;
+  latencyMs: number;
+  remoteOs: string | null;
+  gitAvailable: boolean;
+  tarAvailable: boolean;
+  nodeAvailable: boolean;
+  nodeVersion: string | null;
+  npmAvailable: boolean;
+  cliAvailable: boolean;
+  cliVersion: string | null;
+  errorKind: 'auth' | 'hostkey' | 'unreachable' | 'other' | null;
+  error: string | null;
+};
+
+export type RemoteSetupResult = {
+  ok: boolean;
+  cliAvailable: boolean;
+  cliVersion: string | null;
+  message: string;
+};
+
 /** Linked T3 Connect environments plus discovered hosts; never rejects for a missing t3 (t3Available: false). */
 export const remoteListT3Environments = (): Promise<T3EnvironmentsReport> =>
   invoke('remote_list_t3_environments');
 
 /** Concrete Host aliases from ~/.ssh/config (read-only). */
 export const remoteListSshHosts = (): Promise<string[]> => invoke('remote_list_ssh_hosts');
+
+/** Probe an SSH host for reachability, OS, git, tar, node, npm, and stack-cli. */
+export function remoteProbeHost(opts: { host: string; port?: number | null }): Promise<RemoteHostProbe> {
+  return invoke('remote_probe_host', {
+    host: opts.host,
+    ...(opts.port ? { port: opts.port } : {}),
+  });
+}
+
+/** Install @escacs/stack-cli globally on a remote SSH host via npm. */
+export function remoteSetupCli(opts: { host: string; port?: number | null }): Promise<RemoteSetupResult> {
+  return invoke('remote_setup_cli', {
+    host: opts.host,
+    ...(opts.port ? { port: opts.port } : {}),
+  });
+}
 
 /** Scan a remote host over SSH for project directories (`.git` / `stack.toml`). */
 export function remoteScanProjects(opts: {

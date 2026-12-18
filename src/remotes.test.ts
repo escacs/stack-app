@@ -22,6 +22,7 @@ import {
   remoteProjectKey,
   remoteProjectName,
   remotesOf,
+  sshFixHint,
   testSummary,
 } from './remotes';
 import type { RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
@@ -176,5 +177,11 @@ describe('remote scan dialog helpers', () => {
     expect(withT3.map((m) => m.name)).toEqual(['staging-vps', 'devbox', 'mac-studio']);
     expect(withT3[0]).toMatchObject({ source: 't3-connect', host: 'staging.example.net', environmentId: 'env-vps', online: true });
     expect(withT3[2]).toMatchObject({ host: 'mac-studio.tail0.ts.net', environmentId: 'env-mac', online: true });
+  });
+
+  it('produces contextual SSH troubleshooting commands', () => {
+    expect(sshFixHint('dev@10.0.0.5', 2222, 'auth').command).toBe('ssh-copy-id -p 2222 dev@10.0.0.5');
+    expect(sshFixHint('dev@prod-vps', undefined, 'hostkey').command).toBe('ssh-keygen -R prod-vps');
+    expect(sshFixHint('devbox', undefined, 'unreachable').command).toBe('ssh devbox');
   });
 });

@@ -283,6 +283,8 @@ pub fn run() {
             commands::remote_read_project_file,
             commands::remote_stack_run,
             commands::remote_marketplace_install,
+            commands::remote_probe_host,
+            commands::remote_setup_cli,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

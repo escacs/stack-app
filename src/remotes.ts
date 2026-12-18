@@ -303,3 +303,34 @@ export function mergeScanMachines(
 
   return machines;
 }
+
+export type SshFixHint = {
+  summary: string;
+  command: string;
+};
+
+/** Contextual fix hint + copyable command when an SSH host probe fails. */
+export function sshFixHint(
+  host: string,
+  port: number | undefined,
+  errorKind: 'auth' | 'hostkey' | 'unreachable' | 'other' | null | undefined,
+): SshFixHint {
+  const h = host.trim();
+  const pFlag = port && port !== 22 ? ` -p ${port}` : '';
+  if (errorKind === 'auth') {
+    return {
+      summary: 'Key-based SSH auth is required (Stack never prompts for passwords).',
+      command: `ssh-copy-id${pFlag} ${h}`,
+    };
+  }
+  if (errorKind === 'hostkey') {
+    return {
+      summary: 'The host key changed. Verify the machine before clearing the old key.',
+      command: `ssh-keygen -R ${h.replace(/^[^@]*@/, '')}`,
+    };
+  }
+  return {
+    summary: 'Check the host address, network/Tailscale connection, and SSH service.',
+    command: `ssh${pFlag} ${h}`,
+  };
+}

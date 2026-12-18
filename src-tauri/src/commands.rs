@@ -16,8 +16,8 @@ use crate::config::RemoteTarget;
 use crate::project::ProjectFile;
 use crate::provision::ProvisionReport;
 use crate::remote::{
-    RemoteDiscoveredProject, RemotePushResult, RemoteStatusReport, RemoteTestReport,
-    T3EnvironmentsReport,
+    RemoteDiscoveredProject, RemoteHostProbe, RemotePushResult, RemoteSetupResult,
+    RemoteStatusReport, RemoteTestReport, T3EnvironmentsReport,
 };
 use crate::stack::{NodeStatus, StackReport, StackRunOutput};
 use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
@@ -322,4 +322,20 @@ pub async fn remote_marketplace_install(
 ) -> Result<StackRunOutput, String> {
     blocking(move || crate::remote::remote_marketplace_install(target, mode, source, to, dry_run))
         .await?
+}
+
+#[tauri::command]
+pub async fn remote_probe_host(
+    host: String,
+    port: Option<u16>,
+) -> Result<RemoteHostProbe, String> {
+    blocking(move || crate::remote::remote_probe_host(host, port)).await?
+}
+
+#[tauri::command]
+pub async fn remote_setup_cli(
+    host: String,
+    port: Option<u16>,
+) -> Result<RemoteSetupResult, String> {
+    blocking(move || crate::remote::remote_setup_cli(host, port)).await?
 }
