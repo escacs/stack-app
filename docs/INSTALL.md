@@ -45,9 +45,25 @@ Download the latest desktop installer from [GitHub Releases](https://github.com/
 
 ## macOS
 
+### Recommended: one-line desktop app install (avoids Gatekeeper prompt)
+
+Because macOS releases are not yet Apple-notarized, downloading the `.dmg` in a browser on Apple Silicon can trigger macOS Gatekeeper's *"Stack is damaged and can't be opened"* warning. Installing via `curl` avoids the browser quarantine flag:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/escacs/stack-app/main/scripts/install-macos-app.sh | sh
+```
+
+This installs **Stack.app** into `/Applications` (or `~/Applications` if `/Applications` is not writable). It is separate from `install.sh`, which installs the standalone `@escacs/stack-cli` terminal tool.
+
+### Manual `.dmg` download
+
 1. Download the `.dmg` for your Mac (`aarch64` for Apple Silicon or `x64` for Intel) from [GitHub Releases](https://github.com/escacs/stack-app/releases/latest).
 2. Open the `.dmg` and drag **Stack** into your **Applications** folder.
-3. Launch **Stack** from Applications or Spotlight. Release `.dmg` builds bundle a private Node.js 22 LTS runtime, so no separate Node.js setup is needed.
+3. If macOS says **"Stack is damaged and can't be opened"**, clear the browser quarantine attribute once in Terminal:
+   ```sh
+   xattr -cr /Applications/Stack.app
+   ```
+4. Launch **Stack** from Applications or Spotlight. Release builds bundle a private Node.js 22 LTS runtime, so no separate Node.js setup is needed.
 
 ---
 
