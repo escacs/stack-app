@@ -226,6 +226,7 @@ describe('mock remote projects', () => {
     const invoke = (await loadBridge('populated+remotes')) as unknown as AnyInvoke;
     const envs = await invoke('remote_list_t3_environments');
     expect(envs.t3Available).toBe(true);
+    expect(envs.desktopCatalogDetected).toBe(false);
     expect(envs.environments.map((e: { name: string }) => e.name)).toEqual(['Mac Studio (office)', 'prod-vps']);
     expect(await invoke('remote_list_ssh_hosts')).toEqual(['devbox', 'prod-vps']);
     const config = await invoke('get_config');

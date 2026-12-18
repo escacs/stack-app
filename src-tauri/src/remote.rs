@@ -38,8 +38,8 @@ use crate::paths::confine_existing;
 use crate::project::ProjectFile;
 use crate::stack::{
     build_argv_with, find_binary_in, is_id, normalize_kind, resolve_stack_dir,
-    run_with_timeout_hint, run_with_timeout_input, stack_run, unpoison_env, BuiltArgv,
-    StackRunOutput,
+    run_with_timeout_hint, run_with_timeout_input, stack_run, unpoison_env,
+    version_manager_bin_dirs, BuiltArgv, StackRunOutput,
 };
 use crate::t3::WorktreeInfo;
 
@@ -112,6 +112,9 @@ pub struct T3EnvironmentsReport {
     /// SSH config hosts and online Tailscale peers, so the UI can offer
     /// one-click hosts even when T3 Connect has nothing linked.
     pub discovered_hosts: Vec<DiscoveredHost>,
+    /// True when T3 Code Desktop's encrypted local `connection-catalog.json`
+    /// exists (desktop client remotes aren't exported by `t3 environment list`).
+    pub desktop_catalog_detected: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -364,19 +367,32 @@ const T3_NEEDS_SSH: &str = "This T3 Connect environment has no SSH host yet. T3 
 // ---------------------------------------------------------------------------
 
 /// Standard bin folders a GUI launch (AppImage, deb, dmg) leaves off `PATH`:
-/// per-user installers (`~/.local/bin`, `~/.bun/bin`) and Homebrew /
-/// system folders. Absolute paths only.
-pub fn fallback_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+/// per-user installers (`~/.local/bin`, `~/.bun/bin`), Node version managers
+/// (`volta`, `asdf`, `mise`, `nvm`, `fnm`), and Homebrew / system folders.
+/// Absolute paths only.
+fn fallback_bin_dirs_with(
+    home: Option<&Path>,
+    nvm_dir: Option<&Path>,
+    fnm_dir: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(h) = home.filter(|h| h.is_absolute()) {
         dirs.push(h.join(".local").join("bin"));
         dirs.push(h.join(".bun").join("bin"));
     }
     #[cfg(unix)]
+    dirs.extend(version_manager_bin_dirs(home, nvm_dir, fnm_dir));
+    #[cfg(not(unix))]
+    let _ = (nvm_dir, fnm_dir);
+    #[cfg(unix)]
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         dirs.push(PathBuf::from(d));
     }
     dirs
+}
+
+pub fn fallback_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    fallback_bin_dirs_with(home, None, None)
 }
 
 /// `name` on `PATH`, else in [`fallback_bin_dirs`]. Pure of the process env.
@@ -386,10 +402,21 @@ pub fn resolve_bin_in(
     appdir: &std::ffi::OsStr,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
+    resolve_bin_in_with(name, path_var, appdir, home, None, None)
+}
+
+fn resolve_bin_in_with(
+    name: &str,
+    path_var: Option<&std::ffi::OsStr>,
+    appdir: &std::ffi::OsStr,
+    home: Option<&Path>,
+    nvm_dir: Option<&Path>,
+    fnm_dir: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(found) = path_var.and_then(|p| find_binary_in(name, p, appdir)) {
         return Some(found);
     }
-    let extra = std::env::join_paths(fallback_bin_dirs(home)).ok()?;
+    let extra = std::env::join_paths(fallback_bin_dirs_with(home, nvm_dir, fnm_dir)).ok()?;
     find_binary_in(name, &extra, appdir)
 }
 
@@ -397,7 +424,20 @@ pub fn resolve_bin_in(
 pub(crate) fn resolve_bin(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH");
     let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    resolve_bin_in(name, path.as_deref(), &appdir, home_dir().as_deref())
+    let nvm_dir = std::env::var_os("NVM_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let fnm_dir = std::env::var_os("FNM_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    resolve_bin_in_with(
+        name,
+        path.as_deref(),
+        &appdir,
+        home_dir().as_deref(),
+        nvm_dir.as_deref(),
+        fnm_dir.as_deref(),
+    )
 }
 
 /// The fixed ssh argv for `host`, ending with the one remote command word.
@@ -761,6 +801,34 @@ pub fn discover_t3_base_dirs(home: &Path) -> Vec<PathBuf> {
         .collect();
     dirs.sort();
     dirs
+}
+
+/// True when T3 Code Desktop's encrypted local client catalog
+/// (`userdata/connection-catalog.json`) exists under `t3_home` or any
+/// `~/.t3` / `~/.t3-*` folder. Stack never attempts to read or decrypt it —
+/// this only powers diagnostics when `t3 environment list` finds no server
+/// environments.
+pub fn has_t3_desktop_catalog(home: Option<&Path>, t3_home: Option<&Path>) -> bool {
+    if let Some(h) = t3_home.filter(|p| p.is_absolute()) {
+        if h.join("userdata").join("connection-catalog.json").is_file() {
+            return true;
+        }
+    }
+    let Some(home) = home.filter(|p| p.is_absolute()) else {
+        return false;
+    };
+    let Ok(rd) = std::fs::read_dir(home) else {
+        return false;
+    };
+    rd.filter_map(Result::ok).any(|e| {
+        let n = e.file_name();
+        let n = n.to_string_lossy();
+        (n == ".t3" || n.starts_with(".t3-"))
+            && e.path()
+                .join("userdata")
+                .join("connection-catalog.json")
+                .is_file()
+    })
 }
 
 /// Merge environment lists from several T3 homes: first sighting wins its
@@ -1290,7 +1358,17 @@ fn list_linked_t3_environments() -> (bool, Vec<T3LinkedEnv>, Option<String>) {
 /// Online Tailscale peers; best-effort (no tailscale, logged out, slow
 /// daemon: an empty list).
 fn tailscale_peers() -> Vec<DiscoveredHost> {
-    let Some(bin) = resolve_bin("tailscale") else {
+    let bin = resolve_bin("tailscale").or_else(|| {
+        #[cfg(target_os = "macos")]
+        {
+            let app_cli = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+            if app_cli.is_file() {
+                return Some(app_cli);
+            }
+        }
+        None
+    });
+    let Some(bin) = bin else {
         return Vec::new();
     };
     let mut cmd = Command::new(bin);
@@ -1322,11 +1400,17 @@ pub fn remote_list_t3_environments() -> T3EnvironmentsReport {
         (linked, peers.join().unwrap_or_default())
     });
     let (t3_available, environments, error) = linked;
+    let t3_home = std::env::var_os("T3CODE_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    let desktop_catalog_detected =
+        has_t3_desktop_catalog(home_dir().as_deref(), t3_home.as_deref());
     T3EnvironmentsReport {
         t3_available,
         environments,
         error,
         discovered_hosts: merge_discovered_hosts(ssh_config_entries(), peers),
+        desktop_catalog_detected,
     }
 }
 
@@ -3300,5 +3384,48 @@ path = "../../etc/passwd"
         assert_eq!(classify_ssh_error("Connection timed out", 255), "unreachable");
         assert_eq!(classify_ssh_error("some script error", 1), "other");
         assert!(build_setup_cli_script().contains("npm install -g @escacs/stack-cli"));
+    }
+
+    #[test]
+    fn desktop_catalog_detection_finds_encrypted_t3_client_catalog() {
+        let root = scratch("t3-catalog");
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(!has_t3_desktop_catalog(Some(&home), None));
+
+        // T3 Desktop client catalog without server-runtime.json is still detected.
+        let userdata = home.join(".t3").join("userdata");
+        std::fs::create_dir_all(&userdata).unwrap();
+        std::fs::write(
+            userdata.join("connection-catalog.json"),
+            r#"{"version":1,"encryptedCatalog":"opaque"}"#,
+        )
+        .unwrap();
+        assert!(discover_t3_base_dirs(&home).is_empty());
+        assert!(has_t3_desktop_catalog(Some(&home), None));
+
+        // Explicit T3CODE_HOME is detected too.
+        let custom = root.join("custom-t3");
+        std::fs::create_dir_all(custom.join("userdata")).unwrap();
+        std::fs::write(custom.join("userdata").join("connection-catalog.json"), "{}").unwrap();
+        assert!(has_t3_desktop_catalog(None, Some(&custom)));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_bin_dirs_includes_nvm_and_fnm_bins() {
+        let root = scratch("bin-nvm");
+        let home = root.join("home");
+        let nvm_bin = home.join(".nvm/versions/node/v22.24.0/bin");
+        let fnm_bin = home.join("Library/Application Support/fnm/node-versions/v24.0.0/installation/bin");
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+        std::fs::create_dir_all(&fnm_bin).unwrap();
+
+        let dirs = fallback_bin_dirs(Some(&home));
+        assert!(dirs.contains(&nvm_bin), "nvm bin included: {dirs:?}");
+        assert!(dirs.contains(&fnm_bin), "fnm bin included: {dirs:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -163,11 +163,124 @@ fn write_config_to(path: &Path, config: &AppConfig) -> Result<(), String> {
     Ok(())
 }
 
+fn non_empty_trimmed(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn expand_tilde_in(raw: &str, home: Option<&Path>) -> String {
+    let trimmed = raw.trim();
+    let Some(h) = home else {
+        return trimmed.to_string();
+    };
+    if trimmed == "~" {
+        return h.display().to_string();
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+        return h.join(rest).display().to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Location of `@escacs/stack-cli`'s config (`$XDG_CONFIG_HOME/stack/config.json`,
+/// else `~/.config/stack/config.json`), matching `packages/cli/src/config.mjs`.
+pub(crate) fn cli_config_path_in(home: Option<&Path>, xdg: Option<&str>) -> Option<PathBuf> {
+    if let Some(x) = xdg.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(
+            PathBuf::from(expand_tilde_in(x, home))
+                .join("stack")
+                .join("config.json"),
+        );
+    }
+    home.map(|h| h.join(".config").join("stack").join("config.json"))
+}
+
+/// Fill unset stack settings in `cfg` from the `@escacs/stack-cli` config file
+/// at `cli_path`, so a stack initialized via CLI works in the desktop app
+/// without manual re-setup. Explicit desktop app values always win; missing or
+/// unreadable CLI configs are ignored silently.
+pub(crate) fn merge_cli_config_fallback(
+    mut cfg: AppConfig,
+    cli_path: &Path,
+    home: Option<&Path>,
+) -> AppConfig {
+    let Ok(text) = std::fs::read_to_string(cli_path) else {
+        return cfg;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return cfg;
+    };
+    let Some(obj) = val.as_object() else {
+        return cfg;
+    };
+
+    let str_field = |key: &str| -> Option<String> {
+        obj.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+
+    let cli_stack_path = str_field("stackPath").map(|p| expand_tilde_in(&p, home));
+    if non_empty_trimmed(&cfg.stack_path).is_none() {
+        if let Some(p) = &cli_stack_path {
+            cfg.stack_path = Some(p.clone());
+        }
+    }
+
+    if non_empty_trimmed(&cfg.stack_repo).is_none() {
+        let same_stack = cli_stack_path.is_none()
+            || non_empty_trimmed(&cfg.stack_path) == cli_stack_path.as_deref();
+        if same_stack {
+            if let Some(repo) = str_field("stackRepo") {
+                cfg.stack_repo = Some(repo);
+            }
+        }
+    }
+
+    if non_empty_trimmed(&cfg.worker).is_none() {
+        if let Some(worker) = str_field("worker") {
+            cfg.worker = Some(worker);
+        }
+    }
+
+    // Only inherit CLI marketplaces when the desktop app has no explicit list
+    // AND the CLI config actually defines entries (CLI writes `[]` by default,
+    // which must not override the desktop app's built-in defaults).
+    if cfg.marketplaces.is_none() {
+        if let Some(mkts_val) = obj.get("marketplaces") {
+            if let Ok(mkts) = serde_json::from_value::<Vec<MarketplaceSource>>(mkts_val.clone()) {
+                if !mkts.is_empty() {
+                    cfg.marketplaces = Some(mkts);
+                }
+            }
+        }
+    }
+
+    cfg
+}
+
+fn apply_cli_config_fallback(cfg: AppConfig, app_cfg_path: &Path) -> AppConfig {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let Some(cli_path) = cli_config_path_in(home.as_deref(), xdg.as_deref()) else {
+        return cfg;
+    };
+    if cli_path == app_cfg_path {
+        return cfg;
+    }
+    merge_cli_config_fallback(cfg, &cli_path, home.as_deref())
+}
+
 #[tauri::command(async)]
 pub fn get_config(app: AppHandle) -> Result<AppConfig, String> {
     let _guard = lock_config()?;
     let path = config_path(&app)?;
-    load_config_from(&path)
+    let cfg = load_config_from(&path)?;
+    Ok(apply_cli_config_fallback(cfg, &path))
 }
 
 #[tauri::command(async)]
@@ -372,6 +485,85 @@ mod tests {
         };
         assert!(unlist_recent(&mut other, "/tmp/a"));
         assert_eq!(other.project.as_deref(), Some("/tmp/b"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_config_fallback_fills_missing_fields_without_overwriting_app_settings() {
+        let dir = tmpdir("cli-fallback");
+        let home = dir.join("home");
+        let cli_path = cli_config_path_in(Some(&home), None).unwrap();
+        assert_eq!(cli_path, home.join(".config").join("stack").join("config.json"));
+        let xdg_path = cli_config_path_in(Some(&home), Some("~/xdg")).unwrap();
+        assert_eq!(xdg_path, home.join("xdg").join("stack").join("config.json"));
+
+        std::fs::create_dir_all(cli_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cli_path,
+            r#"{
+                "stackPath": "~/my-stack",
+                "stackRepo": "InSilicoVida/my-stack",
+                "worker": "mel",
+                "marketplaces": []
+            }"#,
+        )
+        .unwrap();
+
+        // Empty app config inherits CLI stackPath (with ~ expanded), stackRepo, and worker,
+        // while leaving marketplaces as None (so built-in defaults stay active).
+        let merged = merge_cli_config_fallback(AppConfig::default(), &cli_path, Some(&home));
+        assert_eq!(
+            merged.stack_path.as_deref(),
+            Some(home.join("my-stack").display().to_string().as_str())
+        );
+        assert_eq!(merged.stack_repo.as_deref(), Some("InSilicoVida/my-stack"));
+        assert_eq!(merged.worker.as_deref(), Some("mel"));
+        assert_eq!(merged.marketplaces, None);
+
+        // App config that pinned the same stackPath with stackRepo: None still inherits stackRepo.
+        let pinned_same = AppConfig {
+            stack_path: Some(home.join("my-stack").display().to_string()),
+            stack_repo: None,
+            worker: Some("override".to_string()),
+            ..AppConfig::default()
+        };
+        let merged_same = merge_cli_config_fallback(pinned_same, &cli_path, Some(&home));
+        assert_eq!(merged_same.stack_repo.as_deref(), Some("InSilicoVida/my-stack"));
+        assert_eq!(merged_same.worker.as_deref(), Some("override"));
+
+        // App config pointing to a different stackPath does not inherit the CLI's stackRepo.
+        let pinned_other = AppConfig {
+            stack_path: Some("/other/stack".to_string()),
+            stack_repo: None,
+            ..AppConfig::default()
+        };
+        let merged_other = merge_cli_config_fallback(pinned_other, &cli_path, Some(&home));
+        assert_eq!(merged_other.stack_path.as_deref(), Some("/other/stack"));
+        assert_eq!(merged_other.stack_repo, None);
+
+        // Non-empty CLI marketplaces are inherited when desktop has None, but not when desktop set Some([]).
+        std::fs::write(
+            &cli_path,
+            r#"{
+                "marketplaces": [{"name":"custom","url":"https://example.com","kind":"claude-skills"}]
+            }"#,
+        )
+        .unwrap();
+        let with_mkts = merge_cli_config_fallback(AppConfig::default(), &cli_path, Some(&home));
+        assert_eq!(with_mkts.marketplaces.as_ref().map(Vec::len), Some(1));
+        let explicit_empty = AppConfig {
+            marketplaces: Some(vec![]),
+            ..AppConfig::default()
+        };
+        let kept_empty = merge_cli_config_fallback(explicit_empty, &cli_path, Some(&home));
+        assert_eq!(kept_empty.marketplaces, Some(vec![]));
+
+        // Corrupt or missing CLI config leaves app config untouched.
+        std::fs::write(&cli_path, "{bad json").unwrap();
+        let unchanged = merge_cli_config_fallback(AppConfig::default(), &cli_path, Some(&home));
+        assert!(unchanged.stack_path.is_none());
+        assert!(unchanged.notice.is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
