@@ -258,7 +258,7 @@ export default function Home(props: { scenario: string }) {
 
       <Show when={scanOpen()}>
         <Suspense>
-          <RemoteScanDialog onClose={() => setScanOpen(false)} />
+          <RemoteScanDialog scenario={props.scenario} onClose={() => setScanOpen(false)} />
         </Suspense>
       </Show>
     </div>

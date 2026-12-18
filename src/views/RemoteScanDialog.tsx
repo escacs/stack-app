@@ -1,8 +1,9 @@
-// Open remote project dialog: calm two-step guided SSH connection & project picker.
+// Open remote project dialog: slim two-step project picker.
 //   Step 1: Search/filter detected SSH, Tailscale, and (when T3 Code is active)
 //           T3 Connect machines, or type any user@host[:port] inline.
-//   Step 2: Live SSH readiness probe + guided one-click setup when stack-cli is
-//           missing (or troubleshooting when SSH fails) + searchable project picker.
+//   Step 2: Filter/pick a scanned project or type a folder path to open it.
+//           Machine setup & SSH troubleshooting live in Settings → Integrations:
+//           if a host isn't ready yet, a compact one-line notice links straight there.
 import '../styles/lazy/remotes.css';
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import {
@@ -10,13 +11,13 @@ import {
   remoteListT3Environments,
   remoteProbeHost,
   remoteScanProjects,
-  remoteSetupCli,
   type RemoteDiscoveredProject,
   type RemoteHostProbe,
   type RemoteTarget,
 } from '../bridge';
-import { chooseProject, config, saveAppConfig } from '../store';
+import { chooseProject, config, saveAppConfig, setPendingRemoteSetup } from '../store';
 import { t3Detected } from '../t3';
+import { href, parseHash } from '../router';
 import {
   hostError,
   mergeScanMachines,
@@ -26,16 +27,12 @@ import {
   remoteModeOf,
   remoteProjectKey,
   remotesOf,
-  sshFixHint,
   type ScanMachine,
 } from '../remotes';
 import { Button, CliErr } from '../ui';
 import { Icon } from '../icons';
 import { Skeleton } from '../layout';
-import { pushToast } from '../toast';
 import { Sheet } from './Sheet';
-
-const CLI_INSTALL_CMD = 'npm i -g @escacs/stack-cli';
 
 const sourceLabel = (m: ScanMachine): string =>
   m.source === 't3-connect' || m.environmentId
@@ -50,6 +47,7 @@ function looksLikePath(raw: string): boolean {
 }
 
 export function RemoteScanDialog(props: {
+  scenario?: string;
   onClose: () => void;
   initialHost?: { host: string; port?: number | null; label?: string };
 }) {
@@ -63,9 +61,6 @@ export function RemoteScanDialog(props: {
   const [probe, setProbe] = createSignal<RemoteHostProbe | null>(null);
   const [scanning, setScanning] = createSignal(false);
   const [found, setFound] = createSignal<RemoteDiscoveredProject[]>([]);
-  const [installing, setInstalling] = createSignal(false);
-  const [setupErr, setSetupErr] = createSignal<string | null>(null);
-  const [copiedCmd, setCopiedCmd] = createSignal<string | null>(null);
   const [opening, setOpening] = createSignal<string | null>(null);
   const [err, setErr] = createSignal<string | null>(null);
 
@@ -129,20 +124,17 @@ export function RemoteScanDialog(props: {
   const isSaved = (host: string, projectPath: string): boolean =>
     savedRemotes().some((r) => r.host === host && r.projectPath === projectPath);
 
-  /** Ready to open projects directly without extra setup steps. */
   const hostReady = createMemo(() => {
     const p = probe();
     if (!p || !p.reachable) return false;
     return mode() === 'shadow' ? p.tarAvailable : p.cliAvailable;
   });
 
-  /** Reachable over SSH, but missing stack-cli in default CLI mode (or tar in shadow mode). */
   const needsSetup = createMemo(() => {
     const p = probe();
     return !!p && p.reachable && !hostReady();
   });
 
-  /** SSH connection itself failed. */
   const connFailed = createMemo(() => {
     const p = probe();
     return !!p && !p.reachable;
@@ -181,7 +173,6 @@ export function RemoteScanDialog(props: {
     setFound([]);
     setProbe(null);
     setErr(null);
-    setSetupErr(null);
     setProbing(true);
     setScanning(true);
     queueMicrotask(() => projectInputRef?.focus());
@@ -220,7 +211,6 @@ export function RemoteScanDialog(props: {
       })
       .catch((e) => {
         if (seq !== connectSeq) return;
-        // Only surface scan error if the host itself was reachable (otherwise the connection card explains it).
         void probePromise.then((p) => {
           if (seq === connectSeq && p?.reachable) setErr(errText(e));
         });
@@ -239,61 +229,16 @@ export function RemoteScanDialog(props: {
     setFound([]);
     setProbe(null);
     setErr(null);
-    setSetupErr(null);
     setProbing(false);
     setScanning(false);
     queueMicrotask(() => machineInputRef?.focus());
   }
 
-  async function copyCommand(cmd: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedCmd(cmd);
-      setTimeout(() => {
-        if (copiedCmd() === cmd) setCopiedCmd(null);
-      }, 1800);
-    } catch {
-      pushToast({ tone: 'info', title: 'Run on remote', description: cmd, ttl: 4000 });
-    }
-  }
-
-  async function installCliOnRemote(): Promise<void> {
-    const m = selected();
-    if (!m || installing()) return;
-    setInstalling(true);
-    setSetupErr(null);
-    try {
-      const res = await remoteSetupCli({ host: m.host, port: m.port ?? null });
-      if (!res.ok) {
-        setSetupErr(res.message);
-        return;
-      }
-      setProbe((prev) =>
-        prev
-          ? { ...prev, cliAvailable: true, cliVersion: res.cliVersion }
-          : prev,
-      );
-      pushToast({ tone: 'success', title: 'stack-cli installed', description: res.message, ttl: 3000 });
-    } catch (e) {
-      setSetupErr(errText(e));
-    } finally {
-      setInstalling(false);
-    }
-  }
-
-  async function enableShadowMode(): Promise<void> {
-    const saveErr = await saveAppConfig({ remoteMode: 'shadow' });
-    if (saveErr) {
-      setSetupErr(saveErr);
-      return;
-    }
-    setSetupErr(null);
-    pushToast({
-      tone: 'success',
-      title: 'Enabled experimental shadow sync',
-      description: 'Remote projects now sync over SSH + tar without stack-cli.',
-      ttl: 3000,
-    });
+  function openInSettings(m: ScanMachine): void {
+    const sc = props.scenario ?? parseHash(location.hash).scenario;
+    setPendingRemoteSetup({ host: m.host, port: m.port, label: m.name });
+    props.onClose();
+    location.hash = href(sc, 'settings', 'integrations');
   }
 
   async function openRemoteProject(name: string, projectPath: string): Promise<void> {
@@ -342,13 +287,13 @@ export function RemoteScanDialog(props: {
     const total = machines().length;
     const shown = filteredMachines().length;
     if (loadingMachines()) return 'Detecting machines…';
-    if (total === 0) return 'Enter any SSH host to connect';
+    if (total === 0) return 'Enter any SSH host to scan';
     if (machineQuery().trim() && shown !== total) return `${shown} of ${total} machines`;
     return `${total} ${total === 1 ? 'machine' : 'machines'}`;
   });
 
   const step2Count = createMemo(() => {
-    if (probing() || scanning()) return 'Checking machine…';
+    if (probing() || scanning()) return 'Scanning…';
     if (connFailed()) return 'Not connected';
     const total = found().length;
     const shown = filteredProjects().length;
@@ -362,13 +307,9 @@ export function RemoteScanDialog(props: {
     if (!p) return '';
     const parts: string[] = [];
     if (p.remoteOs) parts.push(p.remoteOs);
-    if (mode() === 'shadow') {
-      parts.push('Shadow sync');
-    } else if (p.cliVersion) {
-      parts.push(`stack-cli ${p.cliVersion}`);
-    } else if (p.cliAvailable) {
-      parts.push('stack-cli');
-    }
+    if (mode() === 'shadow') parts.push('Shadow sync');
+    else if (p.cliVersion) parts.push(`stack-cli ${p.cliVersion}`);
+    else if (p.cliAvailable) parts.push('stack-cli');
     if (p.latencyMs > 0) parts.push(`${p.latencyMs} ms`);
     return parts.join(' · ');
   });
@@ -380,7 +321,7 @@ export function RemoteScanDialog(props: {
         selected() ? (
           <span class="mono">{selected()!.meta}</span>
         ) : (
-          'Choose a machine or enter user@host[:port] to connect over SSH.'
+          'Choose a machine or enter user@host[:port] to scan over SSH.'
         )
       }
       onClose={props.onClose}
@@ -467,7 +408,7 @@ export function RemoteScanDialog(props: {
                     <Icon name="arrowRight" size={14} class="rscan__ico" />
                     <span class="rscan__main">
                       <span class="rscan__name">Connect to <span class="mono">{m().meta}</span></span>
-                      <span class="rscan__meta">Check SSH connection and scan projects</span>
+                      <span class="rscan__meta">Scan projects over SSH</span>
                     </span>
                     <Icon name="chevronRight" size={14} class="rscan__chev" />
                   </button>
@@ -511,11 +452,11 @@ export function RemoteScanDialog(props: {
         </Show>
       </Show>
 
-      {/* Step 2: Live readiness check + guided setup + project picker */}
+      {/* Step 2: Pick a project on the selected machine */}
       <Show when={selected()}>
         {(m) => (
           <>
-            {/* Quiet one-line status strip when the machine is connected & ready */}
+            {/* Quiet status strip when ready */}
             <Show when={!probing() && hostReady()}>
               <div class="rscan__status" role="status">
                 <span class="rscan__dot" data-on="" aria-hidden="true" />
@@ -526,112 +467,40 @@ export function RemoteScanDialog(props: {
               </div>
             </Show>
 
-            {/* Guided troubleshooting card when SSH connection failed */}
-            <Show when={!probing() && connFailed()}>
-              {(() => {
-                const p = probe()!;
-                const hint = sshFixHint(m().host, m().port, p.errorKind);
-                return (
-                  <div class="rscan__card" data-tone="error" role="region" aria-label="Connection check">
-                    <div class="rscan__card-head">
-                      <span class="rscan__dot" data-err="" aria-hidden="true" />
-                      <span class="rscan__card-title">Could not connect over SSH</span>
-                    </div>
-                    <p class="rscan__card-desc">{p.error ?? hint.summary}</p>
-                    <div class="rscan__cmd">
-                      <code class="mono">{hint.command}</code>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void copyCommand(hint.command)}
-                      >
-                        <Icon name={copiedCmd() === hint.command ? 'tick' : 'copy'} size={13} />
-                        {copiedCmd() === hint.command ? 'Copied' : 'Copy'}
-                      </Button>
-                    </div>
-                    <div class="rscan__card-actions">
-                      <Button type="button" size="sm" variant="obsidian" onClick={() => void selectMachine(m())}>
-                        <Icon name="refresh" size={13} /> Retry connection
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })()}
-            </Show>
-
-            {/* Guided setup card when SSH is connected, but stack-cli (or tar) is missing */}
+            {/* Compact handoff banner when stack-cli isn't installed yet */}
             <Show when={!probing() && needsSetup()}>
-              {(() => {
-                const p = probe()!;
-                return (
-                  <div class="rscan__card" role="region" aria-label="Machine setup">
-                    <div class="rscan__card-head">
-                      <span class="rscan__card-title">Finish setup on {m().name}</span>
-                      <Show when={p.remoteOs || p.latencyMs > 0}>
-                        <span class="rscan__status-meta">
-                          {[p.remoteOs, p.latencyMs > 0 ? `${p.latencyMs} ms` : ''].filter(Boolean).join(' · ')}
-                        </span>
-                      </Show>
-                    </div>
-                    <ul class="rscan__checks" aria-label="Machine checks">
-                      <li class="rscan__check" data-ok="">
-                        <Icon name="tick" size={13} /> SSH connected
-                      </li>
-                      <li class="rscan__check" data-ok={p.gitAvailable ? '' : undefined}>
-                        <Icon name={p.gitAvailable ? 'tick' : 'x'} size={13} />
-                        {p.gitAvailable ? 'Git ready' : 'Git not found'}
-                      </li>
-                      <li class="rscan__check" data-ok={p.nodeAvailable ? '' : undefined}>
-                        <Icon name={p.nodeAvailable ? 'tick' : 'x'} size={13} />
-                        {p.nodeAvailable ? `Node ${p.nodeVersion}` : 'Node 22+ not found'}
-                      </li>
-                      <li class="rscan__check" data-ok={p.cliAvailable ? '' : undefined} data-missing={!p.cliAvailable ? '' : undefined}>
-                        <Icon name={p.cliAvailable ? 'tick' : 'x'} size={13} />
-                        {p.cliAvailable ? 'stack-cli ready' : 'stack-cli not installed'}
-                      </li>
-                    </ul>
-                    <Show when={setupErr()}>{(msg) => <CliErr text={msg()} />}</Show>
-                    <div class="rscan__card-actions">
-                      <Show when={p.npmAvailable}>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="obsidian"
-                          disabled={installing()}
-                          onClick={() => void installCliOnRemote()}
-                        >
-                          {installing() ? 'Installing stack-cli…' : 'Install stack-cli'}
-                        </Button>
-                      </Show>
-                      <Show when={p.tarAvailable && mode() !== 'shadow'}>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={p.npmAvailable ? 'ghost' : 'obsidian'}
-                          disabled={installing()}
-                          onClick={() => void enableShadowMode()}
-                        >
-                          Use Shadow sync
-                        </Button>
-                      </Show>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={installing()}
-                        onClick={() => void copyCommand(CLI_INSTALL_CMD)}
-                      >
-                        <Icon name={copiedCmd() === CLI_INSTALL_CMD ? 'tick' : 'copy'} size={13} />
-                        {copiedCmd() === CLI_INSTALL_CMD ? 'Copied' : 'Copy command'}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })()}
+              <div class="rscan__notice" role="status">
+                <span class="rscan__dot" data-warn="" aria-hidden="true" />
+                <span class="rscan__notice-text">
+                  {mode() === 'shadow'
+                    ? `tar was not found on ${m().name}.`
+                    : `stack-cli isn't installed on ${m().name}.`}
+                </span>
+                <Button type="button" size="sm" variant="obsidian" onClick={() => openInSettings(m())}>
+                  Set up in Settings
+                </Button>
+              </div>
             </Show>
 
-            {/* Search/path bar + scanned projects (hidden only when SSH itself failed) */}
+            {/* Compact error handoff banner when SSH fails */}
+            <Show when={!probing() && connFailed()}>
+              <div class="rscan__card" data-tone="error" role="region" aria-label="Connection check">
+                <div class="rscan__card-head">
+                  <span class="rscan__dot" data-err="" aria-hidden="true" />
+                  <span class="rscan__card-title">Could not connect over SSH</span>
+                </div>
+                <p class="rscan__card-desc">{probe()?.error ?? 'Check your SSH key and host settings.'}</p>
+                <div class="rscan__card-actions">
+                  <Button type="button" size="sm" variant="obsidian" onClick={() => openInSettings(m())}>
+                    Fix in Settings
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => void selectMachine(m())}>
+                    <Icon name="refresh" size={13} /> Retry
+                  </Button>
+                </div>
+              </div>
+            </Show>
+
             <Show when={!connFailed()}>
               <form
                 class="rscan__bar"
@@ -682,8 +551,8 @@ export function RemoteScanDialog(props: {
                   size="sm"
                   variant="ghost"
                   disabled={scanning() || probing()}
-                  title="Recheck and rescan machine"
-                  aria-label="Recheck and rescan machine"
+                  title="Rescan machine"
+                  aria-label="Rescan machine"
                   onClick={() => void selectMachine(m())}
                 >
                   <Icon name="refresh" size={14} />

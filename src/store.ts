@@ -134,6 +134,10 @@ export async function addStackCommand(): Promise<void> {
 /** Force the stack setup screen over a working stack (the "Open stack setup" action). */
 export const [showSetup, setShowSetup] = createSignal(false);
 
+/** Optional remote host handed off to Settings → Integrations for guided probe/setup. */
+export type PendingRemoteSetup = { host: string; port?: number; label?: string };
+export const [pendingRemoteSetup, setPendingRemoteSetup] = createSignal<PendingRemoteSetup | null>(null);
+
 /** Imports that need a look: update available, edited or missing files. */
 export const attentionCount = createRoot(() =>
   createMemo((): number => lock().rows.filter((r) => rowState(r) !== 'imported').length),

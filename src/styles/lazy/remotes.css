@@ -2,6 +2,10 @@
 .remote-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .remote-list { gap: 0; border-top: 1px solid var(--hairline); }
 .remote-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-1); border-bottom: 1px solid var(--hairline); }
+.remote-item--stack { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+.remote-item__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); width: 100%; }
+.remote-connect { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; }
+.remote-setup { margin: 0 0 var(--space-1) 0; }
 .remote-item__icon { flex: none; color: var(--on-surface-variant); }
 .remote-item__main { flex: 1 1 220px; min-width: 0; display: grid; gap: 1px; }
 .remote-item__name { font-size: var(--text-sm); font-weight: var(--font-weight-medium); color: var(--on-surface); overflow-wrap: anywhere; }
@@ -12,6 +16,7 @@
 .remote-item__src { margin-left: var(--space-2); height: 16px; padding: 0 6px; font-size: 10.5px; vertical-align: 1px; }
 .remote-dot { flex: none; width: 6px; height: 6px; margin: 0 4px; border-radius: var(--radius-full); background: var(--outline-variant); }
 .remote-dot[data-on] { background: var(--success); }
+.remote-dot[data-err] { background: var(--error); }
 .remote-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .remote-form__field { display: grid; gap: 4px; flex: 1 1 160px; min-width: 0; font-size: var(--text-meta); color: var(--ink-3); }
 .remote-form__field--narrow { flex: 0 1 130px; }
@@ -99,6 +104,7 @@
   background: var(--outline-variant);
 }
 .rscan__dot[data-on] { background: var(--success); }
+.rscan__dot[data-warn] { background: var(--warning); }
 .rscan__dot[data-err] { background: var(--error); }
 .rscan__ico { flex: none; color: var(--ink-3); }
 .rscan__main { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
@@ -141,6 +147,17 @@
 }
 .rscan__status-text { font-weight: var(--font-weight-medium); color: var(--ink); }
 .rscan__status-meta { color: var(--ink-3); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.rscan__notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--active);
+  font-size: var(--text-meta);
+}
+.rscan__notice-text { flex: 1 1 auto; min-width: 0; color: var(--ink-2); }
 
 .rscan__card {
   display: flex;
