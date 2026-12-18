@@ -3,8 +3,8 @@ import { placeFixed, placePicker } from './menuPlace';
 import { For, Show, createSignal, createUniqueId, onCleanup, splitProps, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { Icon, type IconName } from './icons';
-import { rovingGroup } from './roving';
-import { slideIndicator, usePresence } from './layout';
+import { slideIndicator, usePresence } from './motion';
+import { detectMac, formatCombo } from './shortcuts';
 import type { OpSection } from './json';
 import { STATE_WORD } from './vocab';
 import { humanizeCliError, humanizeOp, nameIds, type Human } from './humanize';
@@ -223,6 +223,17 @@ export function Kbd(props: { children: JSX.Element; class?: string }) {
   );
 }
 
+const isMacUi = detectMac();
+
+/** Inline keyboard shortcut sequence (`⌘` `K`). */
+export function Keys(props: { combo: Parameters<typeof formatCombo>[0] }) {
+  return (
+    <span class="sa-command__shortcut" data-slot="command-shortcut">
+      <For each={formatCombo(props.combo, isMacUi)}>{(k) => <Kbd>{k}</Kbd>}</For>
+    </span>
+  );
+}
+
 /** Recessed well / tray / footer surface. */
 export function Well(props: { variant?: 'well' | 'tray' | 'footer'; class?: string; children: JSX.Element; 'aria-label'?: string }) {
   const v = () => props.variant ?? 'well';
@@ -235,113 +246,6 @@ export function Well(props: { variant?: 'well' | 'tray' | 'footer'; class?: stri
     >
       {props.children}
     </div>
-  );
-}
-
-export type NavState = 'default' | 'selected' | 'target';
-export type NavTone = 'default' | 'warning' | 'success' | 'info' | 'error';
-
-/**
- * Sidebar source-list row, a link or a button. `selected` is the inspected
- * entry (white pill, aria-current), `target` the active worktree (recessed
- * well, blue icon, Target badge).
- */
-export function NavItem(props: {
-  label: string;
-  state?: NavState;
-  tone?: NavTone;
-  icon?: JSX.Element;
-  meta?: string;
-  targetLabel?: string;
-  href?: string;
-  title?: string;
-  disabled?: boolean;
-  onClick?: () => void;
-}) {
-  const state = () => props.state ?? 'default';
-  const tone = () => props.tone ?? 'default';
-  const cls = () => `sa-nav-item sa-nav-item--${state()} sa-nav-item--tone-${tone()}`;
-  const body = (
-    <>
-      <Show when={props.icon}>
-        <span class="sa-nav-item__icon" aria-hidden="true">
-          {props.icon}
-        </span>
-      </Show>
-      <span class="sa-nav-item__label">{props.label}</span>
-      <Show
-        when={state() === 'target'}
-        fallback={
-          <Show when={props.meta}>
-            <span class="sa-nav-item__meta">{props.meta}</span>
-          </Show>
-        }
-      >
-        <span class="sa-nav-item__meta">
-          {props.targetLabel ?? 'Target'}
-        </span>
-      </Show>
-    </>
-  );
-  return (
-    <Show
-      when={props.href}
-      fallback={
-        <button
-          type="button"
-          class={cls()}
-          data-state={state()}
-          data-tone={tone()}
-          title={props.title}
-          disabled={props.disabled}
-          aria-current={state() === 'selected' ? 'page' : undefined}
-          onClick={() => props.onClick?.()}
-        >
-          {body}
-        </button>
-      }
-    >
-      <a
-        href={props.href}
-        class={cls()}
-        data-state={state()}
-        data-tone={tone()}
-        title={props.title}
-        aria-current={state() === 'selected' ? 'page' : undefined}
-      >
-        {body}
-      </a>
-    </Show>
-  );
-}
-
-/** Recessed track of link segments (`Project | Browse`); the current one is raised. */
-export function SegmentedNav(props: { label: string; items: { key: string; label: string; href: string; badge?: number; badgeLabel?: string }[]; current: string; variant?: 'track' | 'sub' }) {
-  return (
-    <nav
-      class={`sa-segmented-control sa-segmented-control--${props.variant ?? 'track'}`}
-      aria-label={props.label}
-      ref={(el) => {
-        if ((props.variant ?? 'track') === 'track') rovingGroup('a.sa-segmented-control__item', 'horizontal')(el);
-      }}
-    >
-      <For each={props.items}>
-        {(it) => (
-          <a
-            href={it.href}
-            class="sa-segmented-control__item"
-            data-checked={props.current === it.key ? '' : undefined}
-            aria-current={props.current === it.key ? 'page' : undefined}
-            aria-label={it.badge ? it.badgeLabel : undefined}
-          >
-            {it.label}
-            <Show when={it.badge}>
-              <span class="navbadge" aria-hidden="true">{it.badge}</span>
-            </Show>
-          </a>
-        )}
-      </For>
-    </nav>
   );
 }
 
@@ -544,133 +448,6 @@ export function Picker(props: {
             )}
           </For>
         </ul>
-      </Show>
-    </span>
-  );
-}
-
-export type FilterOption = { key: string; label: string; count: number };
-
-/**
- * Ghost "Filter" trigger with a popover of checkable options (a multi-select
- * menu). Arrow keys move, Space/Enter toggle without closing, Escape/Tab close.
- * Handled keys stop at the element so Browse's list hotkeys never see them.
- */
-export function FilterMenu(props: {
-  label: string;
-  options: FilterOption[];
-  on: ReadonlySet<string>;
-  onToggle: (key: string) => void;
-  onClear: () => void;
-}) {
-  const id = createUniqueId();
-  const [open, setOpen] = createSignal(false);
-  const [active, setActive] = createSignal(0);
-  let btn: HTMLButtonElement | undefined;
-  let list: HTMLDivElement | undefined;
-  const onDoc = (ev: PointerEvent) => {
-    const t = ev.target as Node;
-    if (!list?.contains(t) && !btn?.contains(t)) close(false);
-  };
-  function show() {
-    setActive(0);
-    setOpen(true);
-    document.addEventListener('pointerdown', onDoc, true);
-    queueMicrotask(() => list?.focus());
-  }
-  function close(refocus: boolean) {
-    setOpen(false);
-    document.removeEventListener('pointerdown', onDoc, true);
-    if (refocus) btn?.focus();
-  }
-  onCleanup(() => document.removeEventListener('pointerdown', onDoc, true));
-  const n = () => props.options.length;
-  const onKey = (ev: KeyboardEvent) => {
-    const k = ev.key;
-    if (k === 'ArrowDown') setActive((a) => (a + 1) % n());
-    else if (k === 'ArrowUp') setActive((a) => (a - 1 + n()) % n());
-    else if (k === 'Home') setActive(0);
-    else if (k === 'End') setActive(n() - 1);
-    else if (k === 'Enter' || k === ' ') {
-      const o = props.options[active()];
-      if (o) props.onToggle(o.key);
-    } else if (k === 'Escape') close(true);
-    else if (k === 'Tab') {
-      close(true);
-      return;
-    } else return;
-    ev.preventDefault();
-    ev.stopPropagation();
-  };
-  const summary = () => {
-    const on = props.options.filter((o) => props.on.has(o.key));
-    return on.length === 0 ? '' : on.length === 1 ? on[0].label : `${on.length} on`;
-  };
-  return (
-    <span class="sa-picker" data-variant="ghost" data-placement="down">
-      <button
-        type="button"
-        ref={btn}
-        class="sa-picker__btn"
-        data-active={props.on.size ? '' : undefined}
-        aria-haspopup="menu"
-        aria-expanded={open()}
-        aria-controls={`${id}-menu`}
-        aria-label={`${props.label}${summary() ? `: ${summary()}` : ''}`}
-        onClick={() => (open() ? close(false) : show())}
-        onKeyDown={(ev) => {
-          if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-            ev.preventDefault();
-            ev.stopPropagation();
-            show();
-          }
-        }}
-      >
-        <Icon name="filter" size={13} />
-        <span class="sa-picker__label">{props.label}</span>
-        <Show when={summary()}>
-          <span class="sa-picker__count">{summary()}</span>
-        </Show>
-        <Icon name="chevronDown" size={12} />
-      </button>
-      <Show when={open()}>
-        <div
-          ref={list}
-          id={`${id}-menu`}
-          class="sa-picker__list"
-          role="menu"
-          tabindex="-1"
-          aria-label={props.label}
-          aria-activedescendant={`${id}-o${active()}`}
-          onKeyDown={onKey}
-        >
-          <For each={props.options}>
-            {(o, i) => (
-              <div
-                id={`${id}-o${i()}`}
-                role="menuitemcheckbox"
-                class="sa-picker__opt sa-picker__opt--check"
-                aria-checked={props.on.has(o.key)}
-                data-active={active() === i() ? '' : undefined}
-                onPointerEnter={() => setActive(i())}
-                onClick={() => props.onToggle(o.key)}
-              >
-                <span class="sa-picker__box" aria-hidden="true">
-                  <Show when={props.on.has(o.key)}>
-                    <Icon name="tick" size={11} />
-                  </Show>
-                </span>
-                <span class="sa-picker__opt-label">{o.label}</span>
-                <span class="sa-picker__opt-n">{o.count}</span>
-              </div>
-            )}
-          </For>
-          <Show when={props.on.size}>
-            <button type="button" class="sa-picker__clear" onClick={() => { props.onClear(); close(true); }}>
-              Clear filters
-            </button>
-          </Show>
-        </div>
       </Show>
     </span>
   );

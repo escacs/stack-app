@@ -42,6 +42,39 @@ export function getConfigPath(env = process.env) {
   return path.join(getConfigDir(env), 'config.json');
 }
 
+/**
+ * Location of the Stack Desktop App's persistent config (`codes.escacs.stack`),
+ * read as a fallback so a repo configured in the desktop app works in the CLI too.
+ */
+export function getDesktopAppConfigPath(env = process.env, platform = process.platform) {
+  const home = getHomeDir(env);
+  if (platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'codes.escacs.stack', 'config.json');
+  }
+  if (platform === 'win32') {
+    const appData = env.APPDATA && env.APPDATA.trim()
+      ? expandHome(env.APPDATA.trim(), env)
+      : path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, 'codes.escacs.stack', 'config.json');
+  }
+  const xdg = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.trim()
+    ? expandHome(env.XDG_CONFIG_HOME.trim(), env)
+    : path.join(home, '.config');
+  return path.join(xdg, 'codes.escacs.stack', 'config.json');
+}
+
+export function readDesktopAppConfig(env = process.env, platform = process.platform) {
+  const filePath = getDesktopAppConfigPath(env, platform);
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function defaultConfig() {
   return {
     stackPath: null,
@@ -129,8 +162,9 @@ export function isStackRepo(dirPath) {
  * 2. `STACK_DIR` env var
  * 3. `ESCACS_STACK` env var
  * 4. `stackPath` from `~/.config/stack/config.json`
- * 5. `~/stack`
- * 6. `~/escacs/stack`
+ * 5. `stackPath` from the Stack Desktop App config (if present)
+ * 6. `~/stack`
+ * 7. `~/escacs/stack`
  */
 export function resolveStackPath(opts = {}) {
   const env = opts.env || process.env;
@@ -149,6 +183,11 @@ export function resolveStackPath(opts = {}) {
   const cfg = readConfig(env);
   if (cfg.stackPath) {
     candidates.push({ source: 'config', path: path.resolve(expandHome(cfg.stackPath, env)) });
+  }
+
+  const desktopCfg = readDesktopAppConfig(env, opts.platform);
+  if (desktopCfg && typeof desktopCfg.stackPath === 'string' && desktopCfg.stackPath.trim()) {
+    candidates.push({ source: 'desktop-config', path: path.resolve(expandHome(desktopCfg.stackPath.trim(), env)) });
   }
 
   const home = getHomeDir(env);
@@ -175,7 +214,7 @@ export function requireStackPath(opts = {}) {
   const resolved = resolveStackPath(opts);
   if (!resolved) {
     throw new Error(
-      'No stack repository found. Run `stack repo init <dir>`, `stack repo connect <url-or-owner/repo>`, or pass `--stack <path>`.',
+      'No stack repository found. Run `stack setup`, `stack repo init <dir>`, `stack repo connect <url-or-owner/repo>`, or pass `--stack <path>`.',
     );
   }
   return resolved.path;

@@ -1,6 +1,6 @@
-// "Push to remote" beside Import in the Browse preview: pick a saved remote
-// project and copy the entry's files there over SSH (remote_push_entry).
-// Renders nothing until a remote project is saved in Settings.
+// "Push to remote" dialog: pick a saved remote project and copy the entry's
+// files there over SSH (remote_push_entry).
+import '../styles/lazy/rpush.css';
 import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
 import { errText, remotePushEntry } from '../bridge';
 import { config } from '../store';
@@ -8,15 +8,15 @@ import { pushLine, remoteMeta, remotesOf } from '../remotes';
 import { Button } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
+import { Sheet } from './Sheet';
 
-export function RemotePush(props: { entryId: string; disabled?: boolean }) {
+export function RemotePush(props: { entryId: string; entryName?: string; disabled?: boolean; onClose: () => void }) {
   const remotes = createMemo(() => remotesOf(config()));
   const [picked, setPicked] = createSignal<string>('');
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal<{ ok: boolean; text: string } | null>(null);
 
   const target = createMemo(() => remotes().find((r) => r.id === picked()) ?? remotes()[0] ?? null);
-  // A new entry starts with a clean slate (the picked remote stays).
   createEffect(on(() => props.entryId, () => setNote(null)));
 
   async function push(): Promise<void> {
@@ -38,40 +38,62 @@ export function RemotePush(props: { entryId: string; disabled?: boolean }) {
   }
 
   return (
-    <Show when={remotes().length > 0}>
-      <div class="rpush">
-        <div class="rpush__row">
-          <Show when={remotes().length > 1}>
-            <select
-              class="rpush__select"
-              aria-label="Remote project"
-              value={target()?.id ?? ''}
-              onChange={(ev) => {
-                setPicked(ev.currentTarget.value);
-                setNote(null);
-              }}
-            >
-              <For each={remotes()}>{(r) => <option value={r.id} title={remoteMeta(r)}>{r.label}</option>}</For>
-            </select>
-          </Show>
+    <Sheet
+      title={`Push ${props.entryName ?? props.entryId}`}
+      onClose={props.onClose}
+      footer={
+        <>
+          <span class="sheet__spacer" />
+          <Button onClick={props.onClose}>Close</Button>
           <Button
-            variant="ghost"
+            variant="obsidian"
             disabled={busy() || props.disabled || !target()}
-            title={target() ? `Copy this entry's files to ${remoteMeta(target()!)}` : undefined}
             onClick={() => void push()}
           >
-            <Icon name="send" size={13} />
-            {busy() ? 'Pushing…' : remotes().length > 1 ? 'Push' : `Push to ${target()?.label ?? 'remote'}`}
+            {busy() ? 'Pushing…' : 'Push'}
           </Button>
-        </div>
-        <Show when={note()}>
-          {(n) => (
-            <p class="rpush__note" data-tone={n().ok ? 'ok' : 'err'} role="status" title={n().text}>
-              {n().text}
-            </p>
-          )}
-        </Show>
+        </>
+      }
+    >
+      <div class="rpush__list" role="radiogroup" aria-label="Remote project">
+        <For each={remotes()}>
+          {(r) => {
+            const selected = () => target()?.id === r.id;
+            return (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selected()}
+                class="rpush__item"
+                data-selected={selected() ? '' : undefined}
+                disabled={busy()}
+                onClick={() => {
+                  setPicked(r.id);
+                  setNote(null);
+                }}
+              >
+                <Icon name="server" size={14} class="rpush__icon" />
+                <span class="rpush__text">
+                  <span class="rpush__name">{r.label}</span>
+                  <span class="rpush__meta mono">{remoteMeta(r)}</span>
+                </span>
+                <span class="rpush__check" aria-hidden="true">
+                  <Show when={selected()}>
+                    <Icon name="check" size={14} />
+                  </Show>
+                </span>
+              </button>
+            );
+          }}
+        </For>
       </div>
-    </Show>
+      <Show when={note()}>
+        {(n) => (
+          <p class="rpush__note" data-tone={n().ok ? 'ok' : 'err'} role="status">
+            {n().text}
+          </p>
+        )}
+      </Show>
+    </Sheet>
   );
 }

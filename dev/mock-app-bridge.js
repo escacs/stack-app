@@ -870,6 +870,7 @@
     { name: 'mac-studio', host: 'mac-studio.tail0.ts.net', source: 'tailscale', os: 'macOS', online: true },
   ];
   const remoteImports = new Map();
+  const installedRemoteCli = new Set();
   const remoteKey = (t) => `${t?.host ?? ''}:${t?.projectPath ?? ''}`;
   const mockRemoteCheck = (t) => {
     if (!t || (t.kind !== 'ssh' && t.kind !== 't3-connect')) throw `unknown remote kind '${t?.kind}' (expected ssh or t3-connect)`;
@@ -1553,6 +1554,7 @@
     },
     'plugin:updater|download_and_install': mockDownloadAndInstall,
     'plugin:process|restart': async () => null,
+    relaunch_app: async () => null,
     'plugin:resources|close': async () => null,
     // Event listen: only the startup update event is emulated, and only
     // under +update-available (fires once, shortly after boot subscribes).
@@ -1842,6 +1844,149 @@
       remoteImports.set(key, list);
       const files = kind === 'skill' ? 2 : 3;
       return { ok: true, entryId: `${kind}/${name}`, remotePath, filesTransferred: files, message: `Pushed ${files} files to ${target.label || target.host}:${remotePath}` };
+    },
+    remote_scan_projects: async ({ host }) => {
+      await sleep(300);
+      if (!host || String(host).startsWith('-')) throw `host '${host}' is not allowed`;
+      const h = String(host).replace(/^[^@]*@/, '');
+      if (h.includes('bad-auth')) {
+        throw `${host}: Permission denied (publickey). Load your key with ssh-add or add it to ~/.ssh/config; the app never asks for passwords.`;
+      }
+      if (h.includes('unreachable')) {
+        throw `${host}: Connection timed out`;
+      }
+      if (h.includes('prod-vps')) {
+        return [
+          { path: '/srv/folio', name: 'folio', hasLock: false, markers: ['.git'] },
+          { path: '/srv/api-gateway', name: 'api-gateway', hasLock: true, markers: ['.git', 'stack.toml'] },
+        ];
+      }
+      return [
+        { path: '~/code/folio', name: 'folio', hasLock: true, markers: ['.git', 'stack.toml', '.agents/skills'] },
+        { path: '~/code/api-gateway', name: 'api-gateway', hasLock: false, markers: ['.git'] },
+        { path: '~/dev/docs-site', name: 'docs-site', hasLock: false, markers: ['.git'] },
+      ];
+    },
+    remote_project_branches: async ({ target }) => {
+      await sleep(200);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      return {
+        isGit: true,
+        mainRoot: target.projectPath,
+        current: 'main',
+        branches: [
+          { name: 'main', isCurrent: true, isRemote: false, upstream: 'origin/main', worktreePath: target.projectPath },
+          { name: 'feat/remote-sync', isCurrent: false, isRemote: false, upstream: 'origin/feat/remote-sync' },
+        ],
+        worktrees: [{ path: target.projectPath, branch: 'main', detached: false, isMain: true, isT3: false, hasLock: true, isCurrent: true }],
+        dirty: false,
+      };
+    },
+    remote_read_project_file: async ({ target, path }) => {
+      await sleep(120);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      return { exists: true, size: 64, binary: false, truncated: false, text: `# Remote file: ${path}\n` };
+    },
+    remote_stack_run: async ({ target, mode, subcommand, args = [], stackDir }) => {
+      await sleep(250);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      const prod = target.host.endsWith('prod-vps') && !installedRemoteCli.has(target.host.replace(/^[^@]*@/, ''));
+      if (prod && mode !== 'shadow') {
+        throw `stack CLI was not found on ${target.host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations.`;
+      }
+      // Delegate to the mock stack_run handler so remote projects behave identically to local ones.
+      return handlers.stack_run({ subcommand, args, projectDir: '/home/dev/projects/folio', stackDir });
+    },
+    remote_marketplace_install: async ({ target, mode, source, to, dryRun }) => {
+      await sleep(300);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      const prod = target.host.endsWith('prod-vps') && !installedRemoteCli.has(target.host.replace(/^[^@]*@/, ''));
+      if (prod && mode !== 'shadow') {
+        throw `stack CLI was not found on ${target.host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations.`;
+      }
+      return handlers.marketplace_install({ source, projectDir: '/home/dev/projects/folio', to, dryRun });
+    },
+    remote_probe_host: async ({ host }) => {
+      await sleep(220);
+      const clean = String(host || '').trim();
+      const bare = clean.replace(/^[^@]*@/, '');
+      if (!bare || bare.startsWith('-')) throw `host '${host}' is not allowed`;
+      if (bare.includes('unreachable') || bare.includes('bad-auth')) {
+        const isAuth = bare.includes('bad-auth');
+        return {
+          reachable: false,
+          latencyMs: 140,
+          remoteOs: null,
+          gitAvailable: false,
+          tarAvailable: false,
+          nodeAvailable: false,
+          nodeVersion: null,
+          npmAvailable: false,
+          cliAvailable: false,
+          cliVersion: null,
+          errorKind: isAuth ? 'auth' : 'unreachable',
+          error: isAuth
+            ? `${clean}: Permission denied (publickey). Load your key with ssh-add or add it to ~/.ssh/config; the app never asks for passwords.`
+            : `${clean}: Connection timed out`,
+        };
+      }
+      if (bare.includes('gpu-box')) {
+        return {
+          reachable: true,
+          latencyMs: 31,
+          remoteOs: 'Linux x86_64',
+          gitAvailable: true,
+          tarAvailable: true,
+          nodeAvailable: false,
+          nodeVersion: null,
+          npmAvailable: false,
+          cliAvailable: false,
+          cliVersion: null,
+          errorKind: null,
+          error: null,
+        };
+      }
+      const isProd = bare.includes('prod-vps');
+      const hasCli = installedRemoteCli.has(bare) || !isProd;
+      return {
+        reachable: true,
+        latencyMs: isProd ? 42 : 18,
+        remoteOs: bare.includes('mac-studio') ? 'Darwin arm64' : 'Linux x86_64',
+        gitAvailable: true,
+        tarAvailable: true,
+        nodeAvailable: true,
+        nodeVersion: isProd ? 'v22.11.0' : 'v22.14.0',
+        npmAvailable: true,
+        cliAvailable: hasCli,
+        cliVersion: hasCli ? '0.4.3' : null,
+        errorKind: null,
+        error: null,
+      };
+    },
+    remote_setup_cli: async ({ host }) => {
+      await sleep(500);
+      const clean = String(host || '').trim();
+      const bare = clean.replace(/^[^@]*@/, '');
+      if (!bare || bare.startsWith('-')) throw `host '${host}' is not allowed`;
+      if (bare.includes('gpu-box')) {
+        return {
+          ok: false,
+          cliAvailable: false,
+          cliVersion: null,
+          message: 'npm was not found on this machine. Install Node.js 22+ first, or enable Experimental Shadow sync.',
+        };
+      }
+      installedRemoteCli.add(bare);
+      return {
+        ok: true,
+        cliAvailable: true,
+        cliVersion: '0.4.3',
+        message: `Installed stack-cli (0.4.3) on ${clean}.`,
+      };
     },
     marketplace_fetch: async ({ url }) => {
       const u = String(url || '');

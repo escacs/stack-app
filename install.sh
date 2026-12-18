@@ -92,7 +92,7 @@ finish() {
     "$1" skill install --quiet || warn "skill install failed; run \`stack-cli skill install\` later."
   fi
   say "installed $("$1" --version 2>/dev/null || echo "$PKG")"
-  say "run \`stack-cli --help\` to get started."
+  say "run \`stack-cli setup\` to get started (or \`stack-cli --help\`)."
 }
 
 [ -n "$VERSION" ] || npm_fallback "could not determine the latest $PKG version"

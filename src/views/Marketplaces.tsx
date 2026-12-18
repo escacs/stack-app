@@ -1,15 +1,15 @@
 // Marketplaces (`#/marketplaces`): external Claude Skills marketplaces,
 // Vercel skills.sh directories, and shadcn/ui registries, as one calm list
-// grouped by source. One toolbar row (search, source, kind, refresh, Sources…).
-// Row actions appear on hover or focus: Add to project (when a project is open)
-// beside the row's ⋯, which holds Add to stack repo (when you can push to or
-// open pull requests on the stack repo), Copy command and Docs. Sources are
-// added, toggled and removed in one dialog; the list is saved in the app config.
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
+// grouped by source. One toolbar row (search, source, kind, refresh, Manage
+// sources → Settings › Integrations). Row actions appear on hover or focus:
+// Add to project (when a project is open) beside the row's ⋯, which holds Add
+// to stack repo (when you can push to or open pull requests on the stack
+// repo), Copy command and Docs.
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, onCleanup, untrack } from 'solid-js';
 import { errText, marketplaceInstall, type MarketplaceSource } from '../bridge';
-import { authInfo, config, refreshLock, refreshReport, saveAppConfig } from '../store';
+import { activeRemote, authInfo, config, refreshLock, refreshReport } from '../store';
+import { remoteProjectName } from '../remotes';
 import {
-  DEFAULT_MARKETPLACES,
   clearMarketplaceCache,
   effectiveMarketplaces,
   fetchMarketplaceSourcePage,
@@ -26,22 +26,16 @@ import {
   type MarketplacePage,
 } from '../marketplace';
 import { canManageRepo } from '../repoAccess';
-import { Button, CliErr, OverflowMenu, Picker, type OverflowItem } from '../ui';
+import { Button, OverflowMenu, Picker, type OverflowItem } from '../ui';
 import { EmptyState, ListRow, NoticeStrip, Pane, PaneHeader, SearchField, SectionHeader, Skeleton, StateWord } from '../layout';
 import { Icon, kindIcon } from '../icons';
+import { href } from '../router';
 import { REFRESH_VIEW, useAction } from '../actions';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { readCollapsed, toggleKey, writeCollapsed } from '../remember';
-import { CurateDialog } from './CurateDialog';
-import { Field, Sheet } from './Sheet';
 
-const SOURCE_KINDS: { value: MarketplaceSource['kind']; label: string; hint: string; placeholder: string }[] = [
-  { value: 'skills.sh', label: 'skills.sh (Vercel)', hint: 'https://skills.sh, /trending, /hot, or /<owner>', placeholder: 'https://skills.sh' },
-  { value: 'claude-skills', label: 'Claude Skills', hint: 'GitHub repo with .claude-plugin/marketplace.json or skills/*', placeholder: 'https://github.com/org/skills' },
-  { value: 'shadcn', label: 'shadcn/ui registry', hint: 'URL of a registry.json', placeholder: 'https://ui.shadcn.com/r/registry.json' },
-  { value: 'github', label: 'GitHub skills repo', hint: 'owner/repo with skills/*/SKILL.md', placeholder: 'https://github.com/org/skills' },
-];
+const CurateDialog = lazy(() => import('./CurateDialog').then((m) => ({ default: m.CurateDialog })));
 
 const isSkillsShSource = (s: MarketplaceSource): boolean => s.kind === 'skills.sh' || isSkillsShUrl(s.url);
 
@@ -59,7 +53,6 @@ export default function Marketplaces(props: { scenario: string }) {
   const [source, setSource] = createSignal('all');
   const [installingId, setInstallingId] = createSignal<string | null>(null);
   const [curating, setCurating] = createSignal<MarketplaceItem | null>(null);
-  const [editingSources, setEditingSources] = createSignal(false);
   const [collapsed, setCollapsed] = createSignal(readCollapsed('marketplaces'));
 
   const configured = createMemo(() => effectiveMarketplaces(config()?.marketplaces));
@@ -274,9 +267,9 @@ export default function Marketplaces(props: { scenario: string }) {
                   <Icon name="refresh" size={13} />
                   <span class="visually-hidden">Refresh</span>
                 </Button>
-                <Button size="sm" onClick={() => setEditingSources(true)}>
-                  Sources…
-                </Button>
+                <a class="sa-button sa-button--ghost sa-button--sm" href={href(props.scenario, 'settings', 'integrations')} title="Manage marketplace sources in Settings">
+                  Sources
+                </a>
               </>
             }
           />
@@ -295,7 +288,11 @@ export default function Marketplaces(props: { scenario: string }) {
             icon="globe"
             title="No marketplaces enabled"
             body="Add skills.sh, a Claude Skills marketplace, or a shadcn/ui registry to browse its items here."
-            actions={<Button variant="obsidian" onClick={() => setEditingSources(true)}>Add a source…</Button>}
+            actions={
+              <a class="sa-button sa-button--obsidian sa-button--md" href={href(props.scenario, 'settings', 'integrations')}>
+                Manage sources in Settings
+              </a>
+            }
           />
         }>
           <Show when={!(loading() && !items().length)} fallback={<Skeleton rows={6} label="Loading marketplaces" />}>
@@ -399,7 +396,7 @@ export default function Marketplaces(props: { scenario: string }) {
                                       <Button
                                         size="sm"
                                         disabled={installingId() !== null}
-                                        title={`Import ${item.title} into ${config()?.project ?? 'the open project'}`}
+                                        title={`Import ${item.title} into ${activeRemote() ? remoteProjectName(activeRemote()!) : (config()?.project ?? 'the open project')}`}
                                         onClick={() => void addToProject(item)}
                                       >
                                         Add to project
@@ -424,153 +421,7 @@ export default function Marketplaces(props: { scenario: string }) {
           </Show>
         </Show>
       </Pane>
-      <Show when={curating()}>{(item) => <CurateDialog scenario={props.scenario} item={item()} onClose={() => setCurating(null)} />}</Show>
-      <Show when={editingSources()}>
-        <SourcesDialog initial={configured()} onClose={() => setEditingSources(false)} />
-      </Show>
+      <Show when={curating()}>{(item) => <Suspense><CurateDialog scenario={props.scenario} item={item()} onClose={() => setCurating(null)} /></Suspense>}</Show>
     </div>
-  );
-}
-
-/** Add, toggle and remove marketplace sources; saved as one list in the app config. */
-function SourcesDialog(props: { initial: MarketplaceSource[]; onClose: () => void }) {
-  const [list, setList] = createSignal<MarketplaceSource[]>(props.initial.map((m) => ({ ...m })));
-  const [name, setName] = createSignal('');
-  const [url, setUrl] = createSignal('');
-  const [kind, setKind] = createSignal<MarketplaceSource['kind']>('claude-skills');
-  const [kindTouched, setKindTouched] = createSignal(false);
-  const [err, setErr] = createSignal<string | null>(null);
-  const [saving, setSaving] = createSignal(false);
-  let nameRef: HTMLInputElement | undefined;
-
-  const onUrlInput = (nextUrl: string) => {
-    setUrl(nextUrl);
-    if (kindTouched()) return;
-    const trimmed = nextUrl.trim().toLowerCase();
-    if (isSkillsShUrl(trimmed)) setKind('skills.sh');
-    else if (trimmed.includes('registry.json') || trimmed.includes('/r/') || trimmed.endsWith('/r') || trimmed.includes('shadcn')) setKind('shadcn');
-  };
-
-  const addOne = (ev?: SubmitEvent) => {
-    ev?.preventDefault();
-    const n = name().trim();
-    const u = url().trim();
-    if (!n || !u) {
-      setErr('A source needs a name and a URL.');
-      return;
-    }
-    if (list().some((m) => m.name.toLowerCase() === n.toLowerCase())) {
-      setErr(`A source named “${n}” already exists.`);
-      return;
-    }
-    setList([...list(), { name: n, url: u, kind: kind(), enabled: true }]);
-    setName('');
-    setUrl('');
-    setKindTouched(false);
-    setErr(null);
-    nameRef?.focus();
-  };
-
-  async function save(): Promise<void> {
-    setSaving(true);
-    const e = await saveAppConfig({ marketplaces: list() });
-    setSaving(false);
-    if (e) {
-      setErr(e);
-      return;
-    }
-    clearMarketplaceCache();
-    pushToast({ tone: 'success', title: 'Marketplace sources saved', ttl: 2500 });
-    props.onClose();
-  }
-
-  return (
-    <Sheet
-      title="Marketplace sources"
-      description="Sources are read over HTTPS when this tab opens. Turn one off to hide its items without removing it."
-      onClose={props.onClose}
-      wide
-      initialFocus={() => nameRef}
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => setList(DEFAULT_MARKETPLACES.map((m) => ({ ...m })))}>
-            Reset to defaults
-          </Button>
-          <span class="sheet__spacer" />
-          <Button onClick={props.onClose}>Cancel</Button>
-          <Button variant="obsidian" disabled={saving()} onClick={() => void save()}>
-            {saving() ? 'Saving…' : 'Save'}
-          </Button>
-        </>
-      }
-    >
-      <div class="list sheet__list" role="list" aria-label="Sources">
-        <Show when={list().length} fallback={<p class="dimtxt">No sources. Add one below.</p>}>
-          <For each={list()}>
-            {(m, i) => (
-              <ListRow
-                icon="globe"
-                name={m.name}
-                meta={<span class="mono">{m.url}</span>}
-                dim={m.enabled === false}
-                state={
-                  <label class="switch" title={m.enabled === false ? 'Turned off' : 'Turned on'}>
-                    <input
-                      type="checkbox"
-                      checked={m.enabled !== false}
-                      aria-label={`Use ${m.name}`}
-                      onChange={(ev) => setList(list().map((x, j) => (j === i() ? { ...x, enabled: ev.currentTarget.checked } : x)))}
-                    />
-                    <span class="switch__track" aria-hidden="true" />
-                  </label>
-                }
-                action={
-                  <Button size="sm" variant="ghost" title={`Remove ${m.name}`} onClick={() => setList(list().filter((_, j) => j !== i()))}>
-                    Remove
-                  </Button>
-                }
-              />
-            )}
-          </For>
-        </Show>
-      </div>
-      <form class="fields sheet__add" onSubmit={addOne}>
-        <p class="fields__head">Add a source</p>
-        <Show when={err()}>{(m) => <CliErr text={m()} />}</Show>
-        <Field label="Name" for="src-name">
-          <input id="src-name" ref={nameRef} type="text" value={name()} onInput={(ev) => setName(ev.currentTarget.value)} placeholder="Team skills" />
-        </Field>
-        <Field label="Type" for="src-kind" hint={SOURCE_KINDS.find((k) => k.value === kind())?.hint}>
-          <span class="repo-select">
-            <select
-              id="src-kind"
-              value={kind()}
-              onChange={(ev) => {
-                setKindTouched(true);
-                setKind(ev.currentTarget.value as MarketplaceSource['kind']);
-              }}
-            >
-              <For each={SOURCE_KINDS}>{(k) => <option value={k.value} selected={k.value === kind()}>{k.label}</option>}</For>
-            </select>
-          </span>
-        </Field>
-        <Field label="URL" for="src-url">
-          <input
-            id="src-url"
-            type="text"
-            class="mono"
-            value={url()}
-            onInput={(ev) => onUrlInput(ev.currentTarget.value)}
-            placeholder={SOURCE_KINDS.find((k) => k.value === kind())?.placeholder ?? 'https://github.com/org/skills'}
-            spellcheck={false}
-          />
-        </Field>
-        <div class="fields__actions">
-          <Button type="submit" size="sm" disabled={!name().trim() || !url().trim()}>
-            <Icon name="plus" size={13} /> Add source
-          </Button>
-        </div>
-      </form>
-    </Sheet>
   );
 }

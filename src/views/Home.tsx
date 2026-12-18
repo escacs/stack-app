@@ -1,12 +1,12 @@
 // Home (`#/home` and `#/`): "Open a project". One centred column on the
-// ground, no pane chrome: the Projects list with its one primary action
-// (Open project…), saved remotes, one quiet line for the Stack repository,
-// and a sign-in notice only when GitHub auth is missing. No greeting, no
-// Refresh auth, no Pull latest: each of those has its one home elsewhere
-// (Settings › Stack, Browse / Repo).
-import { For, Show, createEffect, createMemo } from 'solid-js';
-import { pickFolder } from '../bridge';
-import { attentionCount, authInfo, authLoading, chooseProject, config, lock, project, refreshAuth, stack } from '../store';
+// ground, no pane chrome: one unified Projects list (local projects + saved
+// remote projects with a quiet Remote indicator, all clickable into the same
+// Project workspace), Open project… + Open remote… (scans remote machines for
+// projects), one quiet line for the Stack repository, and a sign-in notice
+// only when GitHub auth is missing.
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy } from 'solid-js';
+import { pickFolder, type RemoteTarget } from '../bridge';
+import { attentionCount, authInfo, authLoading, chooseProject, config, lock, project, refreshAuth, saveAppConfig, stack } from '../store';
 import { catalogEntries, ensureCatalog } from '../catalog';
 import { href } from '../router';
 import { Button } from '../ui';
@@ -15,9 +15,11 @@ import { pushToast } from '../toast';
 import { unlistWithToast } from './TopBar';
 import { Icon } from '../icons';
 import { toastFailure } from '../mutations';
-import { remoteMeta, remotesOf } from '../remotes';
+import { remoteMeta, remoteProjectKey, remoteProjectName, remoteWhere, remotesOf } from '../remotes';
 import { canManageRepo } from '../repoAccess';
 import { repoSync } from '../repoSync';
+
+const RemoteScanDialog = lazy(() => import('./RemoteScanDialog').then((m) => ({ default: m.RemoteScanDialog })));
 
 // The access helpers moved to ../repoAccess; re-exported for older imports.
 export { canManageRepo, resolveWorkflow, roleLabel, workflowLabel, type RepoWorkflow } from '../repoAccess';
@@ -26,6 +28,8 @@ const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p
 const tildify = (p: string): string => p.replace(/^\/(?:home|Users)\/[^/]+/, '~');
 
 export default function Home(props: { scenario: string }) {
+  const [scanOpen, setScanOpen] = createSignal(false);
+
   createEffect(() => {
     if (stack()?.valid) void ensureCatalog(config());
   });
@@ -36,14 +40,15 @@ export default function Home(props: { scenario: string }) {
   const projects = createMemo(() => {
     const c = config();
     const list: string[] = [];
-    if (c?.project) list.push(c.project);
+    if (c?.project && !c.project.startsWith('remote:')) list.push(c.project);
     for (const p of c?.recentProjects ?? []) {
-      if (p && !list.includes(p)) list.push(p);
+      if (p && !p.startsWith('remote:') && !list.includes(p)) list.push(p);
     }
     return list;
   });
 
   const remotes = createMemo(() => remotesOf(config()));
+  const hasAnyProject = () => projects().length > 0 || remotes().length > 0;
 
   const repoName = createMemo(() => {
     const slug = auth()?.repoSlug || config()?.stackRepo;
@@ -80,8 +85,20 @@ export default function Home(props: { scenario: string }) {
     pushToast({ tone: ok ? 'success' : 'info', title: ok ? 'Copied path' : 'Project path', description: p, ttl: 2500 });
   };
 
-  const projectState = (p: string) => {
-    if (p !== project()) return null;
+  async function unlistRemote(r: RemoteTarget): Promise<void> {
+    const key = remoteProjectKey(r.id);
+    const next = remotes().filter((x) => x.id !== r.id);
+    const err = await saveAppConfig({ remotes: next, ...(project() === key ? { project: null } : {}) });
+    if (err) {
+      pushToast({ tone: 'error', title: 'Could not remove remote project', description: err });
+      return;
+    }
+    if (project() === key) await chooseProject(null);
+    pushToast({ tone: 'info', title: 'Removed from list', description: `${remoteProjectName(r)}: files on ${r.host || 'remote'} untouched.`, ttl: 3000 });
+  }
+
+  const projectState = (key: string) => {
+    if (key !== project()) return null;
     const n = lock().rows.length;
     const need = attentionCount();
     if (!n) return <span class="dimtxt">No imports</span>;
@@ -96,18 +113,23 @@ export default function Home(props: { scenario: string }) {
     <div class="home">
       <header class="home__head">
         <h1 class="home__title">Projects</h1>
-        <Button variant="obsidian" onClick={() => void openProjectPicker()}>
-          <Icon name="folder" size={14} /> Open project…
-        </Button>
+        <div class="home__actions">
+          <Button onClick={() => setScanOpen(true)}>
+            <Icon name="server" size={14} /> Open remote…
+          </Button>
+          <Button variant="obsidian" onClick={() => void openProjectPicker()}>
+            <Icon name="folder" size={14} /> Open project…
+          </Button>
+        </div>
       </header>
 
       <Show
-        when={projects().length > 0}
+        when={hasAnyProject()}
         fallback={
           <EmptyState
             icon="folder"
             title="No projects yet"
-            body="Open a project folder to import skills, styles and components from your stack."
+            body="Open a local project folder or scan a remote machine to import skills, styles and components from your stack."
           />
         }
       >
@@ -156,23 +178,57 @@ export default function Home(props: { scenario: string }) {
               />
             )}
           </For>
-        </div>
-      </Show>
-
-      <Show when={remotes().length > 0}>
-        <div class="home__group">
-          <SectionHeader
-            label="Remote"
-            count={remotes().length}
-            action={
-              <a class="textlink" href={href(props.scenario, 'settings', 'integrations')}>
-                Manage in Settings
-              </a>
-            }
-          />
-          <div class="list" role="list" aria-label="Remote projects">
-            <For each={remotes()}>{(r) => <ListRow tall icon="server" name={r.label} meta={<span class="mono">{remoteMeta(r)}</span>} title={`${r.label} · ${remoteMeta(r)}`} />}</For>
-          </div>
+          <For each={remotes()}>
+            {(r) => {
+              const key = remoteProjectKey(r.id);
+              const name = remoteProjectName(r);
+              return (
+                <ListRow
+                  tall
+                  icon="server"
+                  name={name}
+                  meta={<span class="mono">{remoteWhere(r)}</span>}
+                  title={`${name} · ${remoteMeta(r)}`}
+                  state={projectState(key)}
+                  aside={
+                    <span class="home__badges">
+                      <span class="pill" title={remoteMeta(r)}>Remote</span>
+                      <Show when={key === project()}>
+                        <span class="home__current" title="Open project">
+                          <span class="statedot" data-tone="success" aria-hidden="true" />
+                          Open
+                        </span>
+                      </Show>
+                    </span>
+                  }
+                  onOpen={() => openProject(key)}
+                  menu={
+                    <button
+                      type="button"
+                      class="rowx"
+                      aria-label={`Remove ${name}`}
+                      title="Remove from this list (files on remote stay)"
+                      onClick={() => void unlistRemote(r)}
+                    >
+                      <Icon name="x" size={13} />
+                    </button>
+                  }
+                  onContextMenu={(ev) =>
+                    openContextMenu(
+                      ev,
+                      [
+                        { key: 'open', label: 'Open', icon: 'server', onPick: () => openProject(key) },
+                        { key: 'copy', label: 'Copy remote path', icon: 'copy', onPick: () => void copyPath(remoteWhere(r)) },
+                        { key: 'sep', separator: true },
+                        { key: 'unlist', label: 'Remove remote project', icon: 'x', onPick: () => void unlistRemote(r) },
+                      ],
+                      `Remote project ${name}`,
+                    )
+                  }
+                />
+              );
+            }}
+          </For>
         </div>
       </Show>
 
@@ -199,6 +255,12 @@ export default function Home(props: { scenario: string }) {
           </div>
         </Show>
       </div>
+
+      <Show when={scanOpen()}>
+        <Suspense>
+          <RemoteScanDialog scenario={props.scenario} onClose={() => setScanOpen(false)} />
+        </Suspense>
+      </Show>
     </div>
   );
 }

@@ -6,22 +6,18 @@
 // hidden (only "Go to X" keeps its reason). Styling is the vendored
 // `sa-command` CSS, including its rule that hides a lone group label while
 // filtering (it keys off data-query-active and data-slot="command-group").
-import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
+import '../styles/stack-alabaster/command.css';
+import '../styles/lazy/palette.css';
+import { For, Show, createEffect, createMemo, createSelector, createSignal, on } from 'solid-js';
 import { commands, mac, type Command } from '../commands';
 import { Modal } from '../dialog';
 import { Icon } from '../icons';
 import { helpOpen, paletteOpen, setHelpOpen, setPaletteOpen } from '../overlays';
 import { groupRanked, isListed, rankCommands, segments, step, type Ranked } from '../palette';
-import { formatCombo, matchesBinding, parseBinding, shortcuts } from '../shortcuts';
-import { Kbd } from '../ui';
+import { matchesBinding, parseBinding, shortcuts } from '../shortcuts';
+import { Kbd, Keys } from '../ui';
 
-export function Keys(props: { combo: Parameters<typeof formatCombo>[0] }) {
-  return (
-    <span class="sa-command__shortcut" data-slot="command-shortcut">
-      <For each={formatCombo(props.combo, mac)}>{(k) => <Kbd>{k}</Kbd>}</For>
-    </span>
-  );
-}
+export { Keys };
 
 function PaletteSheet() {
   const uid = Math.random().toString(36).slice(2, 8);
@@ -33,6 +29,13 @@ function PaletteSheet() {
   const groups = createMemo(() => groupRanked(rankCommands(commands(), query())));
   // Navigation order is the rendered (grouped) order.
   const flat = createMemo((): Ranked<Command>[] => groups().flatMap((g) => g.entries));
+  const indexOf = createMemo(() => {
+    const m = new Map<Ranked<Command>, number>();
+    const f = flat();
+    for (let i = 0; i < f.length; i++) m.set(f[i], i);
+    return m;
+  });
+  const isCursor = createSelector(cursor);
   const active = () => flat()[cursor()]?.item ?? null;
 
   // A new query starts at the top; the cursor stays valid as the list changes.
@@ -122,18 +125,19 @@ function PaletteSheet() {
                   </div>
                   <For each={g.entries}>
                     {(r) => {
-                      const idx = () => flat().indexOf(r);
+                      const idx = () => indexOf().get(r) ?? -1;
+                      const on = () => isCursor(idx());
                       return (
                         <div
                           id={`${uid}-${r.item.id}`}
                           class="sa-command__item"
                           data-slot="command-item"
                           role="option"
-                          aria-selected={cursor() === idx()}
+                          aria-selected={on()}
                           aria-disabled={r.item.disabled ? 'true' : undefined}
-                          data-highlighted={cursor() === idx() ? '' : undefined}
+                          data-highlighted={on() ? '' : undefined}
                           data-disabled={r.item.disabled ? '' : undefined}
-                          onPointerMove={() => cursor() !== idx() && setCursor(idx())}
+                          onPointerMove={() => { const i = idx(); if (cursor() !== i) setCursor(i); }}
                           onClick={() => run(r.item)}
                         >
                           <span class="sa-command__item-icon" data-slot="command-item-icon" aria-hidden="true">

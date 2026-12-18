@@ -151,6 +151,43 @@ async fn pick_adopt_folder(
     }
 }
 
+/// Relaunch the app cleanly after an update. On Linux, ensures an updated
+/// AppImage keeps its executable bit, strips stale AppImage mount variables
+/// (`APPDIR`, `LD_LIBRARY_PATH`, `GTK_*`, `XDG_DATA_DIRS`), and spawns
+/// detached before exiting so the new instance never inherits pointers to
+/// the exiting FUSE mount.
+#[tauri::command]
+fn relaunch_app(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let env = app.env();
+        let path = tauri::process::current_binary(&env)
+            .map_err(|e| format!("could not locate the app binary to relaunch: {e}"))?;
+        if let Err(e) = stack::ensure_executable(&path) {
+            eprintln!("stack: could not set executable bit on {}: {e}", path.display());
+        }
+        let mut cmd = Command::new(&path);
+        cmd.args(env.args_os.iter().skip(1))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        stack::sanitize_relaunch_env(&mut cmd);
+        cmd.spawn()
+            .map_err(|e| format!("could not relaunch {}: {e}", path.display()))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        app.request_restart();
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -198,6 +235,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_folder,
             pick_adopt_folder,
+            relaunch_app,
             config::get_config,
             config::save_config,
             config::add_recent_project,
@@ -240,6 +278,13 @@ pub fn run() {
             commands::remote_test,
             commands::remote_project_status,
             commands::remote_push_entry,
+            commands::remote_scan_projects,
+            commands::remote_project_branches,
+            commands::remote_read_project_file,
+            commands::remote_stack_run,
+            commands::remote_marketplace_install,
+            commands::remote_probe_host,
+            commands::remote_setup_cli,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the stack app");

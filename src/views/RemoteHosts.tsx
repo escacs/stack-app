@@ -1,60 +1,130 @@
-// Settings → Remote hosts: linked T3 Connect environments, hosts detected on
-// this machine (~/.ssh/config aliases, Tailscale peers) with a one-click Add,
-// saved remote projects (test / remove) and the inline add form. Remotes live in the app
-// config (hosts and paths only); auth stays with the user's ssh agent.
-import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
+// Settings → Integrations → Remote hosts:
+//   1. Remote execution mode (Option A: Remote CLI default, Option B: Experimental Shadow sync)
+//   2. Machines (unified SSH config, Tailscale, and when T3 Code is active, T3 Connect)
+//      with inline live readiness checks, one-click stack-cli installation, and SSH
+//      troubleshooting — plus a direct `user@host[:port]` connect bar.
+//   3. Saved remote projects (Open / Test / Edit / Remove) with an optional manual form.
+import '../styles/lazy/remotes.css';
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, onMount } from 'solid-js';
 import {
   errText,
   remoteListSshHosts,
   remoteListT3Environments,
+  remoteProbeHost,
+  remoteSetupCli,
   remoteTest,
+  type RemoteHostProbe,
   type RemoteTarget,
   type T3EnvironmentsReport,
 } from '../bridge';
-import { config, saveAppConfig } from '../store';
+import {
+  chooseProject,
+  config,
+  pendingRemoteSetup,
+  saveAppConfig,
+  setPendingRemoteSetup,
+} from '../store';
+import { t3Detected } from '../t3';
 import {
   draftError,
-  discoveredMeta,
-  draftForDiscovered,
-  draftForEnv,
   draftToRemote,
   emptyDraft,
   hostSuggestions,
+  mergeScanMachines,
   newRemoteId,
+  parseHostSpec,
   remoteMeta,
+  remoteModeOf,
+  remoteProjectKey,
   remotesOf,
+  sshFixHint,
   testOk,
   testSummary,
   type RemoteDraft,
+  type RemoteMode,
+  type ScanMachine,
 } from '../remotes';
-import { Button } from '../ui';
+import { Button, CliErr, Segmented } from '../ui';
 import { Icon } from '../icons';
 import { pushToast } from '../toast';
 
+const RemoteScanDialog = lazy(() => import('./RemoteScanDialog').then((m) => ({ default: m.RemoteScanDialog })));
+
+const CLI_INSTALL_CMD = 'npm i -g @escacs/stack-cli';
+
 type TestState = { busy: boolean; ok?: boolean; text?: string };
+type ProbeState = {
+  busy: boolean;
+  probe: RemoteHostProbe | null;
+  installing?: boolean;
+  setupErr?: string | null;
+};
+
+const sourceLabel = (m: ScanMachine): string =>
+  m.source === 't3-connect' || m.environmentId
+    ? 'T3 Connect'
+    : m.source === 'tailscale'
+      ? 'Tailscale'
+      : 'SSH';
 
 export function RemoteHosts() {
   const [envs, setEnvs] = createSignal<T3EnvironmentsReport | null>(null);
   const [envBusy, setEnvBusy] = createSignal(false);
   const [sshHosts, setSshHosts] = createSignal<string[]>([]);
   const [tests, setTests] = createSignal<Record<string, TestState>>({});
+  const [probes, setProbes] = createSignal<Record<string, ProbeState>>({});
+  const [expandedKey, setExpandedKey] = createSignal<string | null>(null);
+  const [customMachines, setCustomMachines] = createSignal<ScanMachine[]>([]);
+  const [connectInput, setConnectInput] = createSignal('');
+  const [connectErr, setConnectErr] = createSignal<string | null>(null);
+  const [copiedCmd, setCopiedCmd] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [draft, setDraft] = createSignal<RemoteDraft>(emptyDraft());
   const [formErr, setFormErr] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
+  const [scanHost, setScanHost] = createSignal<{ host: string; port?: number; label?: string } | null>(null);
 
   const remotes = createMemo(() => remotesOf(config()));
-  // Detected hosts that no saved remote already points at.
-  const detected = createMemo(() => {
-    const saved = new Set(remotes().map((r) => r.host.replace(/^[^@]*@/, '')));
-    return (envs()?.discoveredHosts ?? []).filter((h) => !saved.has(h.host));
+  const mode = createMemo<RemoteMode>(() => remoteModeOf(config()));
+  const showT3 = createMemo(() => t3Detected() || Boolean(envs()?.t3Available) || remotes().some((r) => r.kind === 't3-connect'));
+
+  const machineKey = (host: string, port?: number): string =>
+    `${host.trim().toLowerCase()}:${port && port !== 22 ? port : 22}`;
+
+  const machines = createMemo<ScanMachine[]>(() => {
+    const base = mergeScanMachines(
+      envs()?.discoveredHosts ?? [],
+      envs()?.environments ?? [],
+      showT3(),
+    );
+    const seen = new Set(base.map((m) => machineKey(m.host, m.port)));
+    const extra = customMachines().filter((m) => !seen.has(machineKey(m.host, m.port)));
+    return [...extra, ...base];
   });
+
   const suggestions = createMemo(() => hostSuggestions(sshHosts(), envs()?.environments ?? []));
   const patch = (p: Partial<RemoteDraft>) => {
     setDraft((d) => ({ ...d, ...p }));
     setFormErr(null);
   };
+
+  async function setMode(next: RemoteMode): Promise<void> {
+    if (next === mode()) return;
+    const err = await saveAppConfig({ remoteMode: next });
+    if (err) {
+      pushToast({ tone: 'error', title: 'Could not save remote mode', description: err });
+      return;
+    }
+    pushToast({
+      tone: 'success',
+      title: next === 'shadow' ? 'Enabled experimental shadow sync' : 'Using remote CLI',
+      description: next === 'shadow'
+        ? 'Remote projects sync via SSH + tar without needing stack-cli installed there.'
+        : 'Remote projects run stack-cli directly over SSH.',
+      ttl: 3000,
+    });
+  }
 
   async function refreshEnvs(): Promise<void> {
     setEnvBusy(true);
@@ -67,6 +137,111 @@ export function RemoteHosts() {
     }
   }
 
+  async function probeMachine(m: ScanMachine): Promise<void> {
+    const key = machineKey(m.host, m.port);
+    setExpandedKey(key);
+    setProbes((s) => ({ ...s, [key]: { busy: true, probe: s[key]?.probe ?? null, setupErr: null } }));
+    try {
+      const res = await remoteProbeHost({ host: m.host, port: m.port ?? null });
+      setProbes((s) => ({ ...s, [key]: { busy: false, probe: res, setupErr: null } }));
+    } catch (e) {
+      setProbes((s) => ({
+        ...s,
+        [key]: {
+          busy: false,
+          probe: {
+            reachable: false,
+            latencyMs: 0,
+            remoteOs: null,
+            gitAvailable: false,
+            tarAvailable: false,
+            nodeAvailable: false,
+            nodeVersion: null,
+            npmAvailable: false,
+            cliAvailable: false,
+            cliVersion: null,
+            errorKind: 'other',
+            error: errText(e),
+          },
+          setupErr: null,
+        },
+      }));
+    }
+  }
+
+  function connectTypedHost(raw: string): void {
+    const parsed = parseHostSpec(raw);
+    if (!parsed) {
+      setConnectErr('Enter a host alias or user@host[:port], like devbox or deploy@10.0.0.5:2222.');
+      return;
+    }
+    setConnectErr(null);
+    const key = machineKey(parsed.host, parsed.port);
+    const existing = machines().find((m) => machineKey(m.host, m.port) === key);
+    const target: ScanMachine = existing ?? {
+      id: `custom:${key}`,
+      name: parsed.host,
+      host: parsed.host,
+      ...(parsed.port ? { port: parsed.port } : {}),
+      meta: parsed.port ? `${parsed.host}:${parsed.port}` : parsed.host,
+      source: 'ssh-config',
+    };
+    if (!existing) {
+      setCustomMachines((list) => [target, ...list.filter((x) => machineKey(x.host, x.port) !== key)]);
+    }
+    setConnectInput('');
+    void probeMachine(target);
+  }
+
+  async function installCli(m: ScanMachine): Promise<void> {
+    const key = machineKey(m.host, m.port);
+    setProbes((s) => ({
+      ...s,
+      [key]: { ...(s[key] ?? { busy: false, probe: null }), installing: true, setupErr: null },
+    }));
+    try {
+      const res = await remoteSetupCli({ host: m.host, port: m.port ?? null });
+      if (!res.ok) {
+        setProbes((s) => ({
+          ...s,
+          [key]: { ...(s[key] ?? { busy: false, probe: null }), installing: false, setupErr: res.message },
+        }));
+        return;
+      }
+      setProbes((s) => {
+        const cur = s[key];
+        const prevProbe = cur?.probe ?? null;
+        return {
+          ...s,
+          [key]: {
+            busy: false,
+            installing: false,
+            setupErr: null,
+            probe: prevProbe ? { ...prevProbe, cliAvailable: true, cliVersion: res.cliVersion } : prevProbe,
+          },
+        };
+      });
+      pushToast({ tone: 'success', title: 'stack-cli installed', description: res.message, ttl: 3000 });
+    } catch (e) {
+      setProbes((s) => ({
+        ...s,
+        [key]: { ...(s[key] ?? { busy: false, probe: null }), installing: false, setupErr: errText(e) },
+      }));
+    }
+  }
+
+  async function copyCommand(cmd: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(cmd);
+      setTimeout(() => {
+        if (copiedCmd() === cmd) setCopiedCmd(null);
+      }, 1800);
+    } catch {
+      pushToast({ tone: 'info', title: 'Run in terminal', description: cmd, ttl: 4000 });
+    }
+  }
+
   onMount(() => {
     void refreshEnvs();
     remoteListSshHosts()
@@ -74,12 +249,39 @@ export function RemoteHosts() {
       .catch(() => setSshHosts([]));
   });
 
+  // Handoff from Open remote… ("Set up in Settings" / "Fix in Settings"):
+  // ensure the requested machine is listed and immediately probe it here.
+  createEffect(() => {
+    const req = pendingRemoteSetup();
+    if (!req) return;
+    setPendingRemoteSetup(null);
+    const key = machineKey(req.host, req.port);
+    const existing = machines().find((m) => machineKey(m.host, m.port) === key);
+    const target: ScanMachine = existing ?? {
+      id: `handoff:${key}`,
+      name: req.label?.trim() || req.host,
+      host: req.host,
+      ...(req.port && req.port !== 22 ? { port: req.port } : {}),
+      meta: req.port && req.port !== 22 ? `${req.host}:${req.port}` : req.host,
+      source: 'ssh-config',
+    };
+    if (!existing) {
+      setCustomMachines((list) => [target, ...list.filter((x) => machineKey(x.host, x.port) !== key)]);
+    }
+    void probeMachine(target);
+    queueMicrotask(() => {
+      document.querySelector(`[data-machine-key="${CSS.escape(key)}"]`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+  });
+
   function openForm(d: RemoteDraft = emptyDraft(), editId: string | null = null): void {
     setEditingId(editId);
     setDraft(d);
     setFormErr(null);
     setAdding(true);
-    // A prefilled host leaves only the project path: start there.
     if (d.host) queueMicrotask(() => document.querySelector<HTMLInputElement>('.remote-form input.mono')?.focus());
   }
 
@@ -140,93 +342,284 @@ export function RemoteHosts() {
     }
   }
 
+  const probeReady = (p: RemoteHostProbe): boolean =>
+    p.reachable && (mode() === 'shadow' ? p.tarAvailable : p.cliAvailable);
+
   return (
     <>
-      {/* T3 Connect linked environments */}
+      {/* Remote execution mode: Option A (Remote CLI default) vs Option B (Experimental agentless shadow sync) */}
       <div class="settings__subgroup">
         <div class="remote-head">
-          <h3 class="settings__subhead">T3 Connect</h3>
+          <div class="setrow__text">
+            <span class="setrow__title">
+              Remote execution
+              <Show when={mode() === 'shadow'}>
+                {' '}
+                <span class="pill" data-tone="warning">Experimental</span>
+              </Show>
+            </span>
+            <span class="setrow__desc">
+              {mode() === 'shadow'
+                ? 'Agentless shadow sync over SSH + tar. Works with no stack CLI on the remote machine.'
+                : 'Runs stack-cli on the remote host over SSH (recommended).'}
+            </span>
+          </div>
+          <Segmented
+            label="Remote execution mode"
+            value={mode()}
+            onChange={(v) => void setMode(v)}
+            options={[
+              { value: 'cli', label: 'Remote CLI' },
+              { value: 'shadow', label: 'Shadow sync' },
+            ]}
+          />
+        </div>
+      </div>
+
+      {/* Unified Machines: SSH config, Tailscale, and (when T3 Code is active) T3 Connect */}
+      <div class="settings__subgroup">
+        <div class="remote-head">
+          <h3 class="settings__subhead">Machines</h3>
           <div class="settings__row-actions">
             <Button size="sm" variant="ghost" disabled={envBusy()} onClick={() => void refreshEnvs()}>
-              <Icon name="refresh" size={13} /> {envBusy() ? 'Checking…' : 'Refresh'}
+              <Icon name="refresh" size={13} /> {envBusy() ? 'Refreshing…' : 'Refresh'}
             </Button>
           </div>
         </div>
-        <Show when={envs()} fallback={<p class="dimtxt">Looking for linked environments…</p>}>
-          {(r) => (
-            <Show
-              when={r().environments.length > 0}
-              fallback={
-                <p class="dimtxt">
-                  {r().t3Available
-                    ? 'No linked environments. Link one with t3 environment link.'
-                    : r().error
-                      ? `T3 Connect unavailable · ${r().error}`
-                      : 'T3 Code CLI not found. Install T3 Code to list linked environments.'}
-                </p>
-              }
-            >
-              <ul class="settings__list remote-list">
-                <For each={r().environments}>
-                  {(env) => (
-                    <li class="remote-item">
-                      <span class="remote-dot" data-on={env.reachable ? '' : undefined} title={env.reachable ? 'Reachable' : 'Not answering'} />
-                      <span class="remote-item__main">
-                        <span class="remote-item__name">{env.name}</span>
-                        <span class="remote-item__meta">
-                          {env.reachable ? 'Reachable' : 'Not answering'}
-                          <Show when={env.access}> · {env.access}</Show>
-                          <Show when={env.url}> · <span class="mono">{env.url}</span></Show>
-                        </span>
-                      </span>
-                      <Button size="sm" variant="ghost" onClick={() => openForm(draftForEnv(env, sshHosts()))}>
-                        Attach project…
-                      </Button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-          )}
-        </Show>
-      </div>
 
-      {/* Hosts detected on this machine */}
-      <Show when={detected().length > 0}>
-        <div class="settings__subgroup">
-          <div class="remote-head">
-            <h3 class="settings__subhead">Detected on this machine</h3>
+        <form
+          class="remote-connect"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            connectTypedHost(connectInput());
+          }}
+        >
+          <div class="rscan__input">
+            <Icon name="server" size={14} class="rscan__input-ico" />
+            <input
+              type="text"
+              value={connectInput()}
+              onInput={(ev) => {
+                setConnectInput(ev.currentTarget.value);
+                setConnectErr(null);
+              }}
+              placeholder="Connect a machine: devbox or user@host[:port]"
+              aria-label="Connect a machine over SSH"
+              autocomplete="off"
+              spellcheck={false}
+            />
           </div>
+          <Button type="submit" size="sm" variant="obsidian" disabled={!connectInput().trim()}>
+            Check
+          </Button>
+        </form>
+        <Show when={connectErr()}>{(msg) => <p class="settings__status-err" role="alert">{msg()}</p>}</Show>
+
+        <Show
+          when={machines().length > 0}
+          fallback={
+            <p class="dimtxt">
+              No SSH or Tailscale hosts detected yet. Enter a host above to check its connection and set up stack-cli.
+            </p>
+          }
+        >
           <ul class="settings__list remote-list">
-            <For each={detected()}>
-              {(h) => (
-                <li class="remote-item">
-                  <span class="remote-dot" data-on={h.online ? '' : undefined} title={h.source === 'tailscale' ? 'Online on your tailnet' : 'From ~/.ssh/config (not probed)'} />
-                  <span class="remote-item__main">
-                    <span class="remote-item__name">
-                      {h.name}
-                      <span class="pill remote-item__src">{h.source === 'tailscale' ? 'Tailscale' : 'SSH config'}</span>
-                    </span>
-                    <span class="remote-item__meta mono" title={discoveredMeta(h)}>{discoveredMeta(h)}</span>
-                  </span>
-                  <Button size="sm" variant="ghost" title={`Add ${h.name} as a remote project: only the project path is left to fill in`} onClick={() => openForm(draftForDiscovered(h))}>
-                    <Icon name="plus" size={13} /> Add
-                  </Button>
-                </li>
-              )}
+            <For each={machines()}>
+              {(m) => {
+                const key = () => machineKey(m.host, m.port);
+                const state = () => probes()[key()];
+                const isOpen = () => expandedKey() === key();
+                const dotOn = () => {
+                  const p = state()?.probe;
+                  if (p) return p.reachable;
+                  return Boolean(m.online);
+                };
+                const dotErr = () => {
+                  const p = state()?.probe;
+                  return !!p && !p.reachable;
+                };
+                return (
+                  <li class="remote-item remote-item--stack" data-machine-key={key()}>
+                    <div class="remote-item__row">
+                      <span
+                        class="remote-dot"
+                        data-on={dotOn() ? '' : undefined}
+                        data-err={dotErr() ? '' : undefined}
+                        title={dotErr() ? 'Connection failed' : dotOn() ? 'Reachable' : 'Not checked yet'}
+                      />
+                      <span class="remote-item__main">
+                        <span class="remote-item__name">
+                          {m.name}
+                          <span class="pill remote-item__src">{sourceLabel(m)}</span>
+                        </span>
+                        <span class="remote-item__meta mono" title={m.meta}>{m.meta}</span>
+                      </span>
+                      <span class="settings__row-actions">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={state()?.busy}
+                          onClick={() => {
+                            if (isOpen() && !state()?.busy) setExpandedKey(null);
+                            else void probeMachine(m);
+                          }}
+                        >
+                          {state()?.busy ? 'Checking…' : isOpen() ? 'Hide' : state()?.probe ? (probeReady(state()!.probe!) ? 'Status' : 'Set up') : 'Check'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={`Browse projects on ${m.name}`}
+                          onClick={() => setScanHost({ host: m.host, port: m.port, label: m.name })}
+                        >
+                          Browse…
+                        </Button>
+                      </span>
+                    </div>
+
+                    {/* Inline live readiness / guided setup / SSH troubleshooting card */}
+                    <Show when={isOpen() && state() && !state()!.busy && state()!.probe}>
+                      {(() => {
+                        const st = state()!;
+                        const p = st.probe!;
+                        if (!p.reachable) {
+                          const hint = sshFixHint(m.host, m.port, p.errorKind);
+                          return (
+                            <div class="rscan__card remote-setup" data-tone="error" role="region" aria-label={`Connection check for ${m.name}`}>
+                              <div class="rscan__card-head">
+                                <span class="rscan__dot" data-err="" aria-hidden="true" />
+                                <span class="rscan__card-title">Could not connect over SSH</span>
+                              </div>
+                              <p class="rscan__card-desc">{p.error ?? hint.summary}</p>
+                              <div class="rscan__cmd">
+                                <code class="mono">{hint.command}</code>
+                                <Button type="button" size="sm" variant="ghost" onClick={() => void copyCommand(hint.command)}>
+                                  <Icon name={copiedCmd() === hint.command ? 'tick' : 'copy'} size={13} />
+                                  {copiedCmd() === hint.command ? 'Copied' : 'Copy'}
+                                </Button>
+                              </div>
+                              <div class="rscan__card-actions">
+                                <Button type="button" size="sm" variant="obsidian" onClick={() => void probeMachine(m)}>
+                                  <Icon name="refresh" size={13} /> Retry
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        const ready = probeReady(p);
+                        return (
+                          <div class="rscan__card remote-setup" role="region" aria-label={`Setup for ${m.name}`}>
+                            <div class="rscan__card-head">
+                              <span class="rscan__dot" data-on={ready ? '' : undefined} aria-hidden="true" />
+                              <span class="rscan__card-title">
+                                {ready ? `${m.name} is ready` : `Finish setup on ${m.name}`}
+                              </span>
+                              <Show when={p.remoteOs || p.latencyMs > 0}>
+                                <span class="rscan__status-meta">
+                                  {[p.remoteOs, p.latencyMs > 0 ? `${p.latencyMs} ms` : ''].filter(Boolean).join(' · ')}
+                                </span>
+                              </Show>
+                            </div>
+                            <ul class="rscan__checks" aria-label="Machine checks">
+                              <li class="rscan__check" data-ok="">
+                                <Icon name="tick" size={13} /> SSH connected
+                              </li>
+                              <li class="rscan__check" data-ok={p.gitAvailable ? '' : undefined}>
+                                <Icon name={p.gitAvailable ? 'tick' : 'x'} size={13} />
+                                {p.gitAvailable ? 'Git ready' : 'Git not found'}
+                              </li>
+                              <li class="rscan__check" data-ok={p.nodeAvailable ? '' : undefined}>
+                                <Icon name={p.nodeAvailable ? 'tick' : 'x'} size={13} />
+                                {p.nodeAvailable ? `Node ${p.nodeVersion}` : 'Node 22+ not found'}
+                              </li>
+                              <li
+                                class="rscan__check"
+                                data-ok={p.cliAvailable || mode() === 'shadow' ? '' : undefined}
+                                data-missing={!p.cliAvailable && mode() !== 'shadow' ? '' : undefined}
+                              >
+                                <Icon name={p.cliAvailable || mode() === 'shadow' ? 'tick' : 'x'} size={13} />
+                                {p.cliAvailable
+                                  ? (p.cliVersion ? `stack-cli ${p.cliVersion}` : 'stack-cli ready')
+                                  : mode() === 'shadow'
+                                    ? 'Shadow sync enabled'
+                                    : 'stack-cli not installed'}
+                              </li>
+                            </ul>
+                            <Show when={st.setupErr}>{(msg) => <CliErr text={msg()} />}</Show>
+                            <div class="rscan__card-actions">
+                              <Show
+                                when={!ready}
+                                fallback={
+                                  <>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="obsidian"
+                                      onClick={() => setScanHost({ host: m.host, port: m.port, label: m.name })}
+                                    >
+                                      Browse projects…
+                                    </Button>
+                                    <Button type="button" size="sm" variant="ghost" onClick={() => void probeMachine(m)}>
+                                      <Icon name="refresh" size={13} /> Recheck
+                                    </Button>
+                                  </>
+                                }
+                              >
+                                <Show when={p.npmAvailable}>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="obsidian"
+                                    disabled={st.installing}
+                                    onClick={() => void installCli(m)}
+                                  >
+                                    {st.installing ? 'Installing stack-cli…' : 'Install stack-cli'}
+                                  </Button>
+                                </Show>
+                                <Show when={p.tarAvailable && mode() !== 'shadow'}>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={p.npmAvailable ? 'ghost' : 'obsidian'}
+                                    disabled={st.installing}
+                                    onClick={() => void setMode('shadow')}
+                                  >
+                                    Use Shadow sync
+                                  </Button>
+                                </Show>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={st.installing}
+                                  onClick={() => void copyCommand(CLI_INSTALL_CMD)}
+                                >
+                                  <Icon name={copiedCmd() === CLI_INSTALL_CMD ? 'tick' : 'copy'} size={13} />
+                                  {copiedCmd() === CLI_INSTALL_CMD ? 'Copied' : 'Copy command'}
+                                </Button>
+                              </Show>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </Show>
+                  </li>
+                );
+              }}
             </For>
           </ul>
-        </div>
-      </Show>
+        </Show>
+      </div>
 
       {/* Saved remote projects */}
       <div class="settings__subgroup">
         <div class="remote-head">
-          <h3 class="settings__subhead">Remote projects</h3>
+          <h3 class="settings__subhead">Saved remote projects</h3>
           <div class="settings__row-actions">
             <Show when={!adding()}>
               <Button size="sm" variant="ghost" onClick={() => openForm()}>
-                <Icon name="plus" size={13} /> Add remote project
+                <Icon name="plus" size={13} /> Add manually
               </Button>
             </Show>
           </div>
@@ -235,7 +628,7 @@ export function RemoteHosts() {
           when={remotes().length > 0}
           fallback={
             <Show when={!adding()}>
-              <p class="dimtxt">Push skills, styles and components to a project on another machine over SSH.</p>
+              <p class="dimtxt">Open any remote project from Home or browse a machine above to save it here.</p>
             </Show>
           }
         >
@@ -258,6 +651,9 @@ export function RemoteHosts() {
                       </Show>
                     </span>
                     <span class="settings__row-actions">
+                      <Button size="sm" variant="ghost" onClick={() => void chooseProject(remoteProjectKey(t.id))}>
+                        Open
+                      </Button>
                       <Button size="sm" variant="ghost" disabled={st()?.busy} onClick={() => void test(t)}>
                         {st()?.busy ? 'Testing…' : 'Test'}
                       </Button>
@@ -295,16 +691,18 @@ export function RemoteHosts() {
                 spellcheck={false}
               />
             </label>
-            <label class="remote-form__field remote-form__field--narrow">
-              <span>Kind</span>
-              <select
-                value={draft().kind}
-                onChange={(ev) => patch({ kind: ev.currentTarget.value === 't3-connect' ? 't3-connect' : 'ssh' })}
-              >
-                <option value="ssh">SSH</option>
-                <option value="t3-connect">T3 Connect</option>
-              </select>
-            </label>
+            <Show when={showT3() || draft().kind === 't3-connect'}>
+              <label class="remote-form__field remote-form__field--narrow">
+                <span>Kind</span>
+                <select
+                  value={draft().kind}
+                  onChange={(ev) => patch({ kind: ev.currentTarget.value === 't3-connect' ? 't3-connect' : 'ssh' })}
+                >
+                  <option value="ssh">SSH</option>
+                  <option value="t3-connect">T3 Connect</option>
+                </select>
+              </label>
+            </Show>
             <Show when={draft().kind === 't3-connect'}>
               <label class="remote-form__field">
                 <span>Environment</span>
@@ -374,6 +772,14 @@ export function RemoteHosts() {
           </form>
         </Show>
       </div>
+
+      <Show when={scanHost()}>
+        {(h) => (
+          <Suspense>
+            <RemoteScanDialog initialHost={h()} onClose={() => setScanHost(null)} />
+          </Suspense>
+        )}
+      </Show>
     </>
   );
 }

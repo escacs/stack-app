@@ -15,7 +15,7 @@
 // is re-read after every op, failed or not. Update merges or leaves <<<<<<<
 // markers, remove keeps edited files, restore only puts back missing files,
 // adopt never overwrites.
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onMount, untrack } from 'solid-js';
+import { For, Match, Show, Suspense, Switch, createEffect, createMemo, createSignal, lazy, on, onMount, untrack } from 'solid-js';
 import { errText, pickAdoptFolder, projectFolders, stackRun, t3OpenApp, t3RegisterProject, type StackOut } from '../bridge';
 import {
   adoptArgs,
@@ -52,21 +52,20 @@ import {
 import { countUpdates, editedOf, hasMissing, kindOf, missingOf, pluralOf, type StatusRow } from '../parse';
 import { href } from '../router';
 import { authInfo, config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
+import { isRemoteProject } from '../remotes';
 import { Alert, Button, CliErr, OpResult, OverflowMenu, type OverflowItem } from '../ui';
 import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, ListRow, MetaStrip, NoticeStrip, Pane, PaneHeader, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type FolderItem, type MenuItem } from '../layout';
 import { nameIds, nameOf } from '../humanize';
 import { LABEL } from '../vocab';
 import { Icon, kindIcon } from '../icons';
-import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
+import { refreshT3Workspace, t3Detected, t3Info, t3Loading } from '../t3';
 import { lockedWorktrees, runSyncAllWorktrees, syncRes, syncing } from '../worktreeSync';
 import { REFRESH_VIEW, runGuarded, useAction } from '../actions';
 import { reloadCatalog } from '../catalog';
 import { confirmDialog } from '../dialog';
 import { bothSides } from '../diff';
 import { bothFiles, choicesFor, clearChoices, liveChoices, mergeFiles } from '../choices';
-import { UpdatePreview } from './UpdatePreview';
 import { pushToast } from '../toast';
-import { ReviewChanges } from './ReviewChanges';
 import { opCtx, toastFailure, toastOutcome } from '../mutations';
 import {
   adoptOutcome,
@@ -78,8 +77,11 @@ import {
 } from '../undo';
 import { IMPORT_GROUPS, folderLine, groupImports, importFolders, importGroupOf, importStateText, importTag, kindTitle, missingFileCount, type ImportGroupKey } from '../projectGroups';
 import { readCollapsed, readProjectTab, readViewMode, toggleKey, writeCollapsed, writeProjectTab, writeViewMode, type ProjectTab, type ViewMode } from '../remember';
-import { AdoptDialog } from './project/AdoptDialog';
 import { BranchesTab, ThreadsTab, branchInfo, refreshProjectBranches } from './project/WorkspaceTabs';
+
+const ReviewChanges = lazy(() => import('./ReviewChanges').then((m) => ({ default: m.ReviewChanges })));
+const UpdatePreview = lazy(() => import('./UpdatePreview').then((m) => ({ default: m.UpdatePreview })));
+const AdoptDialog = lazy(() => import('./project/AdoptDialog').then((m) => ({ default: m.AdoptDialog })));
 
 
 /** Up to date opens collapsed once it holds more rows than this. */
@@ -140,7 +142,13 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const rowKey = (r: StatusRow): string => `${r.id}|${r.commit}|${(r.upstream ?? []).join(',')}|${r.local.join(',')}`;
   const isReviewed = (r: StatusRow): boolean => reviewed().has(rowKey(r));
   const hasChanges = (r: StatusRow): boolean => !r.gone && ((r.upstream?.length ?? 0) > 0 || r.local.length > 0);
-  const payloadOf = (id: string): string | null => entries().find((e) => e.id === id)?.payload ?? null;
+  const entryById = createMemo(() => {
+    const m = new Map<string, JsonEntry>();
+    for (const e of entries()) m.set(e.id, e);
+    return m;
+  });
+  const importedIds = createMemo(() => new Set(lock().rows.map((r) => r.id)));
+  const payloadOf = (id: string): string | null => entryById().get(id)?.payload ?? null;
   // `/project/<kind>/<name>` opens one tracked import (header, source, changes, actions).
   const detailId = (): string => (props.segs ?? []).slice(1).join('/');
   const detailHref = (id: string): string => href(props.scenario, 'project', ...id.split('/'));
@@ -215,10 +223,9 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     ),
   );
 
-  const candidates = createMemo((): AdoptCandidate[] => {
-    const ids = new Set(lock().rows.map((r) => r.id));
-    return matchAdoptCandidates(folders(), entries(), ids);
-  });
+  const candidates = createMemo((): AdoptCandidate[] =>
+    matchAdoptCandidates(folders(), entries(), importedIds()),
+  );
   const candidatesKey = createMemo(() =>
     candidates()
       .map((c) => `${c.folder}|${c.id}|${c.to ?? ''}`)
@@ -226,7 +233,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   );
   // Manual-form autocomplete: committed entries this project never imported.
   const suggestIds = createMemo(() => {
-    const ids = new Set(lock().rows.map((r) => r.id));
+    const ids = importedIds();
     return entries()
       .filter((e) => e.committed && !ids.has(e.id))
       .map((e) => e.id);
@@ -236,8 +243,7 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   const pickedCands = createMemo((): AdoptCandidate[] => {
     const folder = picked();
     if (!folder) return [];
-    const ids = new Set(lock().rows.map((r) => r.id));
-    return inferAdoptCandidates(folder, entries(), ids);
+    return inferAdoptCandidates(folder, entries(), importedIds());
   });
   const pickedKey = createMemo(() =>
     pickedCands()
@@ -813,9 +819,10 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   };
 
   const paneMenu = (): OverflowItem[] => {
-    const items: OverflowItem[] = [
-      { key: 'adopt', label: 'Adopt a folder…', title: 'Pick a folder in this project to adopt: the entry is inferred from the folder name', onPick: () => void pickFlow() },
-    ];
+    const items: OverflowItem[] = [];
+    if (!isRemoteProject(config()?.project)) {
+      items.push({ key: 'adopt', label: 'Adopt a folder…', title: 'Pick a folder in this project to adopt: the entry is inferred from the folder name', onPick: () => void pickFlow() });
+    }
     if (needsInit())
       items.push({
         key: 'init',
@@ -826,11 +833,11 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     items.push({
       key: 'refresh',
       label: 'Refresh',
-      title: 'Re-read the lock, the branches and the T3 threads',
+      title: t3Detected() && !isRemoteProject(config()?.project) ? 'Re-read imports, branches and T3 threads' : 'Re-read imports and branches',
       onPick: () => {
         void refreshLock();
         void refreshProjectBranches(config()?.project ?? null);
-        void refreshT3Workspace(config()?.project ?? null);
+        if (t3Detected() && !isRemoteProject(config()?.project)) void refreshT3Workspace(config()?.project ?? null);
       },
     });
     return items;
@@ -1254,17 +1261,19 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
           ]}
         />
         <Show when={hasChanges(r())} fallback={<p class="details__note dimtxt">Files match the lock: nothing changed upstream or here.</p>}>
-          <ReviewChanges
-            embedded
-            row={r()}
-            payload={payloadOf(r().id)}
-            busy={!!pending()}
-            updateLabel={bothSides(r().upstream ?? [], editedOf(r())) ? LABEL.reviewChanges : LABEL.update}
-            onLoaded={(k) => setReviewed((s) => new Set<string>(s).add(k))}
-            onUpdate={() => void requestUpdate(r())}
-            onPreview={() => openPreview(r())}
-            onClose={() => undefined}
-          />
+          <Suspense>
+            <ReviewChanges
+              embedded
+              row={r()}
+              payload={payloadOf(r().id)}
+              busy={!!pending()}
+              updateLabel={bothSides(r().upstream ?? [], editedOf(r())) ? LABEL.reviewChanges : LABEL.update}
+              onLoaded={(k) => setReviewed((s) => new Set<string>(s).add(k))}
+              onUpdate={() => void requestUpdate(r())}
+              onPreview={() => openPreview(r())}
+              onClose={() => undefined}
+            />
+          </Suspense>
         </Show>
       </DetailsPane>
     );
@@ -1365,34 +1374,38 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
         </Presence>
       </div>
       <Show when={pickOpen()}>
-        <AdoptDialog
-          folder={picked()}
-          error={pickError()}
-          candidates={pickedCands()}
-          hint={pickedHintOf}
-          manualId={manualId()}
-          suggestIds={suggestIds()}
-          busyKey={pending()}
-          picking={picking()}
-          onManualId={setManualId}
-          onAdopt={adoptPicked}
-          onAdoptManual={submitManual}
-          onPickAgain={() => void pickFlow()}
-          onClose={closePick}
-        />
+        <Suspense>
+          <AdoptDialog
+            folder={picked()}
+            error={pickError()}
+            candidates={pickedCands()}
+            hint={pickedHintOf}
+            manualId={manualId()}
+            suggestIds={suggestIds()}
+            busyKey={pending()}
+            picking={picking()}
+            onManualId={setManualId}
+            onAdopt={adoptPicked}
+            onAdoptManual={submitManual}
+            onPickAgain={() => void pickFlow()}
+            onClose={closePick}
+          />
+        </Suspense>
       </Show>
       <Show when={preview()}>
         {(p) => (
-          <UpdatePreview
-            id={p().id}
-            choices={p().choices}
-            onClose={() => setPreview(null)}
-            onConfirm={() => {
-              const { id, choices } = p();
-              setPreview(null);
-              void runGuarded('update-entry', () => doUpdate(id, choices));
-            }}
-          />
+          <Suspense>
+            <UpdatePreview
+              id={p().id}
+              choices={p().choices}
+              onClose={() => setPreview(null)}
+              onConfirm={() => {
+                const { id, choices } = p();
+                setPreview(null);
+                void runGuarded('update-entry', () => doUpdate(id, choices));
+              }}
+            />
+          </Suspense>
         )}
       </Show>
     </Show>

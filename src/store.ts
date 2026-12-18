@@ -1,7 +1,7 @@
 // Shared app state: bridge config, node probe, workers, lock status, stack
 // validation. Views keep their own local state (search text, form fields,
 // op results).
-import { createMemo, createRoot, createSignal } from 'solid-js';
+import { batch, createMemo, createRoot, createSignal } from 'solid-js';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -17,6 +17,7 @@ import {
   provisionStack,
   removeRecentProject,
   saveConfig,
+  setRemoteProjectResolver,
   stackCliStatus,
   stackRun,
   validateProject,
@@ -37,11 +38,13 @@ import {
 import { lacksMissing, toStatusRows, withMissing } from './json';
 import { href, parseHash } from './router';
 import { rowState, type LockStatus } from './parse';
-import { clearT3Workspace, refreshT3Workspace, t3Info } from './t3';
+import { clearT3Workspace, probeT3Status, refreshT3Workspace, t3Info } from './t3';
+import { findRemoteTarget, isRemoteProject, remoteModeOf, remotesOf } from './remotes';
 import { compactPath, reconcileRemembered } from './onboard';
 import { pushToast } from './toast';
 import { humanizeCliError, oneSentence, cliStatusText, provisionText } from './humanize';
 import { retargetToast } from './undo';
+import { textFingerprint } from './browseData';
 
 export const [config, setConfig] = createSignal<AppConfig | null>(null);
 export const [node, setNode] = createSignal<NodeStatus | null>(null);
@@ -131,12 +134,28 @@ export async function addStackCommand(): Promise<void> {
 /** Force the stack setup screen over a working stack (the "Open stack setup" action). */
 export const [showSetup, setShowSetup] = createSignal(false);
 
+/** Optional remote host handed off to Settings → Integrations for guided probe/setup. */
+export type PendingRemoteSetup = { host: string; port?: number; label?: string };
+export const [pendingRemoteSetup, setPendingRemoteSetup] = createSignal<PendingRemoteSetup | null>(null);
+
 /** Imports that need a look: update available, edited or missing files. */
 export const attentionCount = createRoot(() =>
   createMemo((): number => lock().rows.filter((r) => rowState(r) !== 'imported').length),
 );
 
+let bootedConfig: AppConfig | null = null;
 export const project = (): string | null => config()?.project ?? null;
+/** Active remote target when the open project is a `remote:<id>`, else null. */
+export const activeRemote = () => findRemoteTarget(project(), remotesOf(config()));
+
+setRemoteProjectResolver(() => {
+  const c = config() ?? bootedConfig;
+  return {
+    remotes: remotesOf(c),
+    mode: remoteModeOf(c),
+    stackPath: stack()?.path ?? c?.stackPath ?? null,
+  };
+});
 export const workerName = (): string | null => config()?.worker ?? null;
 
 function emptyLock(): LockStatus {
@@ -214,6 +233,7 @@ export async function boot(): Promise<void> {
       // Plain-browser fixture has no event bridge; the badge just never fires.
     });
     const c = await getConfig();
+    bootedConfig = c;
     // Older configs predate scanRoots; normalize so views can rely on it.
     if (!Array.isArray(c.scanRoots)) c.scanRoots = [];
     setConfigNotice(c.notice ?? null);
@@ -226,12 +246,21 @@ export async function boot(): Promise<void> {
       c.project ? checkProject(c.project) : Promise.resolve(null),
     ]);
     const n = s.node ?? (await nodeStatus());
-    setNode(n);
-    setStack(s);
-    setAppVersion(await versionP);
+    const ver = await versionP;
     await listenP;
+    batch(() => {
+      setNode(n);
+      setStack(s);
+      setAppVersion(ver);
+    });
+    const savedWorker = c.worker;
     let workerNames: string[] | null = null;
-    if (s.valid) {
+    // When a worker is already remembered, don't block the initial shell paint on
+    // a cold `list worker` CLI call; reconcile it in parallel once the shell shows.
+    // On first run (no remembered worker), await workers first so 0-worker stacks
+    // still skip the who step without flashing it.
+    const deferWorkers = Boolean(s.valid && savedWorker);
+    if (s.valid && !deferWorkers) {
       await refreshWorkers(c);
       if (!workersError()) workerNames = workers().map((w) => w.name);
     }
@@ -252,11 +281,29 @@ export async function boot(): Promise<void> {
         pushToast({ tone: 'warning', title: `Worker ${kept.droppedWorker} is no longer in this stack`, description: 'Pick a worker to continue.' });
       }
     }
-    setReport(c.project && rep?.valid ? rep : null);
-    setConfig(c);
+    batch(() => {
+      setReport(c.project && rep?.valid ? rep : null);
+      setConfig(c);
+    });
     if (!s.valid) return;
-    // The slow T3 read starts first; the cli line and the lock read run beside it.
-    if (c.project) void refreshT3Workspace(c.project);
+    // The slow T3 read starts first; the cli line, auth, lock and deferred worker check run beside it.
+    if (c.project && !isRemoteProject(c.project)) void refreshT3Workspace(c.project);
+    else void probeT3Status();
+    const workersP = deferWorkers
+      ? refreshWorkers(c).then(() => {
+          if (workersError()) return;
+          const cur = config();
+          if (!cur || cur.worker !== savedWorker) return;
+          const names = workers().map((w) => w.name);
+          const check = reconcileRemembered({ worker: cur.worker, project: cur.project, workerNames: names, projectValid: true });
+          if (check.droppedWorker) {
+            const next = { ...cur, worker: null };
+            setConfig(next);
+            void persist('config', next);
+            pushToast({ tone: 'warning', title: `Worker ${check.droppedWorker} is no longer in this stack`, description: 'Pick a worker to continue.' });
+          }
+        })
+      : null;
     // A valid stack whose `stack` command is not linked gets one quiet line
     // offering to add it. Advisory only: never blocks boot.
     const cliP = stackCliStatus(c.stackPath).then(
@@ -270,7 +317,7 @@ export async function boot(): Promise<void> {
         // No cli state (older shell, odd checkout): stay quiet.
       },
     );
-    await Promise.all([cliP, refreshAuth(s.path), c.project && n.ok ? refreshLock() : null]);
+    await Promise.all([workersP, cliP, refreshAuth(s.path), c.project && n.ok ? refreshLock() : null]);
   } catch (err) {
     setBootError(errText(err));
   }
@@ -362,15 +409,16 @@ export async function refreshLock(opts: { silent?: boolean; maxAge?: number } = 
   try {
     const read = () => stackRun('status', ['--json'], proj, c.stackPath);
     const out = await (opts.silent ? read() : guard('status', read));
+    const fp = out.code === 0 && !out.truncated ? textFingerprint(out.stdout) : '';
     // Same reply as the last read of this project, and no file check behind it: nothing changed.
-    if (out.code === 0 && !out.truncated && lastLock?.proj === proj && !lastLock.diskChecked && lastLock.raw === out.stdout) {
+    if (fp && lastLock?.proj === proj && !lastLock.diskChecked && lastLock.raw === fp) {
       if (seq === lockSeq && config()?.project === proj) {
         lastLock = { ...lastLock, at: Date.now() };
         setLockError(null);
       }
       return;
     }
-    raw = out.stdout;
+    raw = fp || textFingerprint(out.stdout);
     const parsed = toStatusRows(fromStackOut<StatusJson>(out));
     // An older CLI counts a deleted file as a local change only; those rows are checked on disk.
     // Newer CLIs name each row's missing files; only an older CLI (no `missing` field) needs the file check.
@@ -384,8 +432,10 @@ export async function refreshLock(opts: { silent?: boolean; maxAge?: number } = 
   }
   // Drop the answer if a newer refresh started or the project changed.
   if (seq === lockSeq && config()?.project === proj) {
-    setLock(rows);
-    setLockError(err);
+    batch(() => {
+      setLock(rows);
+      setLockError(err);
+    });
     lastLock = raw !== null && !err ? { proj, at: Date.now(), raw, diskChecked } : null;
   }
 }
@@ -632,20 +682,22 @@ export async function chooseProject(path: string | null): Promise<void> {
     return;
   }
   const next = { ...(config() ?? c), project: path };
-  // The bridge returns the saved config with the path added to recents; the
-  // session's worker stays, and the opened project is remembered below.
-  const cfg = await addRecentProject(path).catch(() => next);
+  // Remote projects live in config.remotes, not recentProjects.
+  const remote = isRemoteProject(path);
+  const cfg = remote ? next : await addRecentProject(path).catch(() => next);
   homeProject = rep.path;
   void persist('config', { ...cfg, worker: next.worker, project: rep.path });
-  // A mid-session config reset surfaces its notice here, as at boot.
-  setConfigNotice(cfg.notice ?? null);
-  setReport(rep);
-  clearLock();
-  setProjectDone(true);
-  setConfig({ ...cfg, worker: next.worker, project: rep.path });
+  batch(() => {
+    setConfigNotice(cfg.notice ?? null);
+    setReport(rep);
+    clearLock();
+    setProjectDone(true);
+    setConfig({ ...cfg, worker: next.worker, project: rep.path });
+  });
   // Opening a project lands on the project page, whatever route was showing.
   location.hash = href(parseHash(location.hash).scenario, 'project');
-  void refreshT3Workspace(rep.path);
+  if (remote) clearT3Workspace();
+  else void refreshT3Workspace(rep.path);
   await refreshLock();
 }
 

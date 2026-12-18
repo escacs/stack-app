@@ -14,6 +14,7 @@ import { placeFixed } from '../menuPlace';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import {
+  activeRemote,
   appUpdate,
   attentionCount,
   authInfo,
@@ -25,11 +26,11 @@ import {
   project,
   switchProject,
   switchTargetDir,
-  switchWorker,
   unlistProject,
   workerName,
   workers,
 } from '../store';
+import { remoteMeta, remoteProjectKey, remoteProjectName, remoteWhere, remotesOf } from '../remotes';
 import { pushToast } from '../toast';
 import { DESTINATIONS, destinationOf, href, resolveView, type Destination } from '../router';
 import { Icon } from '../icons';
@@ -38,10 +39,12 @@ import { parseBinding, shortcuts } from '../shortcuts';
 import { t3Info, worktreeLabel } from '../t3';
 import { rovingGroup } from '../roving';
 import { roleLabel } from '../repoAccess';
-import { Keys } from './Palette';
-import { slideIndicator, usePresence } from '../layout';
+import { Keys } from '../ui';
+import { slideIndicator, usePresence } from '../motion';
+import { preloadView } from '../App';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
+const tildify = (p: string): string => p.replace(/^\/(?:home|Users)\/[^/]+/, '~');
 
 const DEST_LABEL: Record<Destination, string> = {
   project: 'Project',
@@ -104,27 +107,45 @@ function useMenu() {
   return { open, mounted: pres.mounted, leaving: pres.leaving, pos, show, close, onKey, pick, setMenu: (el: HTMLDivElement) => (menu = el) };
 }
 
-/** `my-app · main ▾`: the open project and worktree, and the way to switch either. */
+/** `my-app · main ▾` (or `my-app · devbox ▾` for a remote project): the open project and worktree, and the way to switch either. */
 export function ScopeSwitcher() {
   const m = useMenu();
-  const recents = () => (config()?.recentProjects ?? []).filter((p) => p !== project()).slice(0, 5);
-  const worktrees = () => t3Info()?.worktrees ?? [];
+  const remote = () => activeRemote();
+  const recents = () => (config()?.recentProjects ?? []).filter((p) => p !== project() && !p.startsWith('remote:')).slice(0, 5);
+  const otherRemotes = () => remotesOf(config()).filter((r) => remoteProjectKey(r.id) !== project());
+  const worktrees = () => (remote() ? [] : (t3Info()?.worktrees ?? []));
   const current = () => worktrees().find((w) => w.isCurrent) ?? null;
   const wtName = (w: NonNullable<ReturnType<typeof current>>) => w.branch ?? (w.detached ? 'detached' : worktreeLabel(w));
+  const scopeTitle = () => {
+    const r = remote();
+    if (r) return `${remoteProjectName(r)} · ${remoteMeta(r)}`;
+    return project() ? `${project()}${current() ? `\nWorktree: ${current()?.path}` : ''}` : 'Open a project folder';
+  };
 
   return (
     <>
       <button
         type="button"
         class="scopepill"
-        title={project() ? `${project()}${current() ? `\nWorktree: ${current()?.path}` : ''}` : 'Open a project folder'}
+        title={scopeTitle()}
         aria-haspopup="menu"
         aria-expanded={m.open()}
         onClick={(e) => (project() ? m.show(e.currentTarget) : switchProject())}
       >
         <Show when={project()} fallback={<span class="scopepill__label">Open project…</span>}>
-          <span class="scopepill__label">{leaf(project() as string)}</span>
-          <Show when={current() && worktrees().length > 1}>
+          <Show when={remote()} fallback={<span class="scopepill__label">{leaf(project() as string)}</span>}>
+            {(r) => (
+              <>
+                <Icon name="server" size={12} class="scopepill__caret" />
+                <span class="scopepill__label">{remoteProjectName(r())}</span>
+                <Show when={r().host && r().host !== remoteProjectName(r())}>
+                  <span class="scopepill__sep" aria-hidden="true">·</span>
+                  <span class="scopepill__wt">{r().host}</span>
+                </Show>
+              </>
+            )}
+          </Show>
+          <Show when={!remote() && current() && worktrees().length > 1}>
             <span class="scopepill__sep" aria-hidden="true">·</span>
             <span class="scopepill__wt">{wtName(current() as NonNullable<ReturnType<typeof current>>)}</span>
           </Show>
@@ -142,7 +163,9 @@ export function ScopeSwitcher() {
           style={{ top: `${m.pos().top}px`, left: `${m.pos().left}px` }}
           onKeyDown={m.onKey}
         >
-          <p class="pillmenu__cur" title={project() ?? ''}>{project() ?? 'No project open'}</p>
+          <p class="pillmenu__cur mono" title={remote() ? remoteWhere(remote()!) : (project() ?? '')}>
+            {remote() ? remoteWhere(remote()!) : (project() ? tildify(project() as string) : 'No project open')}
+          </p>
           <Show when={worktrees().length > 1}>
             <p class="pillmenu__group">Worktrees</p>
             <For each={worktrees()}>
@@ -162,8 +185,8 @@ export function ScopeSwitcher() {
             </For>
             <div class="pillmenu__sep" role="separator" />
           </Show>
-          <Show when={recents().length}>
-            <p class="pillmenu__group">Recent projects</p>
+          <Show when={recents().length || otherRemotes().length}>
+            <p class="pillmenu__group">Projects</p>
             <For each={recents()}>
               {(p) => (
                 <div class="pillmenu__row">
@@ -183,6 +206,21 @@ export function ScopeSwitcher() {
                     <Icon name="x" size={12} />
                   </button>
                 </div>
+              )}
+            </For>
+            <For each={otherRemotes()}>
+              {(r) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="pillmenu__item"
+                  title={remoteMeta(r)}
+                  onClick={m.pick(() => void chooseProject(remoteProjectKey(r.id)))}
+                >
+                  <Icon name="server" size={14} />
+                  <span class="pillmenu__label">{remoteProjectName(r)}</span>
+                  <span class="pillmenu__meta">{r.host}</span>
+                </button>
               )}
             </For>
             <div class="pillmenu__sep" role="separator" />
@@ -241,6 +279,8 @@ export function Destinations(props: { scenario: string; segs: string[] }) {
             data-active={active() === d ? '' : undefined}
             aria-current={active() === d ? 'page' : undefined}
             aria-label={d === 'project' && badge() > 0 ? `Project, ${badge()} ${badge() === 1 ? 'needs' : 'need'} attention` : undefined}
+            onPointerEnter={() => preloadView(d)}
+            onFocus={() => preloadView(d)}
           >
             {DEST_LABEL[d]}
             <Show when={d === 'project' && badge() > 0}>
@@ -290,6 +330,8 @@ export function HeaderTools(props: { scenario: string; segs: string[] }) {
         aria-current={onSettings() ? 'page' : undefined}
         data-active={onSettings() ? '' : undefined}
         title="Settings"
+        onPointerEnter={() => preloadView('settings')}
+        onFocus={() => preloadView('settings')}
       >
         <Icon name="settings" size={15} />
       </a>
@@ -376,11 +418,6 @@ export function HeaderTools(props: { scenario: string; segs: string[] }) {
                 </button>
               )}
             </For>
-            <button type="button" role="menuitem" class="pillmenu__item" onClick={m.pick(switchWorker)}>
-              <Icon name="search" size={14} />
-              <span class="pillmenu__label">Switch worker…</span>
-              <Keys combo={{ mod: true, shift: true, key: 'o' }} />
-            </button>
           </Show>
         </div>
         </Portal>

@@ -6,6 +6,7 @@
 // confirm, false on cancel / Esc / backdrop. Classes are the vendored
 // `sa-dialog*` ones (src/styles/stack-alabaster/dialog.css), used unchanged.
 import { For, Show, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
 import { lockPage, returnFocus, trapTab } from './modal';
 import { Button } from './ui';
 
@@ -46,10 +47,12 @@ export function Modal(props: { onClose: () => void; children: JSX.Element; initi
   });
 
   return (
-    <div ref={root} class="modal-root" data-entered={entered() ? '' : undefined}>
-      <div class="sa-dialog__backdrop" data-starting-style={entered() ? undefined : ''} onPointerDown={() => props.onClose()} />
-      {props.children}
-    </div>
+    <Portal>
+      <div ref={root} class="modal-root" data-entered={entered() ? '' : undefined}>
+        <div class="sa-dialog__backdrop" data-starting-style={entered() ? undefined : ''} onPointerDown={() => props.onClose()} />
+        {props.children}
+      </div>
+    </Portal>
   );
 }
 

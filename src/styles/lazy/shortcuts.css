@@ -1,0 +1,32 @@
+.shortcut-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 72px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-low);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.shortcut-cap:hover {
+  background: var(--surface-highest);
+  border-color: var(--outline);
+}
+.shortcut-cap[data-recording] {
+  border-color: var(--tertiary);
+  background: rgb(var(--tertiary-rgb) / 0.1);
+  color: var(--tertiary);
+}
+.shortcut-cap:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

@@ -5,6 +5,8 @@
 // opens the same Import plan dialog as every import (the preset's dry run,
 // folded into the file-level plan) and confirms with `Import N`. The list
 // and the plan/apply calls live in ../presets; this file is the view.
+import '../styles/lazy/browse.css';
+import '../styles/lazy/preset.css';
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { errText } from '../bridge';

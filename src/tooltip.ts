@@ -155,11 +155,11 @@ function arm(el: HTMLElement, instant = false) {
 export function initTooltips(): () => void {
   // Titles are redirected at the source: Solid's setAttribute('title', …) / removeAttribute('title') never reach the DOM.
   proto.setAttribute = function (this: Element, name: string, value: string) {
-    if (name.toLowerCase() === 'title') return setTip(this, String(value));
+    if (name === 'title' || (name.length === 5 && name.toLowerCase() === 'title')) return setTip(this, String(value));
     return nativeSet.call(this, name, value);
   };
   proto.removeAttribute = function (this: Element, name: string) {
-    if (name.toLowerCase() === 'title') clearTip(this);
+    if (name === 'title' || (name.length === 5 && name.toLowerCase() === 'title')) clearTip(this);
     return nativeRemove.call(this, name);
   };
   // Markup titles are adopted lazily by `titled`, when the pointer or focus reaches them: no document-wide

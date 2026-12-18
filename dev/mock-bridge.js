@@ -326,6 +326,43 @@
       const remotePath = `${String(target.projectPath).replace(/\/+$/, "")}/${dest}`;
       return { ok: true, entryId, remotePath, filesTransferred: 1, message: `Pushed 1 file to ${target.label || target.host}:${remotePath}` };
     },
+    remote_scan_projects: async () => [
+      { path: "~/code/folio", name: "folio", hasLock: true, markers: [".git", "stack.toml"] },
+      { path: "~/code/api", name: "api", hasLock: false, markers: [".git"] },
+    ],
+    remote_project_branches: async ({ target } = {}) => ({
+      isGit: true,
+      mainRoot: target?.projectPath || "~/code/folio",
+      current: "main",
+      branches: [{ name: "main", isCurrent: true, isRemote: false, upstream: "origin/main" }],
+      worktrees: [{ path: target?.projectPath || "~/code/folio", branch: "main", detached: false, isMain: true, isT3: false, hasLock: true, isCurrent: true }],
+      dirty: false,
+    }),
+    remote_read_project_file: async () => ({ exists: true, size: 32, binary: false, truncated: false, text: "# Remote file\n" }),
+    remote_stack_run: async ({ subcommand, args = [], stackDir } = {}) =>
+      handlers.stack_run({ subcommand, args, projectDir: "/home/dev/projects/folio", stackDir }),
+    remote_marketplace_install: async ({ source, to, dryRun } = {}) =>
+      handlers.marketplace_install({ source, projectDir: "/home/dev/projects/folio", to, dryRun }),
+    remote_probe_host: async () => ({
+      reachable: true,
+      latencyMs: 18,
+      remoteOs: "Linux x86_64",
+      gitAvailable: true,
+      tarAvailable: true,
+      nodeAvailable: true,
+      nodeVersion: "v22.14.0",
+      npmAvailable: true,
+      cliAvailable: true,
+      cliVersion: "0.4.3",
+      errorKind: null,
+      error: null,
+    }),
+    remote_setup_cli: async ({ host } = {}) => ({
+      ok: true,
+      cliAvailable: true,
+      cliVersion: "0.4.3",
+      message: `Installed stack-cli (0.4.3) on ${host || "remote"}.`,
+    }),
     marketplace_fetch: async ({ url } = {}) => {
       if (String(url || "").includes("skills.sh/api/")) {
         return JSON.stringify({ skills: [] });
@@ -423,6 +460,7 @@
         dirty: false,
       };
     },
+    relaunch_app: async () => null,
     repo_publish: async ({ message, branch } = {}) => {
       if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({

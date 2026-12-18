@@ -78,6 +78,10 @@ pub struct AppConfig {
     /// and paths only: credentials stay with the user's ssh agent.
     #[serde(default)]
     pub remotes: Vec<RemoteTarget>,
+    /// Remote project execution mode: `"cli"` (default, runs `stack` CLI on the
+    /// remote over SSH) or `"shadow"` (experimental, agentless SSH + tar sync).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_mode: Option<String>,
     /// One-line notice for the UI, set only when `get_config` recovered from
     /// a corrupt file (which it renames aside to `config.json.bad`). Never
     /// persisted: `save_config` drops whatever the frontend sends and

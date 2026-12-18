@@ -2,9 +2,40 @@
 // helpers for labels, the add form and push feedback. The Rust side
 // (src-tauri/src/remote.rs) re-validates everything; these checks only keep
 // the form honest before a round trip.
-import type { AppConfig, RemotePushResult, RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
+import type { AppConfig, DiscoveredHost, RemotePushResult, RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
 
 export type RemoteKind = RemoteTarget['kind'];
+export type RemoteMode = 'cli' | 'shadow';
+
+export const REMOTE_PROJECT_PREFIX = 'remote:';
+
+/** Encode a saved remote target id as a project key (`remote:<id>`). */
+export const remoteProjectKey = (id: string): string => `${REMOTE_PROJECT_PREFIX}${id}`;
+
+/** True when a project path/key addresses a saved remote project. */
+export const isRemoteProject = (path: string | null | undefined): boolean =>
+  !!path && path.startsWith(REMOTE_PROJECT_PREFIX);
+
+/** Extract the `RemoteTarget.id` from a `remote:<id>` key, or null for local paths. */
+export const remoteProjectId = (path: string | null | undefined): string | null =>
+  path && path.startsWith(REMOTE_PROJECT_PREFIX) ? path.slice(REMOTE_PROJECT_PREFIX.length) : null;
+
+/** Resolve a `remote:<id>` project key against saved remotes. */
+export const findRemoteTarget = (
+  path: string | null | undefined,
+  remotes: readonly RemoteTarget[],
+): RemoteTarget | null => {
+  const id = remoteProjectId(path);
+  return id ? (remotes.find((r) => r.id === id) ?? null) : null;
+};
+
+/** Short display name for a remote project (label, else folder basename, else host). */
+export const remoteProjectName = (t: RemoteTarget): string =>
+  t.label.trim() || t.projectPath.split(/[\\/]+/).filter(Boolean).pop() || t.host;
+
+/** Effective remote execution mode: `'cli'` (Option A, default) or `'shadow'` (Option B, experimental). */
+export const remoteModeOf = (c: AppConfig | null | undefined): RemoteMode =>
+  c?.remoteMode === 'shadow' ? 'shadow' : 'cli';
 
 export type RemoteDraft = {
   label: string;
@@ -156,4 +187,150 @@ export function discoveredMeta(h: { host: string; source: string; hostName?: str
   if (h.source === 'tailscale') return [h.os, h.host].filter(Boolean).join(' · ');
   const target = `${h.user ? `${h.user}@` : ''}${h.hostName ?? h.host}${h.port && h.port !== 22 ? `:${h.port}` : ''}`;
   return target;
+}
+
+/**
+ * Parse a typed SSH destination such as `devbox`, `user@host`, `user@host:2222`,
+ * `[::1]:2222`, or `ssh://user@host:2222`. Returns null if the string is empty
+ * or not a valid SSH host/port specification.
+ */
+export function parseHostSpec(raw: string): { host: string; port?: number } | null {
+  let s = raw.trim();
+  if (!s) return null;
+  if (/^ssh:\/\//i.test(s)) s = s.slice(6).replace(/\/+$/, '');
+  if (!s || /\s/.test(s)) return null;
+
+  let host = s;
+  let port: number | undefined;
+
+  // Bracketed IPv6: `[::1]:2222` or `user@[::1]:2222`
+  const bracketPort = s.match(/^(.*\[[^\]]+\]):(\d+)$/);
+  if (bracketPort) {
+    host = bracketPort[1];
+    port = Number(bracketPort[2]);
+  } else {
+    // Plain `host:2222` or `user@host:2222` (only a single trailing `:digits` after any `@`)
+    const at = s.lastIndexOf('@');
+    const hostPart = at >= 0 ? s.slice(at + 1) : s;
+    const colon = hostPart.lastIndexOf(':');
+    if (colon > 0 && hostPart.indexOf(':') === colon) {
+      const maybePort = hostPart.slice(colon + 1);
+      if (/^\d+$/.test(maybePort)) {
+        host = s.slice(0, (at >= 0 ? at + 1 : 0) + colon);
+        port = Number(maybePort);
+      }
+    }
+  }
+
+  if (hostError(host) !== null) return null;
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) return null;
+  return port && port !== 22 ? { host, port } : { host };
+}
+
+export type ScanMachine = {
+  id: string;
+  name: string;
+  host: string;
+  port?: number;
+  meta: string;
+  source: 'ssh-config' | 'tailscale' | 't3-connect';
+  online?: boolean;
+  /** Linked T3 Connect environment id when this machine also maps to one. */
+  environmentId?: string;
+};
+
+function hostnameOfUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  try {
+    const h = new URL(url).hostname;
+    if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1') return '';
+    return h;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Unify discovered SSH/Tailscale hosts and (when T3 Code is detected) linked
+ * T3 Connect environments into one deduplicated list of scannable machines.
+ */
+export function mergeScanMachines(
+  discovered: readonly DiscoveredHost[],
+  t3Envs: readonly T3LinkedEnv[],
+  includeT3: boolean,
+): ScanMachine[] {
+  const machines: ScanMachine[] = discovered.map((h) => ({
+    id: `${h.source}:${h.host}:${h.port ?? 22}`,
+    name: h.name,
+    host: h.host,
+    ...(h.port && h.port !== 22 ? { port: h.port } : {}),
+    meta: discoveredMeta(h),
+    source: h.source === 'tailscale' ? 'tailscale' : 'ssh-config',
+    online: h.online,
+  }));
+
+  if (!includeT3 || t3Envs.length === 0) return machines;
+
+  for (const env of t3Envs) {
+    const urlHost = hostnameOfUrl(env.url);
+    const nameLower = env.name.trim().toLowerCase();
+    const urlLower = urlHost.toLowerCase();
+    const existing = machines.find((m) => {
+      const mHost = m.host.toLowerCase();
+      const mName = m.name.toLowerCase();
+      return (
+        (urlLower && (mHost === urlLower || mName === urlLower)) ||
+        (nameLower && (mHost === nameLower || mName === nameLower))
+      );
+    });
+    if (existing) {
+      existing.environmentId = env.environmentId;
+      if (env.reachable) existing.online = true;
+      continue;
+    }
+    if (urlHost && hostError(urlHost) === null) {
+      machines.unshift({
+        id: `t3:${env.environmentId}`,
+        name: env.name,
+        host: urlHost,
+        meta: [env.reachable ? 'Reachable' : 'Offline', urlHost].join(' · '),
+        source: 't3-connect',
+        online: env.reachable,
+        environmentId: env.environmentId,
+      });
+    }
+  }
+
+  return machines;
+}
+
+export type SshFixHint = {
+  summary: string;
+  command: string;
+};
+
+/** Contextual fix hint + copyable command when an SSH host probe fails. */
+export function sshFixHint(
+  host: string,
+  port: number | undefined,
+  errorKind: 'auth' | 'hostkey' | 'unreachable' | 'other' | null | undefined,
+): SshFixHint {
+  const h = host.trim();
+  const pFlag = port && port !== 22 ? ` -p ${port}` : '';
+  if (errorKind === 'auth') {
+    return {
+      summary: 'Key-based SSH auth is required (Stack never prompts for passwords).',
+      command: `ssh-copy-id${pFlag} ${h}`,
+    };
+  }
+  if (errorKind === 'hostkey') {
+    return {
+      summary: 'The host key changed. Verify the machine before clearing the old key.',
+      command: `ssh-keygen -R ${h.replace(/^[^@]*@/, '')}`,
+    };
+  }
+  return {
+    summary: 'Check the host address, network/Tailscale connection, and SSH service.',
+    command: `ssh${pFlag} ${h}`,
+  };
 }

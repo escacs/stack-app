@@ -7,7 +7,9 @@
 // - Shortcuts: the rebindable keys, Reset defaults in the group header.
 // "Recheck" at the right of the tab row (Stack and Integrations only) re-runs auth, the stack check and
 // the CLI status.
-import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import '../styles/lazy/settings.css';
+import '../styles/lazy/shortcuts.css';
+import { For, Match, Show, Suspense, Switch, createMemo, createSignal, lazy, onCleanup, onMount, type JSX } from 'solid-js';
 import { pickFolder, stackCliStatus, t3OpenApp, t3RegisterProject, type CliStatus } from '../bridge';
 import {
   addStackCommand,
@@ -23,20 +25,9 @@ import {
   setShowSetup,
   stack,
 } from '../store';
-import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
-import { mac } from '../commands';
-import {
-  DEFAULT_SHORTCUTS,
-  SHORTCUT_META,
-  eventToBinding,
-  formatShortcut,
-  recordingShortcut,
-  resetShortcuts,
-  saveShortcuts,
-  setRecordingShortcut,
-  shortcuts,
-  type ShortcutId,
-} from '../shortcuts';
+import { probeT3Status, refreshT3Workspace, t3Detected, t3Info, t3Loading } from '../t3';
+import { detectMac, DEFAULT_SHORTCUTS, SHORTCUT_META, eventToBinding, formatShortcut, recordingShortcut, resetShortcuts, saveShortcuts, setRecordingShortcut, shortcuts, type ShortcutId } from '../shortcuts';
+const mac = detectMac();
 import { setTheme, theme } from '../theme';
 import { Button, CliErr, Rich, Segmented } from '../ui';
 import { Popover, SectionHeader, Tabs } from '../layout';
@@ -45,11 +36,13 @@ import { href, resolveSettingsTab, SETTINGS_TABS, type SettingsTab } from '../ro
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { cliStatusText } from '../humanize';
-import { isNightly } from '../updater';
+import { isNightly } from '../version';
 import { roleLabel } from '../repoAccess';
-import { RemoteHosts } from './RemoteHosts';
-import { Updates } from './Updates';
-import { RoleDetails } from './RepoManage';
+import { RoleDetails } from './RoleDetails';
+
+const RemoteHosts = lazy(() => import('./RemoteHosts').then((m) => ({ default: m.RemoteHosts })));
+const MarketplaceSources = lazy(() => import('./MarketplaceSources').then((m) => ({ default: m.MarketplaceSources })));
+const Updates = lazy(() => import('./Updates').then((m) => ({ default: m.Updates })));
 
 /** One setting: title and a one-line description on the left, the control on the right. */
 function Row(props: { title: JSX.Element; desc?: JSX.Element; children?: JSX.Element }) {
@@ -95,7 +88,13 @@ export default function Settings(props: { scenario: string; segs?: string[] }) {
   async function recheck(): Promise<void> {
     setRechecking(true);
     try {
-      await Promise.all([refreshAuth(), revalidateStack(), refreshCli()]);
+      const proj = config()?.project ?? null;
+      await Promise.all([
+        refreshAuth(),
+        revalidateStack(),
+        refreshCli(),
+        proj ? refreshT3Workspace(proj) : probeT3Status(),
+      ]);
       pushToast({ tone: 'success', title: 'Rechecked', description: 'GitHub access, the stack checkout and the CLI command.', ttl: 2500 });
     } finally {
       setRechecking(false);
@@ -169,7 +168,7 @@ function GeneralTab() {
           desc={isNightly(appVersion()) ? 'Nightly build: it updates itself to the next stable release.' : 'Checks GitHub releases for a newer build.'}
         >
           <span class="setrow__updates">
-            <Updates version={appVersion()} />
+            <Suspense><Updates version={appVersion()} /></Suspense>
           </span>
         </Row>
       </Group>
@@ -392,27 +391,30 @@ function IntegrationsTab(props: { cliState: CliStatus | null; refreshCli: () => 
           </Show>
         </Row>
       </Group>
-      <Group label="T3 Code">
-        <Row title="T3 Code" desc={t3Desc()}>
-          <Button size="sm" variant="ghost" disabled={t3Loading() || !config()?.project} onClick={() => void refreshT3Workspace(config()?.project ?? null)}>
-            {t3Loading() ? 'Checking…' : 'Check'}
-          </Button>
-          <Show when={t3Info()?.t3Available && !t3Info()?.registered && config()?.project}>
-            <Button size="sm" disabled={t3Busy()} onClick={() => void t3Op(t3RegisterProject, 'Could not register project in T3 Code', 'Registered in T3 Code')}>
-              {t3Busy() ? 'Registering…' : 'Register'}
+      <Show when={t3Detected()}>
+        <Group label="T3 Code">
+          <Row title="T3 Code" desc={t3Desc()}>
+            <Button size="sm" variant="ghost" disabled={t3Loading() || !config()?.project} onClick={() => void refreshT3Workspace(config()?.project ?? null)}>
+              {t3Loading() ? 'Checking…' : 'Check'}
             </Button>
-          </Show>
-          <Show when={t3Info()?.t3Available && t3Info()?.registered && config()?.project}>
-            <Button size="sm" disabled={t3Busy()} onClick={() => void t3Op(t3OpenApp, 'Could not open T3 Code')}>
-              Open <Icon name="arrowUpRight" size={13} />
-            </Button>
-          </Show>
-        </Row>
-      </Group>
+            <Show when={t3Info()?.t3Available && !t3Info()?.registered && config()?.project}>
+              <Button size="sm" disabled={t3Busy()} onClick={() => void t3Op(t3RegisterProject, 'Could not register project in T3 Code', 'Registered in T3 Code')}>
+                {t3Busy() ? 'Registering…' : 'Register'}
+              </Button>
+            </Show>
+            <Show when={t3Info()?.t3Available && t3Info()?.registered && config()?.project}>
+              <Button size="sm" disabled={t3Busy()} onClick={() => void t3Op(t3OpenApp, 'Could not open T3 Code')}>
+                Open <Icon name="arrowUpRight" size={13} />
+              </Button>
+            </Show>
+          </Row>
+        </Group>
+      </Show>
+      <Suspense><MarketplaceSources /></Suspense>
       <section class="setgroup" aria-label="Remote hosts">
         <SectionHeader label="Remote hosts" />
         <div class="setcard setcard--pad">
-          <RemoteHosts />
+          <Suspense><RemoteHosts /></Suspense>
         </div>
       </section>
     </>

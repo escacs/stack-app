@@ -3,6 +3,7 @@
 // arrows/j/k + enter + 1-9. The remembered worker and project are preselected
 // when a screen is reopened to switch; Escape then cancels (keeps what was
 // set). On a first run Escape on the project screen goes back to who.
+import '../styles/lazy/onboard.css';
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { errText, pickFolder, scanProjects, type ScanOut } from '../bridge';
 import { compactPath, moveSel, pathLeaf } from '../onboard';

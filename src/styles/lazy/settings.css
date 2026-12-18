@@ -1,0 +1,27 @@
+/* Settings screen styles (lazy-loaded with Settings.tsx). */
+.settings__status-err { font-size: var(--text-xs); font-weight: var(--font-weight-medium); color: var(--error); }
+.settings__row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.settings__path { overflow-wrap: anywhere; }
+.settings__subgroup { display: grid; gap: var(--space-2); }
+.settings__subhead { margin: 0; font-size: var(--text-sm); font-weight: var(--font-weight-semibold); color: var(--on-surface-variant); }
+.settings { display: flex; }
+.settings__col { max-width: 880px; margin: 0; padding: var(--space-2) var(--pane-pad) var(--space-8); display: flex; flex-direction: column; gap: var(--space-5); }
+.settings .pane__body { padding-bottom: 0; }
+.setgroup .section { position: static; padding: var(--space-3) 0 var(--space-2); background: none; border-top: 0; }
+.setcard { border-radius: var(--radius-panel); background: color-mix(in srgb, var(--ink) 3%, var(--panel)); }
+.setcard--pad { padding: var(--space-2) var(--space-4) var(--space-4); }
+.setrow { display: flex; align-items: center; gap: var(--space-4); min-height: 56px; padding: var(--space-2) var(--space-4); }
+.setrow[data-dim] .setrow__text { opacity: 0.55; }
+.setrow + .setrow { border-top: 1px solid var(--line); }
+.setrow--full { display: block; }
+.setrow__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.setrow__title { font-size: var(--text-body); font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setrow__desc { font-size: var(--text-meta); line-height: var(--leading-meta); color: var(--ink-3); overflow-wrap: anywhere; }
+.setrow__control { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-2); max-width: 60%; flex-wrap: wrap; }
+.setrow__form { display: flex; align-items: center; gap: var(--space-2); }
+.setrow__form input[type="text"] { width: 280px; }
+.setrow__updates { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-body); }
+.setrow__updates .footcard__status { gap: var(--space-2); }
+.settings__path { font-size: var(--text-body); }
+.setcard--pad .settings__subgroup { margin-top: var(--space-3); }
+.setcard--pad .settings__subhead { font-size: var(--text-meta); color: var(--ink-3); font-weight: 500; }

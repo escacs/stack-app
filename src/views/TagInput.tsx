@@ -1,5 +1,6 @@
 // Tag tokens: chips plus a bare input inside one field-shaped box. Shared by
 // the Repo details pane and the Add to stack repo dialog.
+import '../styles/lazy/repo.css';
 import { For, Show, createSignal } from 'solid-js';
 import { Icon } from '../icons';
 

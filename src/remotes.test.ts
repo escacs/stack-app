@@ -6,14 +6,23 @@ import {
   draftForEnv,
   draftToRemote,
   emptyDraft,
+  findRemoteTarget,
   hostError,
   hostSuggestions,
+  isRemoteProject,
+  mergeScanMachines,
   newRemoteId,
+  parseHostSpec,
   pathError,
   portError,
   pushLine,
   remoteMeta,
+  remoteModeOf,
+  remoteProjectId,
+  remoteProjectKey,
+  remoteProjectName,
   remotesOf,
+  sshFixHint,
   testSummary,
 } from './remotes';
 import type { RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
@@ -111,5 +120,68 @@ describe('discovered hosts', () => {
     expect(discoveredMeta({ host: 'devbox', source: 'ssh-config', hostName: '10.0.0.5', user: 'dev', port: 2222 })).toBe('dev@10.0.0.5:2222');
     expect(discoveredMeta({ host: 'web', source: 'ssh-config' })).toBe('web');
     expect(discoveredMeta({ host: 'gpu.tail0.ts.net', source: 'tailscale', os: 'linux' })).toBe('linux · gpu.tail0.ts.net');
+  });
+});
+
+describe('first-class remote project keys and mode', () => {
+  it('encodes, detects, and resolves remote:<id> project keys', () => {
+    const key = remoteProjectKey('r1');
+    expect(key).toBe('remote:r1');
+    expect(isRemoteProject(key)).toBe(true);
+    expect(isRemoteProject('/home/dev/projects/folio')).toBe(false);
+    expect(remoteProjectId(key)).toBe('r1');
+    expect(remoteProjectId('/home/dev/projects/folio')).toBeNull();
+    expect(findRemoteTarget(key, [devbox])).toEqual(devbox);
+    expect(remoteProjectName(devbox)).toBe('devbox');
+    expect(remoteProjectName({ ...devbox, label: '' })).toBe('app');
+  });
+
+  it('defaults remote execution mode to cli and honors experimental shadow', () => {
+    expect(remoteModeOf(null)).toBe('cli');
+    expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, notice: null })).toBe('cli');
+    expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, remoteMode: 'shadow', notice: null })).toBe('shadow');
+  });
+});
+
+describe('remote scan dialog helpers', () => {
+  it('parses host, user@host, host:port, ipv6, and ssh:// specs', () => {
+    expect(parseHostSpec('devbox')).toEqual({ host: 'devbox' });
+    expect(parseHostSpec('dev@10.0.0.5:2222')).toEqual({ host: 'dev@10.0.0.5', port: 2222 });
+    expect(parseHostSpec('devbox:22')).toEqual({ host: 'devbox' });
+    expect(parseHostSpec('ssh://deploy@prod.example.net:2200/')).toEqual({ host: 'deploy@prod.example.net', port: 2200 });
+    expect(parseHostSpec('[::1]:2222')).toEqual({ host: '[::1]', port: 2222 });
+    expect(parseHostSpec('')).toBeNull();
+    expect(parseHostSpec('not a host')).toBeNull();
+    expect(parseHostSpec('devbox:99999')).toBeNull();
+    expect(parseHostSpec('-oProxyCommand=x')).toBeNull();
+  });
+
+  it('merges SSH, Tailscale, and linked T3 Connect machines without duplicates', () => {
+    const discovered = [
+      { host: 'devbox', name: 'devbox', source: 'ssh-config' as const, hostName: '10.0.0.5', user: 'dev', port: 2222 },
+      { host: 'mac-studio.tail0.ts.net', name: 'mac-studio', source: 'tailscale' as const, os: 'macOS', online: true },
+    ];
+    const t3Envs: T3LinkedEnv[] = [
+      { environmentId: 'env-mac', name: 'Mac Studio (office)', url: 'https://mac-studio.tail0.ts.net:3773', reachable: true, access: 'full' },
+      { environmentId: 'env-vps', name: 'staging-vps', url: 'https://staging.example.net:3773', reachable: true, access: 'full' },
+      { environmentId: 'env-local', name: 'Local', url: 'http://localhost:3773', reachable: true, access: 'full' },
+    ];
+
+    // Without T3 detected: T3 Connect environments stay hidden
+    const withoutT3 = mergeScanMachines(discovered, t3Envs, false);
+    expect(withoutT3.map((m) => m.name)).toEqual(['devbox', 'mac-studio']);
+    expect(withoutT3.every((m) => !m.environmentId)).toBe(true);
+
+    // With T3 detected: matching Tailscale peer gets environmentId, unique URL host gets added, localhost ignored
+    const withT3 = mergeScanMachines(discovered, t3Envs, true);
+    expect(withT3.map((m) => m.name)).toEqual(['staging-vps', 'devbox', 'mac-studio']);
+    expect(withT3[0]).toMatchObject({ source: 't3-connect', host: 'staging.example.net', environmentId: 'env-vps', online: true });
+    expect(withT3[2]).toMatchObject({ host: 'mac-studio.tail0.ts.net', environmentId: 'env-mac', online: true });
+  });
+
+  it('produces contextual SSH troubleshooting commands', () => {
+    expect(sshFixHint('dev@10.0.0.5', 2222, 'auth').command).toBe('ssh-copy-id -p 2222 dev@10.0.0.5');
+    expect(sshFixHint('dev@prod-vps', undefined, 'hostkey').command).toBe('ssh-keygen -R prod-vps');
+    expect(sshFixHint('devbox', undefined, 'unreachable').command).toBe('ssh devbox');
   });
 });
