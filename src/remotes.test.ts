@@ -10,7 +10,9 @@ import {
   hostError,
   hostSuggestions,
   isRemoteProject,
+  mergeScanMachines,
   newRemoteId,
+  parseHostSpec,
   pathError,
   portError,
   pushLine,
@@ -137,5 +139,42 @@ describe('first-class remote project keys and mode', () => {
     expect(remoteModeOf(null)).toBe('cli');
     expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, notice: null })).toBe('cli');
     expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, remoteMode: 'shadow', notice: null })).toBe('shadow');
+  });
+});
+
+describe('remote scan dialog helpers', () => {
+  it('parses host, user@host, host:port, ipv6, and ssh:// specs', () => {
+    expect(parseHostSpec('devbox')).toEqual({ host: 'devbox' });
+    expect(parseHostSpec('dev@10.0.0.5:2222')).toEqual({ host: 'dev@10.0.0.5', port: 2222 });
+    expect(parseHostSpec('devbox:22')).toEqual({ host: 'devbox' });
+    expect(parseHostSpec('ssh://deploy@prod.example.net:2200/')).toEqual({ host: 'deploy@prod.example.net', port: 2200 });
+    expect(parseHostSpec('[::1]:2222')).toEqual({ host: '[::1]', port: 2222 });
+    expect(parseHostSpec('')).toBeNull();
+    expect(parseHostSpec('not a host')).toBeNull();
+    expect(parseHostSpec('devbox:99999')).toBeNull();
+    expect(parseHostSpec('-oProxyCommand=x')).toBeNull();
+  });
+
+  it('merges SSH, Tailscale, and linked T3 Connect machines without duplicates', () => {
+    const discovered = [
+      { host: 'devbox', name: 'devbox', source: 'ssh-config' as const, hostName: '10.0.0.5', user: 'dev', port: 2222 },
+      { host: 'mac-studio.tail0.ts.net', name: 'mac-studio', source: 'tailscale' as const, os: 'macOS', online: true },
+    ];
+    const t3Envs: T3LinkedEnv[] = [
+      { environmentId: 'env-mac', name: 'Mac Studio (office)', url: 'https://mac-studio.tail0.ts.net:3773', reachable: true, access: 'full' },
+      { environmentId: 'env-vps', name: 'staging-vps', url: 'https://staging.example.net:3773', reachable: true, access: 'full' },
+      { environmentId: 'env-local', name: 'Local', url: 'http://localhost:3773', reachable: true, access: 'full' },
+    ];
+
+    // Without T3 detected: T3 Connect environments stay hidden
+    const withoutT3 = mergeScanMachines(discovered, t3Envs, false);
+    expect(withoutT3.map((m) => m.name)).toEqual(['devbox', 'mac-studio']);
+    expect(withoutT3.every((m) => !m.environmentId)).toBe(true);
+
+    // With T3 detected: matching Tailscale peer gets environmentId, unique URL host gets added, localhost ignored
+    const withT3 = mergeScanMachines(discovered, t3Envs, true);
+    expect(withT3.map((m) => m.name)).toEqual(['staging-vps', 'devbox', 'mac-studio']);
+    expect(withT3[0]).toMatchObject({ source: 't3-connect', host: 'staging.example.net', environmentId: 'env-vps', online: true });
+    expect(withT3[2]).toMatchObject({ host: 'mac-studio.tail0.ts.net', environmentId: 'env-mac', online: true });
   });
 });

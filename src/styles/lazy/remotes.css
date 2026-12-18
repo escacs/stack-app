@@ -21,3 +21,109 @@
 .remote-form__field input:focus, .remote-form__field select:focus { outline: none; background: var(--panel); box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color); }
 .remote-form__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); flex: 1 0 100%; }
 .remote-form__actions .settings__status-err { margin-right: auto; }
+
+/* Two-step Open remote project dialog (RemoteScanDialog.tsx). */
+.rscan__bar { display: flex; align-items: center; gap: var(--space-2); }
+.rscan__input { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
+.rscan__input-ico { position: absolute; left: 10px; color: var(--ink-3); pointer-events: none; }
+.rscan__input input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 30px 0 32px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--active);
+  color: var(--ink);
+  font-size: var(--text-body);
+}
+.rscan__input input::placeholder { color: var(--ink-3); }
+.rscan__input input:focus {
+  outline: none;
+  background: var(--panel);
+  box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color);
+}
+.rscan__clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.rscan__clear:hover { background: var(--hover); color: var(--ink); }
+
+.rscan__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 calc(var(--space-1) * -1);
+  padding: 2px var(--space-1);
+}
+.rscan__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease);
+}
+.rscan__row:hover:not(:disabled) { background: var(--hover); }
+.rscan__row:focus-visible { outline: none; box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-color); }
+.rscan__row:disabled { opacity: 0.6; cursor: default; }
+.rscan__row--action { background: var(--active); }
+.rscan__row--action:hover:not(:disabled) { background: var(--hover); }
+
+.rscan__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--outline-variant);
+}
+.rscan__dot[data-on] { background: var(--success); }
+.rscan__ico { flex: none; color: var(--ink-3); }
+.rscan__main { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.rscan__name {
+  font-size: var(--text-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rscan__meta {
+  font-size: var(--text-meta);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rscan__pill { flex: none; }
+.rscan__chev { flex: none; color: var(--ink-3); opacity: 0.65; transition: transform var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease); }
+.rscan__row:hover:not(:disabled) .rscan__chev { opacity: 1; transform: translateX(2px); }
+.rscan__busy { flex: none; font-size: var(--text-meta); color: var(--ink-3); }
+.rscan__empty {
+  margin: 0;
+  padding: var(--space-5) var(--space-3);
+  text-align: center;
+  font-size: var(--text-meta);
+  color: var(--ink-3);
+}
