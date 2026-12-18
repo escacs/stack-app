@@ -2,6 +2,7 @@
 // this machine (~/.ssh/config aliases, Tailscale peers) with a one-click Add,
 // saved remote projects (test / remove) and the inline add form. Remotes live in the app
 // config (hosts and paths only); auth stays with the user's ssh agent.
+import '../styles/lazy/remotes.css';
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import {
   errText,

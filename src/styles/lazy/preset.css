@@ -1,0 +1,11 @@
+.preset > .raw { margin-left: var(--space-3); }
+.preset__panel { margin: 0 var(--space-2) var(--space-2); padding: var(--space-2) var(--space-4) var(--space-3) calc(var(--space-3) + 20px + var(--space-3)); border-radius: var(--radius-control); background: var(--surface-low); }
+.preset__desc { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); color: var(--on-surface-variant); }
+.preset__members { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.preset__members li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); font-size: var(--font-size-sm); }
+.preset__id { font-family: var(--font-sans); font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+.preset__to, .preset__here { color: var(--on-surface-variant); }
+.preset { margin-inline: var(--space-2); }
+.preset + .preset { border-top: 1px solid var(--outline-variant); }
+.preset > .erow { margin-inline: 0; }
+.preset__panel { margin-inline: 0; }

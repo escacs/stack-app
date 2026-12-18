@@ -5,7 +5,7 @@
 // beside the row's ⋯, which holds Add to stack repo (when you can push to or
 // open pull requests on the stack repo), Copy command and Docs. Sources are
 // added, toggled and removed in one dialog; the list is saved in the app config.
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, onCleanup, untrack } from 'solid-js';
 import { errText, marketplaceInstall, type MarketplaceSource } from '../bridge';
 import { authInfo, config, refreshLock, refreshReport, saveAppConfig } from '../store';
 import {
@@ -33,8 +33,9 @@ import { REFRESH_VIEW, useAction } from '../actions';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { readCollapsed, toggleKey, writeCollapsed } from '../remember';
-import { CurateDialog } from './CurateDialog';
 import { Field, Sheet } from './Sheet';
+
+const CurateDialog = lazy(() => import('./CurateDialog').then((m) => ({ default: m.CurateDialog })));
 
 const SOURCE_KINDS: { value: MarketplaceSource['kind']; label: string; hint: string; placeholder: string }[] = [
   { value: 'skills.sh', label: 'skills.sh (Vercel)', hint: 'https://skills.sh, /trending, /hot, or /<owner>', placeholder: 'https://skills.sh' },
@@ -424,7 +425,7 @@ export default function Marketplaces(props: { scenario: string }) {
           </Show>
         </Show>
       </Pane>
-      <Show when={curating()}>{(item) => <CurateDialog scenario={props.scenario} item={item()} onClose={() => setCurating(null)} />}</Show>
+      <Show when={curating()}>{(item) => <Suspense><CurateDialog scenario={props.scenario} item={item()} onClose={() => setCurating(null)} /></Suspense>}</Show>
       <Show when={editingSources()}>
         <SourcesDialog initial={configured()} onClose={() => setEditingSources(false)} />
       </Show>

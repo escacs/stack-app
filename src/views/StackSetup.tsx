@@ -2,6 +2,7 @@
 // stack_run would fail — show a calm setup screen (or the one actionable
 // error when Node or a configured folder failed) instead of the views.
 // Rendered by App above the router.
+import '../styles/lazy/onboard.css';
 import { Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { errText, pickFolder } from '../bridge';
 import { Alert, Button, CliErr, HumanBody, Rich } from '../ui';

@@ -1,35 +1,57 @@
-import { Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { Match, Show, Suspense, Switch, createEffect, createSignal, lazy, onCleanup, onMount } from 'solid-js';
 import { setActionRunner } from './humanize';
 import { actionError, addStackCommand, backgroundRefresh, refreshAuth, refreshLock, refreshReport, revalidateStack, setShowSetup, showSetup, switchProject, boot, bootError, cliNote, config, configNotice, dismissCliNote, projectDone, stack, whoDone, workerSkipped, workers, workersError, workersLoaded } from './store';
 import { href, legacyRedirect, parseHash, resolveView } from './router';
 import { readSavedRoute, restoreRoute, saveRoute } from './remember';
-import { mac, runShortcut } from './commands';
 import { reloadCatalog } from './catalog';
 import { REFRESH_VIEW, actionFor } from './actions';
-import { refreshRepoSync } from './repoSync';
-import { clearMarketplaceCache } from './marketplace';
 import { goSearch, toggleDetails } from './nav';
 import { DialogHost } from './dialog';
-import { openPalette, paletteOpen, setPaletteOpen } from './overlays';
-import { DEFAULT_SHORTCUTS, isTyping, matchSidebarToggle, matchesBinding, parseBinding, recordingShortcut, shortcuts } from './shortcuts';
+import { helpOpen, openPalette, paletteOpen, setPaletteOpen } from './overlays';
+import { DEFAULT_SHORTCUTS, detectMac, isTyping, matchSidebarToggle, matchesBinding, parseBinding, recordingShortcut, shortcuts } from './shortcuts';
+const mac = detectMac();
 import { modalOpen } from './modal';
 import { ToastRegion } from './toast';
-import { Overlays } from './views/Palette';
 import TitleBar from './views/TitleBar';
 import { Destinations, HeaderTools, ScopeSwitcher, SettingsBack } from './views/TopBar';
-import { ContextMenuHost } from './layout';
-import Marketplaces from './views/Marketplaces';
-import Home from './views/Home';
-import Browse from './views/Browse';
-import Project from './views/Project';
-import RepoManage from './views/RepoManage';
-import Settings from './views/Settings';
-import { NotFound } from './views/NotFound';
-import StackSetup from './views/StackSetup';
+import { ContextMenuHost } from './motion';
 import { Alert, Button, CliErr, IconButton, Rich } from './ui';
 import { Icon } from './icons';
 import { onboardStep } from './onboard';
-import { ProjectScreen, WhoScreen } from './views/Onboard';
+
+const loadMarketplaces = () => import('./views/Marketplaces');
+const loadHome = () => import('./views/Home');
+const loadBrowse = () => import('./views/Browse');
+const loadProject = () => import('./views/Project');
+const loadRepoManage = () => import('./views/RepoManage');
+const loadSettings = () => import('./views/Settings');
+
+const VIEW_LOADERS: Record<string, () => Promise<unknown>> = {
+  home: loadHome,
+  project: loadProject,
+  browse: loadBrowse,
+  marketplaces: loadMarketplaces,
+  repo: loadRepoManage,
+  settings: loadSettings,
+};
+
+/** Warm a lazy destination chunk on hover/focus or right before boot settles. */
+export function preloadView(viewName: string): void {
+  const fn = VIEW_LOADERS[viewName];
+  if (fn) void fn();
+}
+
+const Overlays = lazy(() => import('./views/Palette').then((m) => ({ default: m.Overlays })));
+const Marketplaces = lazy(loadMarketplaces);
+const Home = lazy(loadHome);
+const Browse = lazy(loadBrowse);
+const Project = lazy(loadProject);
+const RepoManage = lazy(loadRepoManage);
+const Settings = lazy(loadSettings);
+const NotFound = lazy(() => import('./views/NotFound').then((m) => ({ default: m.NotFound })));
+const StackSetup = lazy(() => import('./views/StackSetup'));
+const WhoScreen = lazy(() => import('./views/Onboard').then((m) => ({ default: m.WhoScreen })));
+const ProjectScreen = lazy(() => import('./views/Onboard').then((m) => ({ default: m.ProjectScreen })));
 
 export default function App() {
   const [hash, setHash] = createSignal(parseHash(location.hash));
@@ -56,8 +78,8 @@ export default function App() {
       void refreshReport();
       void reloadCatalog(config());
     } else if (v === 'browse' || v === 'repo' || v === 'marketplaces') {
-      if (v === 'marketplaces') clearMarketplaceCache();
-      if (v === 'repo') void refreshRepoSync();
+      if (v === 'marketplaces') void import('./marketplace').then((m) => m.clearMarketplaceCache());
+      if (v === 'repo') void import('./repoSync').then((m) => m.refreshRepoSync());
       void reloadCatalog(config());
     } else {
       void refreshAuth();
@@ -108,7 +130,10 @@ export default function App() {
       location.hash = settingsBackHref();
       return;
     }
-    runShortcut(ev);
+    // Only load commands registry when a non-typing key could match a global shortcut.
+    if (!typing || ev.metaKey || ev.ctrlKey || ev.altKey) {
+      void import('./commands').then((m) => m.runShortcut(ev));
+    }
   };
   onMount(() => {
     // Land on the last route when the URL names none.
@@ -117,6 +142,8 @@ export default function App() {
       location.replace(href(parseHash(location.hash).scenario, ...back));
     }
     settle();
+    // Preload the initial destination chunk in parallel with boot() so it is ready on first render.
+    preloadView(resolveView(parseHash(location.hash).segs));
     addEventListener('hashchange', onHash);
     addEventListener('keydown', onKey);
     // Project tab badge: a light background read on focus / when the window
@@ -277,40 +304,42 @@ export default function App() {
         <Show when={!config() && !bootError()}>
           <p class="empty">starting…</p>
         </Show>
-        <Show when={config() && blocked()}>
-          <StackSetup />
-        </Show>
-        <Show when={config() && !blocked() && step() === 'who'}>
-          <WhoScreen />
-        </Show>
-        <Show when={config() && !blocked() && step() === 'project'}>
-          <ProjectScreen />
-        </Show>
-        <Show when={config() && !blocked() && !step()}>
-          <Switch>
-            <Match when={view() === 'home'}>
-              <Home scenario={hash().scenario} />
-            </Match>
-            <Match when={view() === 'project'}>
-              <Project scenario={hash().scenario} segs={segs()} />
-            </Match>
-            <Match when={view() === 'browse'}>
-              <Browse scenario={hash().scenario} segs={segs()} />
-            </Match>
-            <Match when={view() === 'marketplaces'}>
-              <Marketplaces scenario={hash().scenario} />
-            </Match>
-            <Match when={view() === 'repo'}>
-              <RepoManage scenario={hash().scenario} segs={segs()} />
-            </Match>
-            <Match when={view() === 'settings'}>
-              <Settings scenario={hash().scenario} segs={segs()} />
-            </Match>
-            <Match when={true}>
-              <NotFound scenario={hash().scenario} segs={segs()} />
-            </Match>
-          </Switch>
-        </Show>
+        <Suspense>
+          <Show when={config() && blocked()}>
+            <StackSetup />
+          </Show>
+          <Show when={config() && !blocked() && step() === 'who'}>
+            <WhoScreen />
+          </Show>
+          <Show when={config() && !blocked() && step() === 'project'}>
+            <ProjectScreen />
+          </Show>
+          <Show when={config() && !blocked() && !step()}>
+            <Switch>
+              <Match when={view() === 'home'}>
+                <Home scenario={hash().scenario} />
+              </Match>
+              <Match when={view() === 'project'}>
+                <Project scenario={hash().scenario} segs={segs()} />
+              </Match>
+              <Match when={view() === 'browse'}>
+                <Browse scenario={hash().scenario} segs={segs()} />
+              </Match>
+              <Match when={view() === 'marketplaces'}>
+                <Marketplaces scenario={hash().scenario} />
+              </Match>
+              <Match when={view() === 'repo'}>
+                <RepoManage scenario={hash().scenario} segs={segs()} />
+              </Match>
+              <Match when={view() === 'settings'}>
+                <Settings scenario={hash().scenario} segs={segs()} />
+              </Match>
+              <Match when={true}>
+                <NotFound scenario={hash().scenario} segs={segs()} />
+              </Match>
+            </Switch>
+          </Show>
+        </Suspense>
       </main>
         </div>
       </div>
@@ -318,7 +347,11 @@ export default function App() {
     <ToastRegion />
     <ContextMenuHost />
     <DialogHost />
-    <Overlays />
+    <Show when={paletteOpen() || helpOpen()}>
+      <Suspense>
+        <Overlays />
+      </Suspense>
+    </Show>
     </>
   );
 }

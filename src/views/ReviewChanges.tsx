@@ -10,6 +10,7 @@
 // file is a unified diff; Expand opens the two versions side by side in a wide
 // dialog. One banner, not one per file, says when both sides changed. Logic
 // lives in ../diff (tested).
+import '../styles/lazy/review.css';
 import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { errText, readProjectFile, stackRun } from '../bridge';

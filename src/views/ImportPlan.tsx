@@ -4,6 +4,7 @@
 // destination in plain words. One component serves a single entry, a batch
 // and a preset; the caller owns Confirm (it runs the real import) and clears
 // the plan afterwards. Logic lives in ../plan (tested).
+import '../styles/lazy/plan.css';
 import { For, Show, createEffect, createMemo, createSignal, onMount, type JSX } from 'solid-js';
 import { fmtBytes } from '../parse';
 import { destLabel } from '../json';

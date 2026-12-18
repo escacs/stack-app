@@ -10,16 +10,19 @@
 // (single or batch) always open in a Modal dialog.
 // Pure logic: ../browseData (routes, cache), ../browseList (filter, sort,
 // match marks), ../plan (the plan tree).
+import '../styles/lazy/browse.css';
 import {
   For,
   Match,
   Show,
+  Suspense,
   Switch,
   createEffect,
   createMemo,
   createSelector,
   createSignal,
   createUniqueId,
+  lazy,
   on,
   onCleanup,
   onMount,
@@ -69,6 +72,7 @@ import {
   CATALOG_FRESH_MS,
   catalogs,
   clearCatalogs,
+  clearEntryCache,
   clearPreviews,
   loadCatalog,
   notImportedIds,
@@ -125,10 +129,12 @@ import {
   type Folder,
   type ListRow,
 } from '../folders';
-import { EntryPreview, clearEntryCache } from './EntryPreview';
-import { ImportPlan, type PlanView } from './ImportPlan';
-import { PresetList } from './PresetList';
+import type { PlanView } from './ImportPlan';
 import { ensurePresets, presetCount } from '../presets';
+
+const EntryPreview = lazy(() => import('./EntryPreview').then((m) => ({ default: m.EntryPreview })));
+const ImportPlan = lazy(() => import('./ImportPlan').then((m) => ({ default: m.ImportPlan })));
+const PresetList = lazy(() => import('./PresetList').then((m) => ({ default: m.PresetList })));
 
 /** One planned batch import: '' dest means the CLI default. */
 type BatchTarget = { id: string; dest: string };
@@ -1396,7 +1402,10 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         ev.preventDefault();
         const key = curKey();
         if (key) selectRow(key, { shift: false, ctrl: true });
-        else scrollByPage((document.querySelector('.browse__scroll')?.clientHeight ?? window.innerHeight) * 0.8);
+        else {
+          const scroller = document.querySelector<HTMLElement>('.browse__scroll');
+          scrollByPage((scroller?.clientHeight ?? window.innerHeight) * 0.8, scroller);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1498,17 +1507,19 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     if (!s || !e) return null;
     const ent = e;
     return (
-      <ImportPlan
-        title={LABEL.importPlan}
-        subject={`${e.name} · ${LABEL.importInto(targetBranch())}`}
-        view={s.view}
-        dest={{ value: s.dest, placeholder: ent ? defaultImportDest(ent) : '', required: !!ent && needsImportDest(ent), onInput: onSingleDest }}
-        confirmLabel="Import"
-        busy={s.running}
-        failure={s.failure}
-        onConfirm={() => void confirmSingle()}
-        onCancel={() => cancelSingle()}
-      />
+      <Suspense>
+        <ImportPlan
+          title={LABEL.importPlan}
+          subject={`${e.name} · ${LABEL.importInto(targetBranch())}`}
+          view={s.view}
+          dest={{ value: s.dest, placeholder: ent ? defaultImportDest(ent) : '', required: !!ent && needsImportDest(ent), onInput: onSingleDest }}
+          confirmLabel="Import"
+          busy={s.running}
+          failure={s.failure}
+          onConfirm={() => void confirmSingle()}
+          onCancel={() => cancelSingle()}
+        />
+      </Suspense>
     );
   };
 
@@ -1517,6 +1528,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     if (!b) return null;
     const uncovered = b.base.trim() ? 0 : b.plan.needDest.length;
     return (
+      <Suspense>
       <ImportPlan
         title={LABEL.importPlan}
         subject={LABEL.importInto(targetBranch())}
@@ -1565,6 +1577,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           <Alert tone="warning" class="plan__note">Not in the stack, skipped: {b.plan.unimportable.join(', ')}.</Alert>
         </Show>
       </ImportPlan>
+      </Suspense>
     );
   };
 
@@ -1975,7 +1988,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         </Switch>
 
         {/* P0.4: Dedicated scroll container (no sticky head, no mask-image) */}
-        <div class="browse__scroll">
+        <div class="browse__scroll" tabindex="-1">
           <Show when={!(note() && !entries().length)} fallback={<ListError text={note() as string} onRetry={() => void load()} />}>
             <Show when={drillKey()} keyed>
               {(_key) => (
@@ -1999,7 +2012,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
                       </div>
                     </Match>
                     <Match when={presetsMode()}>
-                      <PresetList query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} />
+                      <Suspense><PresetList query={q()} busy={importBusy()} onBegin={beginOp} onEnd={endOp} /></Suspense>
                     </Match>
                     <Match when={gridMode()}>{folderCards()}</Match>
                     <Match when={cardMode() && visible().length}>
@@ -2087,29 +2100,31 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         {(openId, leaving) => (
           <Show when={index().byId.get(openId)}>
             {(ie) => (
-              <EntryPreview
-                leaving={leaving()}
-                scenario={props.scenario}
-                entry={ie()}
-                file={openEntry()?.id === ie().id ? routeFile() : null}
-                source={source()}
-                entries={entries()}
-                index={index()}
-                entryHref={entryHref}
-                fileHref={fileHref}
-                busy={importBusy()}
-                narrow={narrow()}
-                onBack={closeDetail}
-                onClose={closeDetail}
-                onPlan={(e) => openPlan(e)}
-                onImported={() => void load()}
-                onTagClick={(tag) => {
-                  clearSearchTimer();
-                  setQ(tag);
-                  if (inputEl) inputEl.value = tag;
-                  if (narrow()) closeDetail();
-                }}
-              />
+              <Suspense>
+                <EntryPreview
+                  leaving={leaving()}
+                  scenario={props.scenario}
+                  entry={ie()}
+                  file={openEntry()?.id === ie().id ? routeFile() : null}
+                  source={source()}
+                  entries={entries()}
+                  index={index()}
+                  entryHref={entryHref}
+                  fileHref={fileHref}
+                  busy={importBusy()}
+                  narrow={narrow()}
+                  onBack={closeDetail}
+                  onClose={closeDetail}
+                  onPlan={(e) => openPlan(e)}
+                  onImported={() => void load()}
+                  onTagClick={(tag) => {
+                    clearSearchTimer();
+                    setQ(tag);
+                    if (inputEl) inputEl.value = tag;
+                    if (narrow()) closeDetail();
+                  }}
+                />
+              </Suspense>
             )}
           </Show>
         )}

@@ -3,8 +3,9 @@
 // Overview / Files tabs, compact two-column KeyValue facts, and the memoized
 // entry doc or file viewer. Import plans always open in a dialog; the pinned
 // bottom T3 tray is replaced by the `Send to T3 thread…` modal.
+import '../styles/lazy/browse.css';
 import type { JSX } from 'solid-js';
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
+import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { errText, stackRun, type AppConfig } from '../bridge';
 import { fmtBytes, pluralOf, rowState } from '../parse';
@@ -19,7 +20,7 @@ import {
   type ShowFileJson,
   type ShowJson,
 } from '../json';
-import { createAnswerCache, previewCache, previewKey, type CatalogIndex } from '../browseData';
+import { clearEntryCache, entryBodyCache, entryDocCache, previewCache, previewKey, type CatalogIndex } from '../browseData';
 import { authInfo, config, lock } from '../store';
 import { fileCountLabel } from '../plan';
 import { visibleTags } from '../tags';
@@ -34,8 +35,9 @@ import { Icon } from '../icons';
 import { GithubAvatar, GithubHandle, slideIndicator } from '../layout';
 import { Face, FileTree, IMG_RE, Markdown, Sprite, mimeFor } from '../site';
 import { href } from '../router';
-import { T3Inject } from './T3Inject';
-import { RemotePush } from './RemotePush';
+
+const T3Inject = lazy(() => import('./T3Inject').then((m) => ({ default: m.T3Inject })));
+const RemotePush = lazy(() => import('./RemotePush').then((m) => ({ default: m.RemotePush })));
 
 type Doc = ReturnType<typeof toShowDoc>;
 type FileBody = ReturnType<typeof toShowFile>;
@@ -59,12 +61,9 @@ async function showFile(c: AppConfig | null, id: string, file: string): Promise<
 // Entry docs and file bodies already read, per stack checkout + project (both
 // read-only stack answers), so going back to an entry is instant. A catalog
 // refresh empties them (clearEntryCache).
-const docCache = createAnswerCache<Doc>(100);
-const bodyCache = createAnswerCache<FileBody>(100);
-export function clearEntryCache(): void {
-  docCache.clear();
-  bodyCache.clear();
-}
+const docCache = entryDocCache as { peek: (k: string) => Doc | undefined; has: (k: string) => boolean; get: (k: string, run: () => Promise<Doc>) => Promise<Doc>; clear: () => void };
+const bodyCache = entryBodyCache as { peek: (k: string) => FileBody | undefined; has: (k: string) => boolean; get: (k: string, run: () => Promise<FileBody>) => Promise<FileBody>; clear: () => void };
+export { clearEntryCache };
 
 /** A cursor moving faster than this between entries waits for it to settle before asking the CLI. */
 const DETAIL_SETTLE_MS = 120;
@@ -500,7 +499,7 @@ export function EntryPreview(props: {
         </div>
       </header>
 
-      <div class="epv__scroll">
+      <div class="epv__scroll" tabindex="-1">
         <div class="epv__inner">
           <Show when={error()}>{(msg) => <CliErr text={msg()} />}</Show>
           <Show when={!doc() && !error()}>
@@ -680,13 +679,15 @@ export function EntryPreview(props: {
                 </IconButton>
               </div>
               <div class="epv__actdlg-body">
-                <T3Inject
-                  entry={e()}
-                  id={id()}
-                  committed={committed()}
-                  docText={doc()?.docBody || null}
-                  onImported={() => props.onImported()}
-                />
+                <Suspense>
+                  <T3Inject
+                    entry={e()}
+                    id={id()}
+                    committed={committed()}
+                    docText={doc()?.docBody || null}
+                    onImported={() => props.onImported()}
+                  />
+                </Suspense>
               </div>
             </div>
           </Modal>
@@ -705,7 +706,9 @@ export function EntryPreview(props: {
                 </IconButton>
               </div>
               <div class="epv__actdlg-body">
-                <RemotePush entryId={id()} disabled={props.busy} />
+                <Suspense>
+                  <RemotePush entryId={id()} disabled={props.busy} />
+                </Suspense>
               </div>
             </div>
           </Modal>

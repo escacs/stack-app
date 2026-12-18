@@ -8,17 +8,17 @@
 // close button. Under the mock bridge the window calls resolve to no-ops.
 import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
 import { BrandMark } from '../icons';
 import { appVersion } from '../store';
-import { isNightly } from '../updater';
+import { isNightly } from '../version';
+import { currentWindowLabel } from '../windowShape';
 
-function current() {
-  try {
-    return getCurrentWindow();
-  } catch {
-    return null;
-  }
+function winCmd(cmd: 'close' | 'minimize' | 'toggle_maximize') {
+  return () => {
+    const label = currentWindowLabel();
+    if (label) void invoke(`plugin:window|${cmd}`, { label }).catch(() => {});
+  };
 }
 
 export default function TitleBar(props: {
@@ -27,12 +27,6 @@ export default function TitleBar(props: {
   center?: JSX.Element;
   right?: JSX.Element;
 }) {
-  const act =
-    (fn: (w: NonNullable<ReturnType<typeof current>>) => Promise<void>) => () => {
-      const w = current();
-      if (w) void fn(w).catch(() => {});
-    };
-
   // Dragging and double-click-to-maximize are Tauri's own: its injected script
   // handles `data-tauri-drag-region` (start_dragging, internal_toggle_maximize),
   // which needs `core:window:allow-start-dragging` in capabilities/default.json.
@@ -47,7 +41,7 @@ export default function TitleBar(props: {
             tabindex="-1"
             title="close"
             aria-label="close"
-            onClick={act((w) => w.close())}
+            onClick={winCmd('close')}
           />
           <button
             type="button"
@@ -55,7 +49,7 @@ export default function TitleBar(props: {
             tabindex="-1"
             title="minimize"
             aria-label="minimize"
-            onClick={act((w) => w.minimize())}
+            onClick={winCmd('minimize')}
           />
           <button
             type="button"
@@ -63,7 +57,7 @@ export default function TitleBar(props: {
             tabindex="-1"
             title="maximize"
             aria-label="maximize"
-            onClick={act((w) => w.toggleMaximize())}
+            onClick={winCmd('toggle_maximize')}
           />
         </div>
         <div class="sa-shell__brand" data-tauri-drag-region>

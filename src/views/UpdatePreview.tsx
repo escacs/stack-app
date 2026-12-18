@@ -2,6 +2,7 @@
 // listing each file the stack changed with what the real update would do to
 // it, in words. Nothing is written until the user confirms; Confirm hands
 // back to the page, which runs the real update with the same choices.
+import '../styles/lazy/upreview.css';
 import { For, Show, createSignal, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { stackRun } from '../bridge';

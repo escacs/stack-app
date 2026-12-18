@@ -180,13 +180,28 @@ async function main() {
       fs.chmodSync(destBin, 0o755);
     }
 
+    // Official Linux Node binaries include ~16-18 MiB of unstripped debug/symbol
+    // tables (.debug_*, .symtab, .strtab). Stripping unneeded symbols preserves
+    // .dynsym/.dynstr for runtime execution while cutting installer & AppImage size.
+    const rawSize = fs.statSync(destBin).size;
+    if (process.platform === 'linux' && target === hostTarget()) {
+      try {
+        execFileSync('strip', ['--strip-unneeded', destBin], { stdio: 'ignore' });
+      } catch {
+        // Non-fatal: keep the unstripped binary if strip is unavailable.
+      }
+    }
+
     const extractedLicense = path.join(tmpDir, spec.root, 'LICENSE');
     if (fs.existsSync(extractedLicense)) {
       fs.copyFileSync(extractedLicense, path.join(outDir, 'NODE-LICENSE'));
     }
 
-    const sizeMb = (fs.statSync(destBin).size / (1024 * 1024)).toFixed(1);
-    console.log(`Installed ${path.relative(repoRoot, destBin)} (${sizeMb} MiB)`);
+    const finalSize = fs.statSync(destBin).size;
+    const sizeMb = (finalSize / (1024 * 1024)).toFixed(1);
+    const savedNote =
+      finalSize < rawSize ? ` (stripped -${((rawSize - finalSize) / (1024 * 1024)).toFixed(1)} MiB)` : '';
+    console.log(`Installed ${path.relative(repoRoot, destBin)} (${sizeMb} MiB)${savedNote}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

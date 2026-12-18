@@ -9,7 +9,7 @@ const MAX_EDITS = 4000;
 /** Split text into lines the way an editor counts them: a trailing newline adds no empty line. */
 export function splitLines(text: string): string[] {
   if (!text) return [];
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const lines = text.includes('\r') ? text.replace(/\r\n/g, '\n').split('\n') : text.split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
   return lines;
 }
@@ -25,83 +25,152 @@ export function diffLines(oldText: string, newText: string): DiffOp[] {
   while (head < n && head < m && a[head] === b[head]) head++;
   let tail = 0;
   while (tail < n - head && tail < m - head && a[n - 1 - tail] === b[m - 1 - tail]) tail++;
-  const ma = a.slice(head, n - tail);
-  const mb = b.slice(head, m - tail);
-  const mid = myers(ma, mb);
+  const mn = n - head - tail;
+  const mm = m - head - tail;
+
   const ops: DiffOp[] = [];
   let o = 1;
   let w = 1;
-  const push = (kind: DiffOp['kind'], text: string) => {
-    ops.push({ kind, text, oldNo: kind === 'add' ? null : o, newNo: kind === 'del' ? null : w });
-    if (kind !== 'add') o++;
-    if (kind !== 'del') w++;
-  };
-  for (let i = 0; i < head; i++) push('eq', a[i]);
-  for (const x of mid) push(x.kind, x.text);
-  for (let i = n - tail; i < n; i++) push('eq', a[i]);
+  for (let i = 0; i < head; i++) {
+    ops.push({ kind: 'eq', text: a[i], oldNo: o++, newNo: w++ });
+  }
+  if (mn > 0 || mm > 0) {
+    myersInto(a, head, mn, b, head, mm, ops, o, w);
+    o += mn;
+    w += mm;
+  }
+  for (let i = n - tail; i < n; i++) {
+    ops.push({ kind: 'eq', text: a[i], oldNo: o++, newNo: w++ });
+  }
   return ops;
 }
 
-function myers(a: string[], b: string[]): { kind: DiffOp['kind']; text: string }[] {
-  const n = a.length;
-  const m = b.length;
-  if (!n) return b.map((text) => ({ kind: 'add' as const, text }));
-  if (!m) return a.map((text) => ({ kind: 'del' as const, text }));
+/**
+ * Compact-frontier Myers O(ND): each trace snapshot saves only the `d` active
+ * diagonals (`-(d-1) .. (d-1)` step 2) instead of cloning the full `2*max+3`
+ * array, cutting trace memory by 10x–40x on large files.
+ */
+function myersInto(
+  a: string[],
+  aOff: number,
+  n: number,
+  b: string[],
+  bOff: number,
+  m: number,
+  ops: DiffOp[],
+  oStart: number,
+  wStart: number,
+): void {
+  if (!n) {
+    for (let j = 0; j < m; j++) ops.push({ kind: 'add', text: b[bOff + j], oldNo: null, newNo: wStart + j });
+    return;
+  }
+  if (!m) {
+    for (let i = 0; i < n; i++) ops.push({ kind: 'del', text: a[aOff + i], oldNo: oStart + i, newNo: null });
+    return;
+  }
+
+  // Intern strings to 32-bit integers on non-trivial diffs for fast inner snake comparisons.
+  let ai: Int32Array | null = null;
+  let bi: Int32Array | null = null;
+  if (n + m > 64) {
+    const ids = new Map<string, number>();
+    let nextId = 1;
+    ai = new Int32Array(n);
+    bi = new Int32Array(m);
+    for (let i = 0; i < n; i++) {
+      const s = a[aOff + i];
+      let id = ids.get(s);
+      if (id === undefined) { id = nextId++; ids.set(s, id); }
+      ai[i] = id;
+    }
+    for (let j = 0; j < m; j++) {
+      const s = b[bOff + j];
+      let id = ids.get(s);
+      if (id === undefined) { id = nextId++; ids.set(s, id); }
+      bi[j] = id;
+    }
+  }
+
   const max = Math.min(n + m, MAX_EDITS);
   const offset = max + 1;
-  let v = new Int32Array(2 * max + 3);
+  const v = new Int32Array(2 * max + 3);
+  // trace[d] stores the frontier BEFORE step d: diagonals k = -(d-1), -(d-3), ..., (d-1) (length d).
   const trace: Int32Array[] = [];
   let found = -1;
+
   for (let d = 0; d <= max && found < 0; d++) {
-    trace.push(v.slice());
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
-        x++;
-        y++;
+    if (d === 0) {
+      trace.push(new Int32Array(0));
+    } else {
+      const snap = new Int32Array(d);
+      for (let idx = 0, k = -(d - 1); idx < d; idx++, k += 2) {
+        snap[idx] = v[offset + k];
       }
-      v[offset + k] = x;
-      if (x >= n && y >= m) {
-        found = d;
-        break;
+      trace.push(snap);
+    }
+    if (ai && bi) {
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+        let y = x - k;
+        while (x < n && y < m && ai[x] === bi[y]) { x++; y++; }
+        v[offset + k] = x;
+        if (x >= n && y >= m) { found = d; break; }
+      }
+    } else {
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+        let y = x - k;
+        while (x < n && y < m && a[aOff + x] === b[bOff + y]) { x++; y++; }
+        v[offset + k] = x;
+        if (x >= n && y >= m) { found = d; break; }
       }
     }
   }
+
   if (found < 0) {
     // Too different to script cheaply: show it as one replacement.
-    return [...a.map((text) => ({ kind: 'del' as const, text })), ...b.map((text) => ({ kind: 'add' as const, text }))];
+    for (let i = 0; i < n; i++) ops.push({ kind: 'del', text: a[aOff + i], oldNo: oStart + i, newNo: null });
+    for (let j = 0; j < m; j++) ops.push({ kind: 'add', text: b[bOff + j], oldNo: null, newNo: wStart + j });
+    return;
   }
-  // Walk back through the saved frontiers.
-  const out: { kind: DiffOp['kind']; text: string }[] = [];
+
+  // Walk back through the compact frontiers and emit directly in reverse, then reverse slice in-place.
+  const startLen = ops.length;
   let x = n;
   let y = m;
   for (let d = found; d > 0; d--) {
-    const pv = trace[d];
+    const snap = trace[d]; // holds k = -(d-1) + 2*idx
     const k = x - y;
-    const down = k === -d || (k !== d && pv[offset + k - 1] < pv[offset + k + 1]);
+    const base = -(d - 1);
+    const down = k === -d || (k !== d && snap[(k - 1 - base) >> 1] < snap[(k + 1 - base) >> 1]);
     const pk = down ? k + 1 : k - 1;
-    const px = pv[offset + pk];
+    const px = snap[(pk - base) >> 1];
     const py = px - pk;
     while (x > px && y > py) {
       x--;
       y--;
-      out.push({ kind: 'eq', text: a[x] });
+      ops.push({ kind: 'eq', text: a[aOff + x], oldNo: oStart + x, newNo: wStart + y });
     }
     if (down) {
       y--;
-      out.push({ kind: 'add', text: b[y] });
+      ops.push({ kind: 'add', text: b[bOff + y], oldNo: null, newNo: wStart + y });
     } else {
       x--;
-      out.push({ kind: 'del', text: a[x] });
+      ops.push({ kind: 'del', text: a[aOff + x], oldNo: oStart + x, newNo: null });
     }
   }
   while (x > 0 && y > 0) {
     x--;
     y--;
-    out.push({ kind: 'eq', text: a[x] });
+    ops.push({ kind: 'eq', text: a[aOff + x], oldNo: oStart + x, newNo: wStart + y });
   }
-  return out.reverse();
+  // Reverse the newly appended segment in-place.
+  for (let lo = startLen, hi = ops.length - 1; lo < hi; lo++, hi--) {
+    const tmp = ops[lo];
+    ops[lo] = ops[hi];
+    ops[hi] = tmp;
+  }
 }
 
 export type DiffStats = { added: number; removed: number };
@@ -128,34 +197,37 @@ export type DiffBlock =
  */
 export function collapseDiff(ops: readonly DiffOp[], context = 3, minFold = 4): DiffBlock[] {
   const blocks: DiffBlock[] = [];
+  const len = ops.length;
   let i = 0;
-  const pushLines = (lines: DiffOp[]) => {
-    if (!lines.length) return;
+  const pushRange = (start: number, end: number) => {
+    if (start >= end) return;
     const last = blocks[blocks.length - 1];
-    if (last?.type === 'lines') last.lines.push(...lines);
-    else blocks.push({ type: 'lines', lines: [...lines] });
+    if (last?.type === 'lines') {
+      const target = last.lines;
+      for (let k = start; k < end; k++) target.push(ops[k]);
+    } else {
+      blocks.push({ type: 'lines', lines: ops.slice(start, end) as DiffOp[] });
+    }
   };
-  while (i < ops.length) {
+  while (i < len) {
     if (ops[i].kind !== 'eq') {
-      let j = i;
-      while (j < ops.length && ops[j].kind !== 'eq') j++;
-      pushLines(ops.slice(i, j) as DiffOp[]);
+      let j = i + 1;
+      while (j < len && ops[j].kind !== 'eq') j++;
+      pushRange(i, j);
       i = j;
       continue;
     }
-    let j = i;
-    while (j < ops.length && ops[j].kind === 'eq') j++;
-    const run = ops.slice(i, j) as DiffOp[];
-    const first = i === 0;
-    const lastRun = j === ops.length;
-    const keepHead = first ? 0 : context;
-    const keepTail = lastRun ? 0 : context;
-    if (run.length > keepHead + keepTail + minFold) {
-      pushLines(run.slice(0, keepHead));
-      blocks.push({ type: 'fold', lines: run.slice(keepHead, run.length - keepTail) });
-      pushLines(run.slice(run.length - keepTail));
+    let j = i + 1;
+    while (j < len && ops[j].kind === 'eq') j++;
+    const runLen = j - i;
+    const keepHead = i === 0 ? 0 : context;
+    const keepTail = j === len ? 0 : context;
+    if (runLen > keepHead + keepTail + minFold) {
+      pushRange(i, i + keepHead);
+      blocks.push({ type: 'fold', lines: ops.slice(i + keepHead, j - keepTail) as DiffOp[] });
+      pushRange(j - keepTail, j);
     } else {
-      pushLines(run);
+      pushRange(i, j);
     }
     i = j;
   }

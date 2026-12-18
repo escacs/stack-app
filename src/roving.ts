@@ -2,6 +2,8 @@
 // is the stop, the arrow keys, Home and End move between the group's items.
 // Keeps the keyboard path to the content short without hiding any item from
 // the arrows. Handled keys stop at the group so page hotkeys never see them.
+import { getOwner, onCleanup } from 'solid-js';
+
 type Axis = 'vertical' | 'horizontal' | 'both';
 
 /** Solid `ref` callback factory: make the matching items of `root` a roving-tabindex group. */
@@ -17,9 +19,9 @@ export function rovingGroup(selector: string, axis: Axis = 'vertical') {
         if (i.tabIndex !== want) i.tabIndex = want;
       }
     };
-    new MutationObserver(apply).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-current'] });
-    root.addEventListener('focusin', apply);
-    root.addEventListener('keydown', (ev) => {
+    const mo = new MutationObserver(apply);
+    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'aria-current'] });
+    const onKey = (ev: KeyboardEvent) => {
       if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
       const its = items();
       const i = its.indexOf(document.activeElement as HTMLElement);
@@ -32,13 +34,20 @@ export function rovingGroup(selector: string, axis: Axis = 'vertical') {
       ev.preventDefault();
       ev.stopPropagation();
       its[Math.max(0, Math.min(its.length - 1, next))]?.focus();
-    });
+    };
+    root.addEventListener('focusin', apply);
+    root.addEventListener('keydown', onKey);
+    if (getOwner()) {
+      onCleanup(() => {
+        mo.disconnect();
+        root.removeEventListener('focusin', apply);
+        root.removeEventListener('keydown', onKey);
+      });
+    }
     queueMicrotask(apply);
   };
 }
 
-/** Sidebar nav items: one stop, up/down. */
-export const roving = rovingGroup('a.sa-nav-item, button.sa-nav-item, .navgroup__sync', 'vertical');
 /**
  * Toolbar buttons (Browse filter/sort/import): one stop, left/right. Pickers keep Up/Down for their menu,
  * and the items of a menu opened inside the toolbar are the menu's own (it handles Home/End itself).

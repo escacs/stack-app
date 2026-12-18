@@ -1,7 +1,7 @@
 // Browse list logic (no DOM): filter chips, sort, match highlighting, and
 // what a route selects. Tested in browseList.test.ts.
 import type { JsonEntry } from './json';
-import { byKindOrder, libraryOf, type Route } from './browseData';
+import { byKindOrder, entryMapOf, libraryOf, type Route } from './browseData';
 import { toneOf } from './vocab';
 
 export type ChipKey = 'stable' | 'experimental' | 'custom';
@@ -26,8 +26,6 @@ export const BROWSE_SORTS: { key: SortKey; label: string }[] = [
   { key: 'installed', label: 'Installed' },
 ];
 
-const STATUS_GROUP: ChipKey[] = ['stable', 'experimental'];
-
 /**
  * Catalog facets only (Browse never filters by project state). The status
  * chips widen each other (stable OR experimental) and narrow Custom. No chip
@@ -35,12 +33,18 @@ const STATUS_GROUP: ChipKey[] = ['stable', 'experimental'];
  */
 export function filterEntries(entries: readonly JsonEntry[], chips: ReadonlySet<ChipKey>): JsonEntry[] {
   if (!chips.size) return [...entries];
-  const statuses = STATUS_GROUP.filter((k) => chips.has(k));
-  return entries.filter((e) => {
-    if (statuses.length && !statuses.includes(e.status as ChipKey)) return false;
-    if (chips.has('custom') && e.origin !== 'custom') return false;
-    return true;
-  });
+  const wantStable = chips.has('stable');
+  const wantExp = chips.has('experimental');
+  const filterStatus = wantStable || wantExp;
+  const wantCustom = chips.has('custom');
+  const out: JsonEntry[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (filterStatus && !((wantStable && e.status === 'stable') || (wantExp && e.status === 'experimental'))) continue;
+    if (wantCustom && e.origin !== 'custom') continue;
+    out.push(e);
+  }
+  return out;
 }
 
 /** How many of `entries` each chip would show on its own (for the chip badges). */
@@ -126,21 +130,51 @@ export function rowKindText(e: JsonEntry, showKind: boolean, inLibrary = false):
 
 export type Range = [number, number];
 
+let lastHlQuery = '';
+let lastHlToks: string[] = [];
+
 /** Where the query's words occur in `text` (case-insensitive), merged and sorted. */
 export function highlightRanges(query: string, text: string): Range[] {
-  const toks = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (!toks.length || !text) return [];
-  const s = text.toLowerCase();
-  const raw: Range[] = [];
-  for (const t of toks) {
-    for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + t.length)) raw.push([i, i + t.length]);
+  if (!query || !text) return [];
+  let toks: string[];
+  if (query === lastHlQuery) {
+    toks = lastHlToks;
+  } else {
+    toks = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    lastHlQuery = query;
+    lastHlToks = toks;
   }
+  const nToks = toks.length;
+  if (!nToks) return [];
+  const s = text.toLowerCase();
+  if (nToks === 1) {
+    const t = toks[0];
+    const tLen = t.length;
+    const out: Range[] = [];
+    for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + tLen)) {
+      const last = out[out.length - 1];
+      if (last && i <= last[1]) last[1] = i + tLen;
+      else out.push([i, i + tLen]);
+    }
+    return out;
+  }
+  const raw: Range[] = [];
+  for (let k = 0; k < nToks; k++) {
+    const t = toks[k];
+    const tLen = t.length;
+    for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + tLen)) raw.push([i, i + tLen]);
+  }
+  if (raw.length <= 1) return raw;
   raw.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const out: Range[] = [];
-  for (const r of raw) {
+  const out: Range[] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const r = raw[i];
     const last = out[out.length - 1];
-    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
-    else out.push([r[0], r[1]]);
+    if (r[0] <= last[1]) {
+      if (r[1] > last[1]) last[1] = r[1];
+    } else {
+      out.push(r);
+    }
   }
   return out;
 }
@@ -184,7 +218,7 @@ export function routeSelection(r: Route, entries: readonly JsonEntry[]): RouteSe
     case 'kind':
       return { kind: r.kindSingular, library: r.library ?? null, entryId: null, file: null, missing: false };
     case 'entry': {
-      const e = entries.find((x) => x.id === r.id);
+      const e = entryMapOf(entries).get(r.id);
       return { kind: e?.kind ?? null, library: null, entryId: r.id, file: r.file, missing: !e };
     }
     case 'missing':
@@ -209,11 +243,13 @@ export const inLibrary = (entries: readonly JsonEntry[], library: string | null)
 /** The component libraries of a catalog with their entry counts, by name. */
 export function libraryGroups(entries: readonly JsonEntry[]): { name: string; count: number }[] {
   const counts = new Map<string, number>();
-  for (const e of entries) {
-    const name = libraryOf(e);
+  for (let i = 0; i < entries.length; i++) {
+    const name = libraryOf(entries[i]);
     if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+  const out: { name: string; count: number }[] = [];
+  counts.forEach((count, name) => out.push({ name, count }));
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Matches per component library (what the sidebar shows next to each library while a query is on). */

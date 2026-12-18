@@ -38,8 +38,9 @@ import { parseBinding, shortcuts } from '../shortcuts';
 import { t3Info, worktreeLabel } from '../t3';
 import { rovingGroup } from '../roving';
 import { roleLabel } from '../repoAccess';
-import { Keys } from './Palette';
-import { slideIndicator, usePresence } from '../layout';
+import { Keys } from '../ui';
+import { slideIndicator, usePresence } from '../motion';
+import { preloadView } from '../App';
 
 const leaf = (p: string): string => p.split(/[\\/]+/).filter(Boolean).pop() ?? p;
 
@@ -241,6 +242,8 @@ export function Destinations(props: { scenario: string; segs: string[] }) {
             data-active={active() === d ? '' : undefined}
             aria-current={active() === d ? 'page' : undefined}
             aria-label={d === 'project' && badge() > 0 ? `Project, ${badge()} ${badge() === 1 ? 'needs' : 'need'} attention` : undefined}
+            onPointerEnter={() => preloadView(d)}
+            onFocus={() => preloadView(d)}
           >
             {DEST_LABEL[d]}
             <Show when={d === 'project' && badge() > 0}>
@@ -290,6 +293,8 @@ export function HeaderTools(props: { scenario: string; segs: string[] }) {
         aria-current={onSettings() ? 'page' : undefined}
         data-active={onSettings() ? '' : undefined}
         title="Settings"
+        onPointerEnter={() => preloadView('settings')}
+        onFocus={() => preloadView('settings')}
       >
         <Icon name="settings" size={15} />
       </a>

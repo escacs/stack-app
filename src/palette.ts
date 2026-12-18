@@ -6,7 +6,22 @@ export type Range = [start: number, end: number];
 
 export type Match = { score: number; ranges: Range[] };
 
-const isBoundary = (ch: string | undefined): boolean => ch === undefined || /[\s/\-_.:·→]/.test(ch);
+function isBoundaryCode(code: number): boolean {
+  // whitespace (<= 32), '/', '-', '_', '.', ':', '·' (183), '→' (8594)
+  return (
+    code <= 32 ||
+    code === 47 ||
+    code === 45 ||
+    code === 95 ||
+    code === 46 ||
+    code === 58 ||
+    code === 183 ||
+    code === 8594 ||
+    code === 160
+  );
+}
+
+const isBoundaryAt = (s: string, i: number): boolean => i < 0 || i >= s.length || isBoundaryCode(s.charCodeAt(i));
 
 /** Merge touching ranges. */
 function merge(ranges: Range[]): Range[] {
@@ -19,68 +34,84 @@ function merge(ranges: Range[]): Range[] {
   return out;
 }
 
+function fuzzyTermLower(t: string, s: string, substringOnly: boolean): Match | null {
+  const tLen = t.length;
+  if (!tLen) return { score: 0, ranges: [] };
+  // Best substring occurrence: prefer a word start, then the earliest.
+  let at = -1;
+  let atBoundary = false;
+  for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + 1)) {
+    if (isBoundaryAt(s, i - 1)) {
+      at = i;
+      atBoundary = true;
+      break;
+    }
+    if (at < 0) at = i;
+  }
+  if (at >= 0) {
+    const score = 20 + tLen * 3 + (at === 0 ? 12 : atBoundary ? 8 : 0) - (at < 10 ? at : 10) * 0.2;
+    return { score, ranges: [[at, at + tLen]] };
+  }
+  if (substringOnly) return null;
+  // Subsequence, preferring word starts.
+  const sLen = s.length;
+  const ranges: Range[] = [];
+  let score = 0;
+  let from = 0;
+  let prev = -2;
+  for (let ti = 0; ti < tLen; ti++) {
+    const ch = t.charCodeAt(ti);
+    let found = -1;
+    // First prefer a word-start hit ahead, else the next occurrence.
+    for (let i = from; i < sLen; i++) {
+      if (s.charCodeAt(i) !== ch) continue;
+      if (found < 0) found = i;
+      if (i === prev + 1 || isBoundaryAt(s, i - 1)) {
+        found = i;
+        break;
+      }
+    }
+    if (found < 0) return null;
+    const gap = found - from;
+    score += 1 + (found === prev + 1 ? 2 : 0) + (isBoundaryAt(s, found - 1) ? 3 : 0) - (gap < 6 ? gap : 6) * 0.1;
+    const last = ranges[ranges.length - 1];
+    if (last && found <= last[1]) last[1] = found + 1;
+    else ranges.push([found, found + 1]);
+    prev = found;
+    from = found + 1;
+  }
+  return { score, ranges };
+}
+
 /**
  * Match one term against text (case-insensitive). A plain substring beats a
  * scattered subsequence; word starts and a prefix score higher. Null when the
  * term's letters do not appear in order.
  */
 export function fuzzyTerm(term: string, text: string, substringOnly = false): Match | null {
-  const t = term.toLowerCase();
-  const s = text.toLowerCase();
-  if (!t) return { score: 0, ranges: [] };
-  // Best substring occurrence: prefer a word start, then the earliest.
-  let at = -1;
-  for (let i = s.indexOf(t); i >= 0; i = s.indexOf(t, i + 1)) {
-    if (isBoundary(s[i - 1])) {
-      at = i;
-      break;
-    }
-    if (at < 0) at = i;
-  }
-  if (at >= 0) {
-    const boundary = isBoundary(s[at - 1]);
-    const score = 20 + t.length * 3 + (at === 0 ? 12 : boundary ? 8 : 0) - Math.min(at, 10) * 0.2;
-    return { score, ranges: [[at, at + t.length]] };
-  }
-  if (substringOnly) return null;
-  // Subsequence, preferring word starts.
-  const ranges: Range[] = [];
+  return fuzzyTermLower(term.toLowerCase(), text.toLowerCase(), substringOnly);
+}
+
+function fuzzyTermsLower(terms: readonly string[], textLower: string, substringOnly: boolean): Match | null {
+  if (terms.length === 1) return fuzzyTermLower(terms[0], textLower, substringOnly);
   let score = 0;
-  let from = 0;
-  let prev = -2;
-  for (const ch of t) {
-    let found = -1;
-    // First prefer a word-start hit ahead, else the next occurrence.
-    for (let i = from; i < s.length; i++) {
-      if (s[i] !== ch) continue;
-      if (found < 0) found = i;
-      if (isBoundary(s[i - 1]) || i === prev + 1) {
-        found = i;
-        break;
-      }
-    }
-    if (found < 0) return null;
-    score += 1 + (found === prev + 1 ? 2 : 0) + (isBoundary(s[found - 1]) ? 3 : 0) - Math.min(found - from, 6) * 0.1;
-    ranges.push([found, found + 1]);
-    prev = found;
-    from = found + 1;
+  const ranges: Range[] = [];
+  for (let i = 0; i < terms.length; i++) {
+    const m = fuzzyTermLower(terms[i], textLower, substringOnly);
+    if (!m) return null;
+    score += m.score;
+    for (let j = 0; j < m.ranges.length; j++) ranges.push(m.ranges[j]);
   }
+  ranges.sort((a, b) => a[0] - b[0]);
   return { score, ranges: merge(ranges) };
 }
 
 /** Whitespace-separated terms must all match; scores add, ranges merge. */
 export function fuzzy(query: string, text: string, substringOnly = false): Match | null {
-  const terms = query.trim().split(/\s+/).filter(Boolean);
-  if (!terms.length) return { score: 0, ranges: [] };
-  let score = 0;
-  const ranges: Range[] = [];
-  for (const term of terms) {
-    const m = fuzzyTerm(term, text, substringOnly);
-    if (!m) return null;
-    score += m.score;
-    ranges.push(...m.ranges);
-  }
-  return { score, ranges: merge(ranges.sort((a, b) => a[0] - b[0])) };
+  const trimmed = query.trim();
+  if (!trimmed) return { score: 0, ranges: [] };
+  const terms = trimmed.toLowerCase().split(/\s+/);
+  return fuzzyTermsLower(terms, text.toLowerCase(), substringOnly);
 }
 
 export type Rankable = {
@@ -125,15 +156,19 @@ const RESULT_BONUS = 6;
  *   2 — starts a word in it, `brow` for `Go to Browse`;
  *   1 — anywhere else, `ort` for `Import entry`.
  */
-export function titleQuality(query: string, text: string): 1 | 2 | 3 {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
-  const s = text.toLowerCase().replace(/\s+/g, ' ');
-  if (!q) return 1;
-  if (s === q) return 3;
-  for (let i = s.indexOf(q); i >= 0; i = s.indexOf(q, i + 1)) {
-    if (isBoundary(s[i - 1])) return 2;
+function titleQualityLower(qNorm: string, textLower: string): 1 | 2 | 3 {
+  if (!qNorm) return 1;
+  const s = textLower.includes('  ') || textLower.includes('\t') ? textLower.replace(/\s+/g, ' ') : textLower;
+  if (s === qNorm) return 3;
+  for (let i = s.indexOf(qNorm); i >= 0; i = s.indexOf(qNorm, i + 1)) {
+    if (isBoundaryAt(s, i - 1)) return 2;
   }
   return 1;
+}
+
+export function titleQuality(query: string, text: string): 1 | 2 | 3 {
+  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
+  return titleQualityLower(q, text.toLowerCase());
 }
 
 /** How a ranking decides a page action is in scope; defaults to the actions registry. */
@@ -207,42 +242,62 @@ export function isListed(item: Rankable, query = ''): boolean {
 export function rankCommands<T extends Rankable>(items: readonly T[], query: string, opts: RankOptions = {}): Ranked<T>[] {
   const live = opts.live ?? isLive;
   const q = query.trim();
-  const here = items.filter((item) => live(item.id) && isListed(item, q));
-  if (!q) return here.map((item) => ({ item, score: 0, ranges: [] }));
+  if (!q) {
+    const out: Ranked<T>[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.onlyWhenSearching && (!item.disabled || SHOWS_WHEN_DISABLED.has(item.id)) && live(item.id)) {
+        out.push({ item, score: 0, ranges: [] });
+      }
+    }
+    return out;
+  }
+  const qLower = q.toLowerCase();
+  const terms = qLower.split(/\s+/);
+  const qNorm = terms.length === 1 ? qLower : terms.join(' ');
   const caps = opts.cap ?? GROUP_CAP;
-  const out: (Ranked<T> & { i: number; tier: number })[] = [];
-  here.forEach((item, i) => {
-    const title = fuzzy(q, item.title, !item.result);
+  const out: { item: T; score: number; ranges: Range[]; i: number; tier: number }[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.disabled && !SHOWS_WHEN_DISABLED.has(item.id)) continue;
+    if (!live(item.id)) continue;
+    const titleLower = item.title.toLowerCase();
+    const title = fuzzyTermsLower(terms, titleLower, !item.result);
     let tier: number;
-    let m: Match | null = title;
-    let ranges = title?.ranges ?? [];
-    if (m) tier = titleQuality(q, item.title);
-    else {
+    let score: number;
+    let ranges: Range[];
+    if (title) {
+      tier = titleQualityLower(qNorm, titleLower);
+      score = title.score;
+      ranges = title.ranges;
+    } else {
       // Hidden words must match as whole substrings: a scattered subsequence over that much text matches nearly anything.
-      m = fuzzy(q, `${item.group} ${item.title} ${item.keywords ?? ''}`, true);
-      if (m) m = { score: m.score - 8, ranges: [] };
+      const hay = `${item.group} ${item.title} ${item.keywords ?? ''}`.toLowerCase();
+      const m = fuzzyTermsLower(terms, hay, true);
+      if (!m) continue;
+      score = m.score - 8;
       ranges = [];
       tier = 1;
     }
-    if (!m) return;
     const bonus = item.result && tier < 2 ? RESULT_BONUS : 0;
-    out.push({ item, score: m.score - (item.disabled ? DISABLED_PENALTY : 0) + bonus, ranges, i, tier });
-  });
+    out.push({ item, score: score - (item.disabled ? DISABLED_PENALTY : 0) + bonus, ranges, i, tier });
+  }
   out.sort((a, b) => b.tier - a.tier || b.score - a.score || a.i - b.i);
   // One group keeps at most its cap: a query listing every matching entry is a
   // search, and a search is what Browse is for.
-  const kept: (Ranked<T> & { i: number; tier: number })[] = [];
+  const result: Ranked<T>[] = [];
   const counts = new Map<string, number>();
-  for (const r of out) {
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i];
     const cap = caps[r.item.group];
     if (cap !== undefined) {
       const n = counts.get(r.item.group) ?? 0;
       if (n >= cap) continue;
       counts.set(r.item.group, n + 1);
     }
-    kept.push(r);
+    result.push({ item: r.item, score: r.score, ranges: r.ranges });
   }
-  return kept.map(({ item, score, ranges }) => ({ item, score, ranges }));
+  return result;
 }
 
 

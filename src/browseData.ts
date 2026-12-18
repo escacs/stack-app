@@ -39,27 +39,52 @@ export function libraryOf(e: Pick<JsonEntry, 'id' | 'kind' | 'library'>): string
   return segs.length >= 3 && segs[1] ? segs[1] : null;
 }
 
+/** Cached id -> entry map per entries array (auto-GC'd via WeakMap). */
+const entryMaps = new WeakMap<readonly JsonEntry[], Map<string, JsonEntry>>();
+export function entryMapOf(entries: readonly JsonEntry[]): Map<string, JsonEntry> {
+  let m = entryMaps.get(entries);
+  if (!m) {
+    m = new Map<string, JsonEntry>();
+    for (let i = 0; i < entries.length; i++) m.set(entries[i].id, entries[i]);
+    entryMaps.set(entries, m);
+  }
+  return m;
+}
+
+const KIND_ORDER_MAP: Record<string, number> = Object.fromEntries(KINDS.map((k, i) => [k, i]));
+const KIND_BY_SEG = new Map<string, string>();
+for (const k of KINDS) {
+  KIND_BY_SEG.set(k, k);
+  KIND_BY_SEG.set(pluralOf(k), k);
+}
+
 /** Resolve browse sub-segments: longest entry-id prefix wins (web parse). */
 export function resolveRoute(segs: string[], entries: JsonEntry[]): Route {
-  const rest = segs.slice(1);
-  if (!rest.length) return { kind: 'home' };
-  for (let n = rest.length; n >= 1; n--) {
-    const id = rest.slice(0, n).join('/');
-    if (entries.some((e) => e.id === id)) {
-      const tail = rest.slice(n).join('/');
-      return { kind: 'entry', id, file: tail || null };
+  const restLen = segs.length - 1;
+  if (restLen <= 0) return { kind: 'home' };
+  const byId = entries.length ? entryMapOf(entries) : null;
+  if (byId) {
+    for (let n = restLen; n >= 1; n--) {
+      let id = segs[1];
+      for (let i = 2; i <= n; i++) id += '/' + segs[i];
+      if (byId.has(id)) {
+        let tail = '';
+        for (let i = n + 1; i < segs.length; i++) tail = tail ? tail + '/' + segs[i] : segs[i];
+        return { kind: 'entry', id, file: tail || null };
+      }
     }
   }
-  if (rest.length === 2 && rest[0] === pluralOf('component') && rest[1].startsWith(LIBRARY_MARK) && rest[1].length > 1) {
-    const library = rest[1].slice(1);
+  const s1 = segs[1];
+  if (restLen === 2 && s1 === pluralOf('component') && segs[2].startsWith(LIBRARY_MARK) && segs[2].length > 1) {
+    const library = segs[2].slice(1);
     // Before the catalog loads nothing can be checked; afterwards an unknown library is a stale link.
     if (!entries.length || entries.some((e) => libraryOf(e) === library)) return { kind: 'kind', kindSingular: 'component', library };
     return { kind: 'missing' };
   }
-  if (rest.length === 1) {
-    if (rest[0] === 'all') return { kind: 'all' };
-    if (rest[0] === 'presets') return { kind: 'presets' };
-    const k = KINDS.find((x) => x === rest[0] || pluralOf(x) === rest[0]);
+  if (restLen === 1) {
+    if (s1 === 'all') return { kind: 'all' };
+    if (s1 === 'presets') return { kind: 'presets' };
+    const k = KIND_BY_SEG.get(s1);
     if (k) return { kind: 'kind', kindSingular: k };
   }
   return { kind: 'missing' };
@@ -129,14 +154,38 @@ export type CatalogIndex = {
 
 /** One pass over the catalog: id lookup and backlinks, built once per list. */
 export function buildIndex(entries: JsonEntry[]): CatalogIndex {
-  const byId = new Map<string, JsonEntry>();
+  const byId = entryMapOf(entries);
   const citedBy = new Map<string, string[]>();
-  for (const e of entries) byId.set(e.id, e);
-  for (const e of entries) {
-    for (const target of new Set([...(e.requires ?? []), ...(e.related ?? [])])) {
-      const list = citedBy.get(target);
-      if (list) list.push(e.id);
-      else citedBy.set(target, [e.id]);
+  const addCite = (target: string, fromId: string) => {
+    const list = citedBy.get(target);
+    if (list) list.push(fromId);
+    else citedBy.set(target, [fromId]);
+  };
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const req = e.requires;
+    const rel = e.related;
+    const rn = req ? req.length : 0;
+    const ln = rel ? rel.length : 0;
+    if (rn + ln === 0) continue;
+    if (rn === 1 && ln === 0) {
+      addCite(req![0], e.id);
+    } else if (rn === 0 && ln === 1) {
+      addCite(rel![0], e.id);
+    } else {
+      const seen = new Set<string>();
+      if (req) {
+        for (let j = 0; j < rn; j++) {
+          const t = req[j];
+          if (!seen.has(t)) { seen.add(t); addCite(t, e.id); }
+        }
+      }
+      if (rel) {
+        for (let j = 0; j < ln; j++) {
+          const t = rel[j];
+          if (!seen.has(t)) { seen.add(t); addCite(t, e.id); }
+        }
+      }
     }
   }
   return { byId, citedBy };
@@ -144,7 +193,7 @@ export function buildIndex(entries: JsonEntry[]): CatalogIndex {
 
 /** Kind order used by the `all` list: KINDS order, stable within a kind. */
 export function byKindOrder(a: JsonEntry, b: JsonEntry): number {
-  return KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind);
+  return (KIND_ORDER_MAP[a.kind] ?? -1) - (KIND_ORDER_MAP[b.kind] ?? -1);
 }
 
 // ------------------------------------------------------------------ cache keys
@@ -158,7 +207,19 @@ export function previewKey(source: string, id: string, file: string): string {
   return `${source}|${id}|${file}`;
 }
 
-/** Last list result per source, with the raw stdout so an unchanged refresh is a no-op. */
+/** Compact dual-32-bit FNV-1a fingerprint so caches don't retain large raw stdout strings in RAM. */
+export function textFingerprint(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x84222325;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x01000193);
+  }
+  return `${s.length}:${h1 >>> 0}:${h2 >>> 0}`;
+}
+
+/** Last list result per source, with a compact stdout fingerprint so an unchanged refresh is a no-op without retaining raw stdout in RAM. */
 export type CatalogData = { raw: string; entries: JsonEntry[]; uncommitted: Set<string> };
 export const catalogs = new Map<string, CatalogData>();
 /** When each source's catalog was last read from the CLI (ms). */
@@ -189,12 +250,13 @@ export function loadCatalog(
   const p = read()
     .then((out): CatalogData => {
       const prev = catalogs.get(source);
-      if (prev && out.code === 0 && !out.truncated && prev.raw === out.stdout) {
+      const fp = out.code === 0 && !out.truncated ? textFingerprint(out.stdout) : '';
+      if (prev && fp && prev.raw === fp) {
         catalogReadAt.set(source, now());
         return prev;
       }
       const data = fromStackOut<ListJson>(out);
-      const next: CatalogData = { raw: out.stdout, entries: data.entries, uncommitted: new Set<string>(data.uncommitted ?? []) };
+      const next: CatalogData = { raw: fp || textFingerprint(out.stdout), entries: data.entries, uncommitted: new Set<string>(data.uncommitted ?? []) };
       catalogs.set(source, next);
       catalogReadAt.set(source, now());
       return next;
@@ -351,6 +413,14 @@ export function createAnswerCache<V>(max: number) {
 /** Empty the module-wide preview cache (row thumbnails, entry previews). */
 export function clearPreviews(): void {
   previewCache.clear();
+}
+
+/** Shared entry doc & file body caches (used by EntryPreview, cleared by Browse on refresh). */
+export const entryDocCache = createAnswerCache<unknown>(100);
+export const entryBodyCache = createAnswerCache<unknown>(100);
+export function clearEntryCache(): void {
+  entryDocCache.clear();
+  entryBodyCache.clear();
 }
 
 // ------------------------------------------------------------------ selection

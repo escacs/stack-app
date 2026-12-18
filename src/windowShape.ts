@@ -13,7 +13,16 @@
 //
 // An opaque window keeps `html[data-square]` set for good: the page paints its
 // own background and nothing needs to watch the window.
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+/** Current Tauri window label, or null outside Tauri (plain browser / mock). */
+export function currentWindowLabel(): string | null {
+  return (
+    (globalThis as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+      .__TAURI_INTERNALS__?.metadata?.currentWindow?.label ?? null
+  );
+}
 
 /** True when the window is transparent and the page draws rounded corners. */
 export const ROUNDED = (globalThis as { __STACK_ROUNDED__?: unknown }).__STACK_ROUNDED__ === true;
@@ -24,12 +33,8 @@ export function trackWindowShape(): () => void {
     document.documentElement.toggleAttribute('data-square', true);
     return () => {};
   }
-  let w: ReturnType<typeof getCurrentWindow>;
-  try {
-    w = getCurrentWindow();
-  } catch {
-    return () => {};
-  }
+  const label = currentWindowLabel();
+  if (!label) return () => {};
   let off: (() => void) | undefined;
   let gone = false;
   let seq = 0;
@@ -37,7 +42,9 @@ export function trackWindowShape(): () => void {
   const sync = async () => {
     const mine = ++seq;
     try {
-      const square = (await w.isMaximized()) || (await w.isFullscreen());
+      const square =
+        (await invoke<boolean>('plugin:window|is_maximized', { label })) ||
+        (await invoke<boolean>('plugin:window|is_fullscreen', { label }));
       // A newer resize overtook this one while its answers were in flight.
       if (mine !== seq) return;
       document.documentElement.toggleAttribute('data-square', square);
@@ -47,14 +54,17 @@ export function trackWindowShape(): () => void {
   };
   void sync();
   // A drag-resize fires a stream of events; ask the window once per frame, not once per event.
-  void w
-    .onResized(() => {
+  void listen(
+    'tauri://resize',
+    () => {
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         void sync();
       });
-    })
+    },
+    { target: { kind: 'Window', label } },
+  )
     .then((un) => (gone ? un() : (off = un)))
     .catch(() => {});
   return () => {

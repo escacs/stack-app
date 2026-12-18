@@ -71,17 +71,27 @@ const KIND_WORD: Record<string, string> = {
 };
 
 /** `skills/pony` → `pony`; `components/react/button` → `button`. */
-export const nameOf = (id: string): string => id.split('/').filter(Boolean).pop() ?? id;
+export function nameOf(id: string): string {
+  let end = id.length;
+  while (end > 0 && id.charCodeAt(end - 1) === 47) end--;
+  if (end === 0) return id;
+  const slash = id.lastIndexOf('/', end - 1);
+  return slash < 0 ? (end === id.length ? id : id.slice(0, end)) : id.slice(slash + 1, end);
+}
 
 /** `skills/pony` → `pony (a skill)`. */
 export function describeId(id: string): string {
-  const kind = KIND_WORD[id.split('/')[0]];
+  const slash = id.indexOf('/');
+  const kind = KIND_WORD[slash < 0 ? id : id.slice(0, slash)];
   return kind ? `${nameOf(id)} (${kind})` : nameOf(id);
 }
 
+const NAME_IDS_RE = /\b(skills|styles|systems|components|libraries|assets|templates|workers|agents|presets)\/([\w./-]+)/g;
+
 /** Replace every `kind/name` id inside a sentence with the bare name. */
 export function nameIds(text: string): string {
-  return text.replace(/\b(skills|styles|systems|components|libraries|assets|templates|workers|agents|presets)\/([\w./-]+)/g, (_m, _k: string, rest: string) => nameOf(rest));
+  if (!text.includes('/')) return text;
+  return text.replace(NAME_IDS_RE, (_m, _k: string, rest: string) => nameOf(rest));
 }
 
 const listAfter = (raw: string): string[] => {
@@ -529,12 +539,33 @@ export const FALLBACK = {
   next: 'Try again. If it keeps happening, open the technical details and share them.',
 } as const;
 
+// Bounded cache mapping normalized raw error text -> matched PATTERNS index (-1 for fallback).
+// Keeps exact dynamic `ctx.subject` / `ctx.run` semantics while skipping up to 35 regex passes on repeats.
+const MATCH_CACHE_MAX = 64;
+const matchCache = new Map<string, number>();
+
 /** Turn raw CLI / bridge text into a title, detail, next step and optional action. */
 export function humanizeCliError(raw: string, ctx: HumanCtx = {}): Human {
   const text = (raw ?? '').trim();
-  for (const row of PATTERNS) {
-    const m = row.test.exec(text);
-    if (!m) continue;
+  let idx = matchCache.get(text);
+  let m: RegExpExecArray | null = null;
+  if (idx !== undefined) {
+    if (idx >= 0) m = PATTERNS[idx].test.exec(text);
+  } else {
+    idx = -1;
+    for (let i = 0; i < PATTERNS.length; i++) {
+      const hit = PATTERNS[i].test.exec(text);
+      if (hit) {
+        idx = i;
+        m = hit;
+        break;
+      }
+    }
+    if (matchCache.size >= MATCH_CACHE_MAX) matchCache.delete(matchCache.keys().next().value as string);
+    matchCache.set(text, idx);
+  }
+  if (idx >= 0 && m) {
+    const row = PATTERNS[idx];
     const made = row.make(m, text, ctx);
     return {
       title: made.title,

@@ -5,6 +5,7 @@
 // once above the lines and spoken per line. The wide Expand view renders
 // `columns` instead: two labelled versions side by side, only the one-sided
 // lines tinted. Logic lives in ../diff.
+import '../styles/lazy/review.css';
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import { collapseDiff, diffStats, sideRows, sideStats, type DiffOp, type SideRow } from '../diff';
 

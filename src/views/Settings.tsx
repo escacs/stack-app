@@ -7,7 +7,9 @@
 // - Shortcuts: the rebindable keys, Reset defaults in the group header.
 // "Recheck" at the right of the tab row (Stack and Integrations only) re-runs auth, the stack check and
 // the CLI status.
-import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import '../styles/lazy/settings.css';
+import '../styles/lazy/shortcuts.css';
+import { For, Match, Show, Suspense, Switch, createMemo, createSignal, lazy, onCleanup, onMount, type JSX } from 'solid-js';
 import { pickFolder, stackCliStatus, t3OpenApp, t3RegisterProject, type CliStatus } from '../bridge';
 import {
   addStackCommand,
@@ -24,19 +26,8 @@ import {
   stack,
 } from '../store';
 import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
-import { mac } from '../commands';
-import {
-  DEFAULT_SHORTCUTS,
-  SHORTCUT_META,
-  eventToBinding,
-  formatShortcut,
-  recordingShortcut,
-  resetShortcuts,
-  saveShortcuts,
-  setRecordingShortcut,
-  shortcuts,
-  type ShortcutId,
-} from '../shortcuts';
+import { detectMac, DEFAULT_SHORTCUTS, SHORTCUT_META, eventToBinding, formatShortcut, recordingShortcut, resetShortcuts, saveShortcuts, setRecordingShortcut, shortcuts, type ShortcutId } from '../shortcuts';
+const mac = detectMac();
 import { setTheme, theme } from '../theme';
 import { Button, CliErr, Rich, Segmented } from '../ui';
 import { Popover, SectionHeader, Tabs } from '../layout';
@@ -45,11 +36,12 @@ import { href, resolveSettingsTab, SETTINGS_TABS, type SettingsTab } from '../ro
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
 import { cliStatusText } from '../humanize';
-import { isNightly } from '../updater';
+import { isNightly } from '../version';
 import { roleLabel } from '../repoAccess';
-import { RemoteHosts } from './RemoteHosts';
-import { Updates } from './Updates';
-import { RoleDetails } from './RepoManage';
+import { RoleDetails } from './RoleDetails';
+
+const RemoteHosts = lazy(() => import('./RemoteHosts').then((m) => ({ default: m.RemoteHosts })));
+const Updates = lazy(() => import('./Updates').then((m) => ({ default: m.Updates })));
 
 /** One setting: title and a one-line description on the left, the control on the right. */
 function Row(props: { title: JSX.Element; desc?: JSX.Element; children?: JSX.Element }) {
@@ -169,7 +161,7 @@ function GeneralTab() {
           desc={isNightly(appVersion()) ? 'Nightly build: it updates itself to the next stable release.' : 'Checks GitHub releases for a newer build.'}
         >
           <span class="setrow__updates">
-            <Updates version={appVersion()} />
+            <Suspense><Updates version={appVersion()} /></Suspense>
           </span>
         </Row>
       </Group>
@@ -412,7 +404,7 @@ function IntegrationsTab(props: { cliState: CliStatus | null; refreshCli: () => 
       <section class="setgroup" aria-label="Remote hosts">
         <SectionHeader label="Remote hosts" />
         <div class="setcard setcard--pad">
-          <RemoteHosts />
+          <Suspense><RemoteHosts /></Suspense>
         </div>
       </section>
     </>

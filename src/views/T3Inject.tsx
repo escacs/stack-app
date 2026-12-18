@@ -3,6 +3,8 @@
 // optionally importing the entry into the thread's workspace first (that, and
 // the new thread's title / base ref / branch, sit behind the Options
 // disclosure).
+import '../styles/stack-alabaster/well.css';
+import '../styles/lazy/t3.css';
 import { Show, createEffect, createMemo, createSignal } from 'solid-js';
 import {
   errText,

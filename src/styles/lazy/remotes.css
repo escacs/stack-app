@@ -1,0 +1,22 @@
+/* Remote hosts section (lazy-loaded with RemoteHosts.tsx). */
+.remote-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.remote-list { gap: 0; border-top: 1px solid var(--hairline); }
+.remote-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-1); border-bottom: 1px solid var(--hairline); }
+.remote-item__icon { flex: none; color: var(--on-surface-variant); }
+.remote-item__main { flex: 1 1 220px; min-width: 0; display: grid; gap: 1px; }
+.remote-item__name { font-size: var(--text-sm); font-weight: var(--font-weight-medium); color: var(--on-surface); overflow-wrap: anywhere; }
+.remote-item__meta { font-size: var(--text-xs); color: var(--on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-item__status { font-size: var(--text-xs); color: var(--on-surface-variant); overflow-wrap: anywhere; }
+.remote-item__status[data-tone="ok"] { color: var(--success); }
+.remote-item__status[data-tone="err"] { color: var(--error); }
+.remote-item__src { margin-left: var(--space-2); height: 16px; padding: 0 6px; font-size: 10.5px; vertical-align: 1px; }
+.remote-dot { flex: none; width: 6px; height: 6px; margin: 0 4px; border-radius: var(--radius-full); background: var(--outline-variant); }
+.remote-dot[data-on] { background: var(--success); }
+.remote-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--hairline); border-radius: var(--radius-card); background: var(--surface); }
+.remote-form__field { display: grid; gap: 4px; flex: 1 1 160px; min-width: 0; font-size: var(--text-xs); color: var(--on-surface-variant); }
+.remote-form__field--narrow { flex: 0 1 130px; }
+.remote-form__field--wide { flex: 2 1 240px; }
+.remote-form__field--port { flex: 0 0 72px; }
+.remote-form__field input, .remote-form__field select { height: var(--control-height-md); width: 100%; min-width: 0; padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--outline-variant); box-shadow: none; background: var(--surface); color: var(--on-surface); font-size: var(--font-size-sm); }
+.remote-form__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); flex: 1 0 100%; }
+.remote-form__actions .settings__status-err { margin-right: auto; }

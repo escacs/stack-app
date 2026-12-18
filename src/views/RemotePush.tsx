@@ -1,6 +1,7 @@
 // "Push to remote" beside Import in the Browse preview: pick a saved remote
 // project and copy the entry's files there over SSH (remote_push_entry).
 // Renders nothing until a remote project is saved in Settings.
+import '../styles/lazy/rpush.css';
 import { For, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
 import { errText, remotePushEntry } from '../bridge';
 import { config } from '../store';

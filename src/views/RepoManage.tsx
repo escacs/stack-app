@@ -12,6 +12,7 @@
 // - Changes (`#/repo/changes`): changed files grouped by entry + the PR
 //   composer on the left, the selected file's diff on the right.
 // Marketplaces are their own destination (`#/marketplaces`).
+import '../styles/lazy/repo.css';
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import {
   errText,
@@ -26,13 +27,13 @@ import {
   type RepoPublishResult,
 } from '../bridge';
 import { fromStackOut, showFileArgs, toShowDoc, toShowFile, type JsonEntry, type ShowFileJson, type ShowJson } from '../json';
-import { authInfo, authLoading, config, refreshAuth, stack } from '../store';
+import { authInfo, config, stack } from '../store';
 import { catalogEntries, catalogLoaded, ensureCatalog, reloadCatalog } from '../catalog';
 import { visibleTags } from '../tags';
 import { ENTRY_STATUSES, normalizeEntryStatus } from '../entryStatus';
 import { href } from '../router';
 import { Button, CliErr, Empty, OverflowMenu, Picker } from '../ui';
-import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, KeyValue, ListRow, MetaStrip, Pane, PaneHeader, Popover, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type MenuItem } from '../layout';
+import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, ListRow, MetaStrip, Pane, PaneHeader, Popover, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type MenuItem } from '../layout';
 import { pushToast } from '../toast';
 import { Icon, kindIcon } from '../icons';
 import { REFRESH_VIEW, useAction } from '../actions';
@@ -66,17 +67,15 @@ import {
   resetComposer,
 } from '../repoSync';
 import {
-  branchProtectionSummary,
   canManageRepo,
-  resolveCapabilities,
   resolveWorkflow,
   roleLabel,
-  workflowLabel,
   type RepoWorkflow,
 } from '../repoAccess';
 import { REPO_SECTIONS, filterRepoEntries, groupChangedFiles, repoSections } from '../repoGroups';
 import { readCollapsed, readViewMode, toggleKey, writeCollapsed, writeViewMode, type ViewMode } from '../remember';
 import { TagInput } from './TagInput';
+import { RoleDetails } from './RoleDetails';
 
 export type RepoTab = 'catalog' | 'changes';
 
@@ -405,39 +404,7 @@ export function RoleChip() {
   );
 }
 
-/** Account, role, default branch, workflow and the capability list (also used by Settings › Stack). */
-export function RoleDetails() {
-  const auth = () => authInfo();
-  const caps = createMemo(() => resolveCapabilities(auth()));
-  return (
-    <div class="roledetails">
-      <KeyValue
-        rows={[
-          { label: 'Account', value: auth()?.signedIn && auth()?.login ? <strong>@{auth()?.login}</strong> : <span class="dimtxt">Not signed in</span> },
-          { label: 'Role', value: roleLabel(auth()?.role) },
-          { label: 'Default branch', value: <span class="mono">{branchProtectionSummary(auth())}</span> },
-          { label: 'Workflow', value: workflowLabel(resolveWorkflow(auth())) },
-        ]}
-      />
-      <p class="roledetails__head">Capabilities</p>
-      <ul class="caplist">
-        <For each={caps()}>
-          {(c) => (
-            <li class="caplist__row" data-allowed={c.allowed ? '' : undefined}>
-              <Icon name={c.allowed ? 'check' : 'x'} size={13} />
-              <span>{c.label}</span>
-            </li>
-          )}
-        </For>
-      </ul>
-      <div class="roledetails__foot">
-        <Button size="sm" variant="ghost" disabled={authLoading()} onClick={() => void refreshAuth()}>
-          <Icon name="refresh" size={13} /> {authLoading() ? 'Checking…' : 'Recheck'}
-        </Button>
-      </div>
-    </div>
-  );
-}
+export { RoleDetails };
 
 /* -------------------------------------------------------------------------- */
 /* Catalog: kind sections                                                     */
@@ -1140,7 +1107,7 @@ function RepoChanges(props: { scenario: string; canContribute: boolean; workflow
     <div class="changes" data-clean={files().length === 0 ? '' : undefined}>
       <Show when={files().length > 0}>
         <div class="changes__files">
-          <div class="changes__list" role="listbox" aria-label="Changed files">
+          <div class="changes__list" tabindex="-1" role="listbox" aria-label="Changed files">
             <For each={groups()}>
               {(g) => (
                 <div class="group">

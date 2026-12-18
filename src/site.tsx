@@ -11,19 +11,6 @@ import type { EntryLibrary, JsonEntry } from './json';
 
 // ------------------------------------------------------------------ glyphs
 
-/** Per-kind sprite, filled = custom, hollow = imported. */
-export const SPRITE: Record<string, [string, string]> = {
-  skill: ['★', '☆'], /* taste-skill-ignore: ascii sprite, font-variant-emoji text */
-  style: ['●', '○'],
-  system: ['■', '□'],
-  component: ['◆', '◇'],
-  library: ['▶', '▷'],
-  asset: ['♥', '♡'], /* taste-skill-ignore: ascii sprite, font-variant-emoji text */
-  template: ['▲', '△'],
-  worker: ['☻', '☺'], /* taste-skill-ignore: ascii sprite, font-variant-emoji text */
-};
-
-
 /** Kind icon; imported (hollow in the web's glyph table) entries render quieter. */
 export function Sprite(props: { kind: string; origin?: string }) {
   return (
@@ -39,36 +26,6 @@ export function Face(props: { status: string }) {
     <span class={`face ${props.status ?? ''}`} title={props.status}>
       {props.status || 'unknown'}
     </span>
-  );
-}
-
-const STATUSES = ['stable', 'experimental', 'deprecated'];
-const ORIGINS = ['custom', 'imported'];
-
-/** Home legend: status and origin counts, one labelled count per line. */
-export function Legend(props: { entries: JsonEntry[] }) {
-  const status: Record<string, number> = {};
-  const origin: Record<string, number> = {};
-  for (const e of props.entries) {
-    status[e.status] = (status[e.status] ?? 0) + 1;
-    origin[e.origin] = (origin[e.origin] ?? 0) + 1;
-  }
-  const group = (title: string, keys: string[], counts: Record<string, number>, tone: boolean) => (
-    <div class="legend__group" role="group" aria-label={title}>
-      <span class="legend__title">{title}</span>
-      {keys.map((k) => (
-        <span class="legend__item">
-          <span class={tone ? `legend__key face ${k}` : 'legend__key'}>{k}</span>
-          <span class="legend__n">{counts[k] ?? 0}</span>
-        </span>
-      ))}
-    </div>
-  );
-  return (
-    <div class="legend">
-      {group('Status', STATUSES, status, true)}
-      {group('Origin', ORIGINS, origin, false)}
-    </div>
   );
 }
 
@@ -126,13 +83,19 @@ export function scoreEntries(entries: readonly JsonEntry[], query: string): Json
   const key = toks.join(' ');
   if (lastScore && lastScore.entries === entries && lastScore.key === key) return lastScore.out;
   const scored: [number, JsonEntry][] = [];
-  for (const e of entries) {
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
     const hay = haystackOf(e);
     let n = 0;
-    for (const t of toks) for (const [text, w] of hay) if (text.includes(t)) n += w;
+    for (let k = 0; k < toks.length; k++) {
+      const t = toks[k];
+      for (let j = 0; j < hay.length; j++) if (hay[j][0].includes(t)) n += hay[j][1];
+    }
     if (n > 0) scored.push([n, e]);
   }
-  const out = scored.sort((a, b) => b[0] - a[0] || a[1].id.localeCompare(b[1].id)).map(([, e]) => e);
+  scored.sort((a, b) => b[0] - a[0] || a[1].id.localeCompare(b[1].id));
+  const out = new Array<JsonEntry>(scored.length);
+  for (let i = 0; i < scored.length; i++) out[i] = scored[i][1];
   lastScore = { entries, key, out };
   return out;
 }
@@ -148,21 +111,26 @@ export function kindAgg(entries: JsonEntry[]): {
   files: number;
   bytes: number;
 } {
-  const stats = KINDS.map((kind) => {
-    const rows = entries.filter((e) => e.kind === kind);
-    return {
-      kind,
-      n: rows.length,
-      files: rows.reduce((a, e) => a + e.files, 0),
-      bytes: rows.reduce((a, e) => a + e.bytes, 0),
-    };
+  const byKind = new Map<string, KindStat>();
+  const stats: KindStat[] = KINDS.map((kind) => {
+    const s: KindStat = { kind, n: 0, files: 0, bytes: 0 };
+    byKind.set(kind, s);
+    return s;
   });
-  return {
-    stats,
-    total: entries.length,
-    files: stats.reduce((a, s) => a + s.files, 0),
-    bytes: stats.reduce((a, s) => a + s.bytes, 0),
-  };
+  let files = 0;
+  let bytes = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const s = byKind.get(e.kind);
+    if (s) {
+      s.n++;
+      s.files += e.files;
+      s.bytes += e.bytes;
+      files += e.files;
+      bytes += e.bytes;
+    }
+  }
+  return { stats, total: entries.length, files, bytes };
 }
 
 // ------------------------------------------------------------------ library groups
