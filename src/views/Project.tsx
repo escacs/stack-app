@@ -52,12 +52,13 @@ import {
 import { countUpdates, editedOf, hasMissing, kindOf, missingOf, pluralOf, type StatusRow } from '../parse';
 import { href } from '../router';
 import { authInfo, config, lock, lockError, refreshLock, refreshReport, report, switchProject } from '../store';
+import { isRemoteProject } from '../remotes';
 import { Alert, Button, CliErr, OpResult, OverflowMenu, type OverflowItem } from '../ui';
 import { CardGrid, Crumbs, DetailsPane, EmptyState, FolderGrid, GithubAvatar, GithubHandle, ListRow, MetaStrip, NoticeStrip, Pane, PaneHeader, Presence, SearchField, SectionHeader, Skeleton, StateWord, Tabs, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type FolderItem, type MenuItem } from '../layout';
 import { nameIds, nameOf } from '../humanize';
 import { LABEL } from '../vocab';
 import { Icon, kindIcon } from '../icons';
-import { refreshT3Workspace, t3Info, t3Loading } from '../t3';
+import { refreshT3Workspace, t3Detected, t3Info, t3Loading } from '../t3';
 import { lockedWorktrees, runSyncAllWorktrees, syncRes, syncing } from '../worktreeSync';
 import { REFRESH_VIEW, runGuarded, useAction } from '../actions';
 import { reloadCatalog } from '../catalog';
@@ -818,9 +819,10 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
   };
 
   const paneMenu = (): OverflowItem[] => {
-    const items: OverflowItem[] = [
-      { key: 'adopt', label: 'Adopt a folder…', title: 'Pick a folder in this project to adopt: the entry is inferred from the folder name', onPick: () => void pickFlow() },
-    ];
+    const items: OverflowItem[] = [];
+    if (!isRemoteProject(config()?.project)) {
+      items.push({ key: 'adopt', label: 'Adopt a folder…', title: 'Pick a folder in this project to adopt: the entry is inferred from the folder name', onPick: () => void pickFlow() });
+    }
     if (needsInit())
       items.push({
         key: 'init',
@@ -831,11 +833,11 @@ export default function Project(props: { scenario: string; segs?: string[] }) {
     items.push({
       key: 'refresh',
       label: 'Refresh',
-      title: 'Re-read the lock, the branches and the T3 threads',
+      title: t3Detected() && !isRemoteProject(config()?.project) ? 'Re-read imports, branches and T3 threads' : 'Re-read imports and branches',
       onPick: () => {
         void refreshLock();
         void refreshProjectBranches(config()?.project ?? null);
-        void refreshT3Workspace(config()?.project ?? null);
+        if (t3Detected() && !isRemoteProject(config()?.project)) void refreshT3Workspace(config()?.project ?? null);
       },
     });
     return items;

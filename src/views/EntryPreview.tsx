@@ -1,8 +1,7 @@
 // Browse right-hand inspector: entry header with one consolidated `Import ▾`
-// split menu (holding Import, Send to T3 thread, and Push to remote), underline
-// Overview / Files tabs, compact two-column KeyValue facts, and the memoized
-// entry doc or file viewer. Import plans always open in a dialog; the pinned
-// bottom T3 tray is replaced by the `Send to T3 thread…` modal.
+// split menu (holding extra actions like Send to T3 thread, Push to remote,
+// and Copy entry ID), underline Overview / Files tabs, compact two-column
+// KeyValue facts, and the memoized entry doc or file viewer.
 import '../styles/lazy/browse.css';
 import type { JSX } from 'solid-js';
 import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, on, onCleanup } from 'solid-js';
@@ -24,10 +23,11 @@ import { clearEntryCache, entryBodyCache, entryDocCache, previewCache, previewKe
 import { authInfo, config, lock } from '../store';
 import { fileCountLabel } from '../plan';
 import { visibleTags } from '../tags';
-import { remotesOf } from '../remotes';
-import { t3Info } from '../t3';
+import { remoteProjectId, remotesOf } from '../remotes';
+import { t3Detected } from '../t3';
 import { useAction } from '../actions';
-import { Modal } from '../dialog';
+import { placeFixed } from '../menuPlace';
+import { usePresence } from '../motion';
 import { pushToast } from '../toast';
 import { Alert, Button, CliErr, Empty, IconButton, LinkButton } from '../ui';
 import { LABEL } from '../vocab';
@@ -104,6 +104,8 @@ export function EntryPreview(props: {
   const [remoteModalOpen, setRemoteModalOpen] = createSignal(false);
   let menuWrap: HTMLDivElement | undefined;
   let menuBtn: HTMLButtonElement | undefined;
+  let menuEl: HTMLDivElement | undefined;
+  const menuPres = usePresence(menuOpen);
   let docGen = 0;
   let bodyGen = 0;
   let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,11 +120,31 @@ export function EntryPreview(props: {
     setMenuOpen(false);
     if (refocus) menuBtn?.focus();
   };
+  const openSplitMenu = (): void => {
+    if (menuOpen()) return closeMenu(true);
+    setMenuOpen(true);
+    queueMicrotask(() => {
+      const r = menuBtn?.getBoundingClientRect();
+      if (menuEl && r) placeFixed(menuEl, r, 4, 'end');
+      menuEl?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    });
+  };
+  const onMenuKey = (ev: KeyboardEvent): void => {
+    const list = [...(menuEl?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'ArrowDown') list[(i + 1) % list.length]?.focus();
+    else if (ev.key === 'ArrowUp') list[(i - 1 + list.length) % list.length]?.focus();
+    else if (ev.key === 'Home') list[0]?.focus();
+    else if (ev.key === 'End') list[list.length - 1]?.focus();
+    else return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
   createEffect(() => {
     if (!menuOpen()) return;
     const onPointerDown = (ev: PointerEvent) => {
       const t = ev.target as Node;
-      if (!menuWrap?.contains(t)) closeMenu(false);
+      if (!menuWrap?.contains(t) && !menuEl?.contains(t)) closeMenu(false);
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
@@ -155,7 +177,10 @@ export function EntryPreview(props: {
   const requires = createMemo((): string[] => (e()?.requires ?? []).filter((x) => props.index.byId.has(x)));
   const related = createMemo((): string[] => (e()?.related ?? []).filter((x) => props.index.byId.has(x)));
   const totalSize = createMemo(() => doc()?.files.reduce((a, f) => a + f.size, 0) ?? 0);
-  const remotes = createMemo(() => remotesOf(config()));
+  const remotes = createMemo(() => {
+    const activeId = remoteProjectId(config()?.project);
+    return remotesOf(config()).filter((r) => r.id !== activeId);
+  });
   const bodyPath = createMemo(() => props.file ?? e()?.doc.slice(id().length + 1) ?? null);
   const upstream = createMemo(() => {
     const s = doc()?.manifest['source'];
@@ -180,7 +205,7 @@ export function EntryPreview(props: {
     run: () => setT3ModalOpen(true),
     reason: () => {
       if (!doc()?.committed) return 'Entry is not in the stack';
-      return t3Info()?.t3Available ? null : 'T3 Code is not available';
+      return t3Detected() ? null : 'T3 Code is not available';
     },
   });
 
@@ -355,91 +380,68 @@ export function EntryPreview(props: {
                 aria-haspopup="menu"
                 aria-expanded={menuOpen()}
                 disabled={props.busy}
-                title="Import, send to T3 thread, or push to remote"
-                onClick={() => setMenuOpen((o) => !o)}
+                title="More actions"
+                onClick={openSplitMenu}
               >
                 <Icon name="chevronDown" size={12} />
               </button>
-              <Show when={menuOpen()}>
-                <div class="epv__menu" role="menu" aria-label="Entry actions">
-                  <Show
-                    when={available()}
-                    fallback={
-                      <Show when={locked()}>
-                        <a
-                          class="epv__menuitem"
-                          role="menuitem"
-                          href={projectHref()}
-                          onClick={() => closeMenu(false)}
-                        >
-                          <Icon name="check" size={13} />
-                          <span>{rowState(locked()!) === 'update' ? 'Update in project' : 'Open in project'}</span>
-                        </a>
-                      </Show>
-                    }
+              <Show when={menuPres.mounted()}>
+                <Portal>
+                  <div
+                    ref={menuEl}
+                    class="pillmenu"
+                    role="menu"
+                    aria-label="Entry actions"
+                    data-leaving={menuPres.leaving() ? '' : undefined}
+                    onKeyDown={onMenuKey}
                   >
+                    <Show when={t3Detected() && committed()}>
+                      <button
+                        type="button"
+                        class="pillmenu__item"
+                        role="menuitem"
+                        disabled={props.busy}
+                        onClick={() => {
+                          closeMenu(false);
+                          setT3ModalOpen(true);
+                        }}
+                      >
+                        <Icon name="arrowUpRight" size={14} />
+                        <span class="pillmenu__label">Send to T3 thread…</span>
+                      </button>
+                    </Show>
+                    <Show when={remotes().length > 0 && committed()}>
+                      <button
+                        type="button"
+                        class="pillmenu__item"
+                        role="menuitem"
+                        disabled={props.busy}
+                        onClick={() => {
+                          closeMenu(false);
+                          setRemoteModalOpen(true);
+                        }}
+                      >
+                        <Icon name="send" size={14} />
+                        <span class="pillmenu__label">Push to remote…</span>
+                      </button>
+                    </Show>
+                    <Show when={(t3Detected() || remotes().length > 0) && committed()}>
+                      <div class="pillmenu__sep" role="separator" />
+                    </Show>
                     <button
                       type="button"
-                      class="epv__menuitem"
+                      class="pillmenu__item"
                       role="menuitem"
-                      disabled={props.busy}
                       onClick={() => {
                         closeMenu(false);
-                        props.onPlan(e());
+                        void copyId();
                       }}
                     >
-                      <Icon name="download" size={13} />
-                      <span>Import into project…</span>
+                      <Icon name="copy" size={14} />
+                      <span class="pillmenu__label">Copy entry ID</span>
                     </button>
-                  </Show>
-                  <button
-                    type="button"
-                    class="epv__menuitem"
-                    role="menuitem"
-                    disabled={!committed() || props.busy}
-                    title={!committed() ? 'Commit this entry in the stack first' : 'Inject or import this entry into a T3 Code thread'}
-                    onClick={() => {
-                      closeMenu(false);
-                      setT3ModalOpen(true);
-                    }}
-                  >
-                    <Icon name="arrowUpRight" size={13} />
-                    <span>Send to T3 thread…</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="epv__menuitem"
-                    role="menuitem"
-                    disabled={!committed() || props.busy || remotes().length === 0}
-                    title={
-                      !committed()
-                        ? 'Commit this entry in the stack first'
-                        : remotes().length === 0
-                          ? 'Add a remote project in Settings to push entries'
-                          : 'Copy this entry’s files to a saved remote project over SSH'
-                    }
-                    onClick={() => {
-                      closeMenu(false);
-                      setRemoteModalOpen(true);
-                    }}
-                  >
-                    <Icon name="send" size={13} />
-                    <span>Push to remote…</span>
-                  </button>
-                  <div class="epv__menusep" role="separator" />
-                  <button
-                    type="button"
-                    class="epv__menuitem"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu(false);
-                      void copyId();
-                    }}
-                  >
-                    <Icon name="copy" size={13} />
-                    <span>Copy entry ID</span>
-                  </button>
-                </div>
+                  </div>
+                </Portal>
               </Show>
             </div>
             <IconButton label="Close details (Esc)" variant="ghost" class="epv__closebtn" onClick={() => props.onClose()}>
@@ -668,51 +670,29 @@ export function EntryPreview(props: {
       </div>
 
       {/* Send to T3 thread dialog (opened from the Import ▾ menu or command palette) */}
-      <Show when={t3ModalOpen() && e() && committed()}>
-        <Portal>
-          <Modal onClose={() => setT3ModalOpen(false)}>
-            <div class="sa-dialog__content epv__actdlg" role="dialog" aria-modal="true" aria-label="Send to T3 thread" tabindex="-1" data-modal-content>
-              <div class="epv__actdlg-head">
-                <h2 class="sa-dialog__title">Send {e().name ?? id()} to T3 thread</h2>
-                <IconButton label="Close" variant="ghost" onClick={() => setT3ModalOpen(false)}>
-                  <Icon name="x" size={14} />
-                </IconButton>
-              </div>
-              <div class="epv__actdlg-body">
-                <Suspense>
-                  <T3Inject
-                    entry={e()}
-                    id={id()}
-                    committed={committed()}
-                    docText={doc()?.docBody || null}
-                    onImported={() => props.onImported()}
-                  />
-                </Suspense>
-              </div>
-            </div>
-          </Modal>
-        </Portal>
+      <Show when={t3ModalOpen() && t3Detected() && e() && committed()}>
+        <Suspense>
+          <T3Inject
+            entry={e()}
+            id={id()}
+            committed={committed()}
+            docText={doc()?.docBody || null}
+            onImported={() => props.onImported()}
+            onClose={() => setT3ModalOpen(false)}
+          />
+        </Suspense>
       </Show>
 
       {/* Push to remote dialog (opened from the Import ▾ menu) */}
       <Show when={remoteModalOpen() && e() && committed()}>
-        <Portal>
-          <Modal onClose={() => setRemoteModalOpen(false)}>
-            <div class="sa-dialog__content epv__actdlg" role="dialog" aria-modal="true" aria-label="Push to remote" tabindex="-1" data-modal-content>
-              <div class="epv__actdlg-head">
-                <h2 class="sa-dialog__title">Push {e().name ?? id()} to remote</h2>
-                <IconButton label="Close" variant="ghost" onClick={() => setRemoteModalOpen(false)}>
-                  <Icon name="x" size={14} />
-                </IconButton>
-              </div>
-              <div class="epv__actdlg-body">
-                <Suspense>
-                  <RemotePush entryId={id()} disabled={props.busy} />
-                </Suspense>
-              </div>
-            </div>
-          </Modal>
-        </Portal>
+        <Suspense>
+          <RemotePush
+            entryId={id()}
+            entryName={e().name ?? id()}
+            disabled={props.busy}
+            onClose={() => setRemoteModalOpen(false)}
+          />
+        </Suspense>
       </Show>
     </section>
   );

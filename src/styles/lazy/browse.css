@@ -85,11 +85,6 @@
 .epv__split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .epv__split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-inline: 7px; border-left: 1px solid rgb(var(--on-primary-rgb) / 0.18); min-width: 0; }
 .epv__split-caret[data-muted] { border-left-color: var(--line); color: var(--ink-2); }
-.epv__menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 210px; padding: var(--space-1); border-radius: var(--radius-control); background: var(--raised); border: 1px solid var(--line); box-shadow: var(--elevation-3); display: flex; flex-direction: column; gap: 2px; }
-.epv__menuitem { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: 7px var(--space-3); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--on-surface); font: inherit; font-size: var(--font-size-sm); text-align: left; text-decoration: none; cursor: pointer; white-space: nowrap; }
-.epv__menuitem:hover:not(:disabled) { background: rgb(var(--on-surface-rgb) / var(--state-hover)); }
-.epv__menuitem:disabled { opacity: 0.45; cursor: not-allowed; }
-.epv__menusep { height: 1px; margin: 4px 0; background: var(--hairline); }
 .epv__closebtn { flex: none; }
 .epv__titleblock { padding: var(--space-2) 0 var(--space-2); }
 .epv__title { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-lg); font-weight: var(--font-weight-semibold); line-height: 1.3; min-width: 0; }
@@ -114,9 +109,6 @@
 .epv:focus-visible { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-card); }
 .epv__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--space-3) var(--space-1) var(--space-6) 0; }
 .epv__loading { padding-top: var(--space-2); }
-.epv__actdlg { width: min(560px, calc(100vw - var(--space-8))); max-height: min(85vh, 720px); overflow-y: auto; padding: var(--space-4) var(--space-5); }
-.epv__actdlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
-.epv__actdlg-head .sa-dialog__title { margin: 0; font-size: var(--font-size-md); }
 .browse__plandlg { width: min(720px, calc(100vw - var(--space-8))); max-height: min(85vh, 760px); overflow-y: auto; padding: 0; }
 .epv .doc-preview { max-height: none; }
 .browse[data-narrow][data-open] { grid-template-columns: minmax(0, 1fr); gap: 0; }

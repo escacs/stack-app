@@ -1,11 +1,8 @@
-// Direct T3 Code thread injection for Browse EntryDetail: send the current
-// entry's doc/prompt straight into an existing thread or start a new one,
-// optionally importing the entry into the thread's workspace first (that, and
-// the new thread's title / base ref / branch, sit behind the Options
-// disclosure).
-import '../styles/stack-alabaster/well.css';
+// Send to T3 thread dialog: send the current entry's doc/prompt into an
+// existing T3 Code thread or start a new one, optionally importing the entry
+// into the thread's workspace first.
 import '../styles/lazy/t3.css';
-import { Show, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import {
   errText,
   stackRun,
@@ -23,21 +20,18 @@ import {
   threadTargetDir,
   type InjectMode,
 } from '../t3';
-import { Alert, Button, CliErr, Picker, Well } from '../ui';
-import { Icon } from '../icons';
-import t3Logo from '../assets/t3-code.png';
+import { Button, CliErr } from '../ui';
 import { isRunning, runGuarded, useAction } from '../actions';
 import { pushToast } from '../toast';
 import { toastFailure } from '../mutations';
+import { Field, Sheet } from './Sheet';
 
 const NEW_THREAD = '__new__';
 
-/** Short secondary text for a thread: where it runs and its state. */
-const threadHint = (t: T3ThreadInfo): string =>
-  [t.branch ?? (t.worktreePath ? 'worktree' : 'main'), t.status].filter(Boolean).join(' · ');
-/** Full thread / worktree info for a tooltip. */
-const threadDetail = (t: T3ThreadInfo): string =>
-  [t.title, [threadHint(t), t.model].filter(Boolean).join(' · '), t.worktreePath ?? ''].filter(Boolean).join('\n');
+const threadOptionLabel = (t: T3ThreadInfo): string => {
+  const where = t.branch ?? (t.worktreePath ? 'worktree' : 'main');
+  return `${t.title} (${where} · ${t.status})`;
+};
 
 export function T3Inject(props: {
   entry: JsonEntry | null;
@@ -45,6 +39,7 @@ export function T3Inject(props: {
   committed: boolean;
   docText: string | null;
   onImported: () => void;
+  onClose: () => void;
 }) {
   const [target, setTarget] = createSignal<string>('');
   const [mode, setMode] = createSignal<InjectMode>('inline');
@@ -54,34 +49,27 @@ export function T3Inject(props: {
   const [newBranch, setNewBranch] = createSignal('');
   const [newProvider, setNewProvider] = createSignal('');
   const [newModel, setNewModel] = createSignal('');
-  const [opts, setOpts] = createSignal(false);
   const [sending, setSending] = createSignal(false);
   const [err, setErr] = createSignal<string | null>(null);
   const [done, setDone] = createSignal<{ res: T3ThreadActionResult; action: 'started' | 'sent' } | null>(null);
+  let targetRef: HTMLSelectElement | undefined;
 
   const info = () => t3Info();
   const threads = () => info()?.threads ?? [];
 
-  // Default target: first active/recent thread when available, else + new thread.
   createEffect(() => {
     const list = threads();
     const cur = target();
-    if (!cur) {
-      setTarget(list.length ? list[0].threadId : NEW_THREAD);
-    } else if (cur !== NEW_THREAD && !list.some((t) => t.threadId === cur)) {
+    if (!cur || (cur !== NEW_THREAD && !list.some((t) => t.threadId === cur))) {
       setTarget(list.length ? list[0].threadId : NEW_THREAD);
     }
   });
 
-  // Reset status when navigating between entries.
   createEffect(() => {
     props.id;
     setDone(null);
     setErr(null);
   });
-
-  // Where an import lands: the chosen thread's worktree branch, else the open project's.
-  const branchLabel = (): string => selectedThread()?.branch ?? info()?.worktrees.find((w) => w.isCurrent)?.branch ?? 'the project';
 
   const selectedThread = createMemo<T3ThreadInfo | null>(() => {
     const id = target();
@@ -89,9 +77,10 @@ export function T3Inject(props: {
     return threads().find((t) => t.threadId === id) ?? null;
   });
 
+  const branchLabel = (): string => selectedThread()?.branch ?? info()?.worktrees.find((w) => w.isCurrent)?.branch ?? 'the project';
+
   const canImportIntoTarget = createMemo(() => {
     if (!props.committed) return false;
-    // A brand-new git worktree ref doesn't exist on disk until t3 thread start creates it.
     if (target() === NEW_THREAD && newWorktree().trim()) return false;
     const e = props.entry;
     return !!e && !needsImportDest(e);
@@ -162,7 +151,6 @@ export function T3Inject(props: {
         : await t3SendThread(target(), message);
 
       setDone({ res, action: isNew ? 'started' : 'sent' });
-      // Sent into another tool: nothing here can take it back, so no Undo.
       pushToast({
         tone: 'success',
         title: `Sent ${e.id} to T3 Code`,
@@ -177,7 +165,6 @@ export function T3Inject(props: {
     }
   }
 
-  // Palette / shortcut: the same send the button runs.
   const send = (): Promise<boolean> => runGuarded('send-thread', inject);
   const sendBusy = (): boolean => sending() || isRunning('send-thread');
   useAction('send-thread', {
@@ -191,195 +178,149 @@ export function T3Inject(props: {
   });
 
   return (
-    <Show
-      when={info()?.t3Available}
-      fallback={
-        <Show when={info()?.t3Version != null ? info()?.t3Error : null}>
-          {(msg) => (
-            <Well variant="tray" class="t3tray t3inject t3inject--offline" aria-label="T3 Code status">
-              <div class="t3tray__row">
-                <div class="t3tray__info">
-                  <img class="t3tray__logo" src={t3Logo} alt="" width="24" height="24" aria-hidden="true" />
-                  <div class="t3tray__text">
-                    <div class="t3tray__title">T3 Code unavailable</div>
-                    <div class="t3tray__sub">
-                      <span class="t3tray__cap">{msg()}</span>
-                    </div>
-                  </div>
-                </div>
-                <Button size="sm" variant="ghost" onClick={() => void refreshT3Workspace(config()?.project ?? null)}>
-                  Retry
-                </Button>
-              </div>
-            </Well>
-          )}
-        </Show>
+    <Sheet
+      title={`Send ${props.entry?.name ?? props.id} to T3 thread`}
+      onClose={props.onClose}
+      initialFocus={() => targetRef}
+      footer={
+        <>
+          <span class="sheet__spacer" />
+          <Button onClick={props.onClose}>Close</Button>
+          <Button
+            variant="obsidian"
+            disabled={sendBusy() || !props.entry || !info()?.t3Available}
+            aria-busy={sendBusy()}
+            onClick={() => void send()}
+          >
+            {sendBusy() ? 'Sending…' : target() === NEW_THREAD ? 'Start thread' : 'Send'}
+          </Button>
+        </>
       }
     >
-      <Well variant="tray" class="t3tray t3inject t3tray--strip" aria-label="Send to a T3 Code thread">
-        {/* Compact single-line action strip: logo + thread selector + Send CTA + collapsible options toggle. */}
-        <div class="t3tray__row">
-          <div class="t3tray__lead">
-            <img class="t3tray__logo" src={t3Logo} alt="" width="18" height="18" aria-hidden="true" />
-            <Picker
-              variant="ghost"
-              label="T3 Code thread"
-              prefix="To"
+      <div class="fields">
+        <Field label="Thread" for="t3-target">
+          <span class="repo-select">
+            <select
+              id="t3-target"
+              ref={targetRef}
               value={target()}
               disabled={sending()}
-              title={selectedThread() ? threadDetail(selectedThread() as T3ThreadInfo) : 'Pick a thread, or start a new one'}
-              options={[
-                ...threads().map((t) => ({
-                  value: t.threadId,
-                  label: t.title,
-                  hint: threadHint(t),
-                  title: threadDetail(t),
-                })),
-                { value: NEW_THREAD, label: '+ New thread', hint: 'Start one in this project' },
-              ]}
-              onChange={setTarget}
-            />
-          </div>
-          <div class="t3tray__controls">
-            <button
-              type="button"
-              class="sa-button sa-button--ghost sa-button--sm t3tray__opts-btn"
-              aria-expanded={opts()}
-              aria-controls="t3-opts"
-              disabled={sending()}
-              title="Custom prompt, import-first, and new thread options"
-              onClick={() => setOpts((o) => !o)}
+              onChange={(ev) => setTarget(ev.currentTarget.value)}
             >
-              <span>Options</span>
-              <Icon name="chevronDown" size={12} class={`t3tray__chev${opts() ? ' t3tray__chev--open' : ''}`} />
-            </button>
-            <Button
-              size="sm"
-              variant="obsidian"
-              class="t3tray__send"
-              disabled={sendBusy() || !props.entry}
-              aria-busy={sendBusy()}
-              data-pending={sendBusy() ? '' : undefined}
-              title={target() === NEW_THREAD ? 'Start a new T3 Code thread with this entry' : `Send this entry to “${selectedThread()?.title ?? 'the thread'}”`}
-              onClick={() => void send()}
-            >
-              {sendBusy() ? 'Sending…' : target() === NEW_THREAD ? 'Start thread' : 'Send to T3 Code'}
-              <Icon name="arrowUpRight" size={12} />
-            </Button>
-          </div>
-        </div>
+              <For each={threads()}>{(t) => <option value={t.threadId}>{threadOptionLabel(t)}</option>}</For>
+              <option value={NEW_THREAD}>+ New thread</option>
+            </select>
+          </span>
+        </Field>
 
-        <Show when={mode() === 'workspace' && canImportIntoTarget()}>
-          <div class="t3tray__sub">
-            <span class="t3tray__cap">Imports into {branchLabel()}, then sends</span>
-          </div>
+        <Show when={canImportIntoTarget()}>
+          <Field label="Workspace">
+            <label class="t3sheet__toggle">
+              <span class="switch">
+                <input
+                  type="checkbox"
+                  checked={mode() === 'workspace'}
+                  disabled={sending()}
+                  onChange={(ev) => setMode(ev.currentTarget.checked ? 'workspace' : 'inline')}
+                />
+                <span class="switch__track" aria-hidden="true" />
+              </span>
+              <span>Import into {branchLabel()} first</span>
+            </label>
+          </Field>
         </Show>
 
-        <Show when={opts()}>
-          <div class="t3tray__rows t3new" id="t3-opts">
-            <Show
-              when={canImportIntoTarget()}
-              fallback={<Alert tone="info" class="t3tray__rows-note">Send injects this entry as a prompt; nothing is written into {branchLabel()}.</Alert>}
-            >
-              <label class="t3opt">
-                <span class="t3field__label">
-                  Import it into {branchLabel()} first{' '}
-                  <span class="t3field__opt">(optional)</span>
-                </span>
-                <span class="t3opt__hint">Import the entry into {branchLabel()} before notifying the thread.</span>
-                <Button
-                  size="sm"
-                  data-pressed={mode() === 'workspace' ? '' : undefined}
-                  aria-pressed={mode() === 'workspace'}
-                  disabled={sending()}
-                  title="Import the entry into the thread's workspace first, then notify the thread"
-                  onClick={() => setMode((m) => (m === 'workspace' ? 'inline' : 'workspace'))}
-                >
-                  Import first
-                </Button>
-              </label>
-            </Show>
-            <label class="t3field">
-              <span class="t3field__label">Task note <span class="t3field__opt">(optional)</span></span>
-              <input
-                type="text"
-                value={note()}
-                onInput={(ev) => setNote(ev.currentTarget.value)}
-                placeholder="Extra instructions to include in the prompt…"
-                autocomplete="off"
-              />
-            </label>
-            <Show when={target() === NEW_THREAD}>
-              <label class="t3field">
-                <span class="t3field__label">Thread title</span>
+        <Field label="Note" for="t3-note">
+          <input
+            id="t3-note"
+            type="text"
+            value={note()}
+            disabled={sending()}
+            onInput={(ev) => setNote(ev.currentTarget.value)}
+            placeholder="Optional instructions…"
+            autocomplete="off"
+          />
+        </Field>
+
+        <Show when={target() === NEW_THREAD}>
+          <Field label="Title" for="t3-title">
+            <input
+              id="t3-title"
+              type="text"
+              value={newTitle()}
+              disabled={sending()}
+              onInput={(ev) => setNewTitle(ev.currentTarget.value)}
+              placeholder={`${props.id} via stack`}
+              autocomplete="off"
+            />
+          </Field>
+          <details class="t3sheet__adv">
+            <summary>Advanced</summary>
+            <div class="fields">
+              <Field label="Provider" for="t3-provider">
                 <input
-                  type="text"
-                  value={newTitle()}
-                  onInput={(ev) => setNewTitle(ev.currentTarget.value)}
-                  placeholder={`${props.id} via stack`}
-                  autocomplete="off"
-                />
-              </label>
-              <label class="t3field">
-                <span class="t3field__label">Provider <span class="t3field__opt">(optional)</span></span>
-                <input
+                  id="t3-provider"
                   type="text"
                   value={newProvider()}
+                  disabled={sending()}
                   onInput={(ev) => setNewProvider(ev.currentTarget.value)}
-                  placeholder="Default provider (e.g. claude-code, codex)"
+                  placeholder="Default (e.g. claude-code, codex)"
                   autocomplete="off"
                   spellcheck={false}
                 />
-              </label>
-              <label class="t3field">
-                <span class="t3field__label">Model <span class="t3field__opt">(optional)</span></span>
+              </Field>
+              <Field label="Model" for="t3-model">
                 <input
+                  id="t3-model"
                   type="text"
                   value={newModel()}
+                  disabled={sending()}
                   onInput={(ev) => setNewModel(ev.currentTarget.value)}
                   placeholder="Default model"
                   autocomplete="off"
                   spellcheck={false}
                 />
-              </label>
-              <label class="t3field">
-                <span class="t3field__label">Base branch <span class="t3field__opt">(optional)</span></span>
+              </Field>
+              <Field label="Base branch" for="t3-worktree">
                 <input
+                  id="t3-worktree"
                   type="text"
                   value={newWorktree()}
+                  disabled={sending()}
                   onInput={(ev) => setNewWorktree(ev.currentTarget.value)}
                   placeholder="main"
                   autocomplete="off"
                   spellcheck={false}
                 />
-              </label>
+              </Field>
               <Show when={newWorktree().trim()}>
-                <label class="t3field">
-                  <span class="t3field__label">Branch name <span class="t3field__opt">(optional)</span></span>
+                <Field label="Branch name" for="t3-branch">
                   <input
+                    id="t3-branch"
                     type="text"
                     value={newBranch()}
+                    disabled={sending()}
                     onInput={(ev) => setNewBranch(ev.currentTarget.value)}
-                    placeholder="Defaults to the base ref's name"
+                    placeholder="Defaults to base branch"
                     autocomplete="off"
                     spellcheck={false}
                   />
-                </label>
+                </Field>
               </Show>
-            </Show>
-          </div>
+            </div>
+          </details>
         </Show>
 
         <Show when={err()}>{(m) => <CliErr text={m()} />}</Show>
         <Show when={done()}>
           {(d) => (
-            <p class="t3tray__status dimtxt" role="status">
+            <p class="t3sheet__status" role="status">
               {d().action === 'started' ? 'Started' : 'Sent'} → {d().res.title ?? d().res.threadId}
               <Show when={d().res.link}>
                 {(url) => (
                   <>
-                    {' '}
-                    <a class="linklike" href={url()} target="_blank" rel="noopener noreferrer">
+                    {' · '}
+                    <a class="textlink" href={url()} target="_blank" rel="noopener noreferrer">
                       Open in T3 Code
                     </a>
                   </>
@@ -388,7 +329,7 @@ export function T3Inject(props: {
             </p>
           )}
         </Show>
-      </Well>
-    </Show>
+      </div>
+    </Sheet>
   );
 }

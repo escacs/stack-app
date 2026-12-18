@@ -17,6 +17,7 @@ import {
   provisionStack,
   removeRecentProject,
   saveConfig,
+  setRemoteProjectResolver,
   stackCliStatus,
   stackRun,
   validateProject,
@@ -37,7 +38,8 @@ import {
 import { lacksMissing, toStatusRows, withMissing } from './json';
 import { href, parseHash } from './router';
 import { rowState, type LockStatus } from './parse';
-import { clearT3Workspace, refreshT3Workspace, t3Info } from './t3';
+import { clearT3Workspace, probeT3Status, refreshT3Workspace, t3Info } from './t3';
+import { findRemoteTarget, isRemoteProject, remoteModeOf, remotesOf } from './remotes';
 import { compactPath, reconcileRemembered } from './onboard';
 import { pushToast } from './toast';
 import { humanizeCliError, oneSentence, cliStatusText, provisionText } from './humanize';
@@ -137,7 +139,19 @@ export const attentionCount = createRoot(() =>
   createMemo((): number => lock().rows.filter((r) => rowState(r) !== 'imported').length),
 );
 
+let bootedConfig: AppConfig | null = null;
 export const project = (): string | null => config()?.project ?? null;
+/** Active remote target when the open project is a `remote:<id>`, else null. */
+export const activeRemote = () => findRemoteTarget(project(), remotesOf(config()));
+
+setRemoteProjectResolver(() => {
+  const c = config() ?? bootedConfig;
+  return {
+    remotes: remotesOf(c),
+    mode: remoteModeOf(c),
+    stackPath: stack()?.path ?? c?.stackPath ?? null,
+  };
+});
 export const workerName = (): string | null => config()?.worker ?? null;
 
 function emptyLock(): LockStatus {
@@ -215,6 +229,7 @@ export async function boot(): Promise<void> {
       // Plain-browser fixture has no event bridge; the badge just never fires.
     });
     const c = await getConfig();
+    bootedConfig = c;
     // Older configs predate scanRoots; normalize so views can rely on it.
     if (!Array.isArray(c.scanRoots)) c.scanRoots = [];
     setConfigNotice(c.notice ?? null);
@@ -268,7 +283,8 @@ export async function boot(): Promise<void> {
     });
     if (!s.valid) return;
     // The slow T3 read starts first; the cli line, auth, lock and deferred worker check run beside it.
-    if (c.project) void refreshT3Workspace(c.project);
+    if (c.project && !isRemoteProject(c.project)) void refreshT3Workspace(c.project);
+    else void probeT3Status();
     const workersP = deferWorkers
       ? refreshWorkers(c).then(() => {
           if (workersError()) return;
@@ -662,9 +678,9 @@ export async function chooseProject(path: string | null): Promise<void> {
     return;
   }
   const next = { ...(config() ?? c), project: path };
-  // The bridge returns the saved config with the path added to recents; the
-  // session's worker stays, and the opened project is remembered below.
-  const cfg = await addRecentProject(path).catch(() => next);
+  // Remote projects live in config.remotes, not recentProjects.
+  const remote = isRemoteProject(path);
+  const cfg = remote ? next : await addRecentProject(path).catch(() => next);
   homeProject = rep.path;
   void persist('config', { ...cfg, worker: next.worker, project: rep.path });
   batch(() => {
@@ -676,7 +692,8 @@ export async function chooseProject(path: string | null): Promise<void> {
   });
   // Opening a project lands on the project page, whatever route was showing.
   location.hash = href(parseHash(location.hash).scenario, 'project');
-  void refreshT3Workspace(rep.path);
+  if (remote) clearT3Workspace();
+  else void refreshT3Workspace(rep.path);
   await refreshLock();
 }
 

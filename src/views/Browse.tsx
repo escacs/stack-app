@@ -2277,7 +2277,6 @@ function BrowseFilterMenu(props: {
           aria-label="Filter and sort entries"
           onKeyDown={onMenuKey}
         >
-          <div class="browse__fmenu-head" role="presentation">Filter</div>
           <For each={CHIPS}>
             {(c) => (
               <button

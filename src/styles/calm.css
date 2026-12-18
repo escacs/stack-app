@@ -91,7 +91,19 @@ html[data-square], html[data-square] body { background: var(--ground); }
   position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--ink-2); box-shadow: 0 0 0 2px var(--ground);
 }
-.pillmenu { background: var(--raised); }
+.pillmenu { padding: var(--space-1); min-width: 13.5rem; border-radius: var(--radius-panel); background: var(--raised); box-shadow: var(--elevation-4); }
+.pillmenu__cur { padding: 6px var(--space-2); font-size: var(--text-meta); color: var(--ink-3); }
+.pillmenu__cur strong { color: var(--ink); font-weight: 600; }
+.pillmenu__item { min-height: 30px; padding: 0 var(--space-2); border-radius: var(--radius-control); font-size: var(--text-body); font-weight: 500; color: var(--ink); text-decoration: none; }
+.pillmenu__item:hover, .pillmenu__item:focus-visible { background: var(--active-hover); }
+.pillmenu__item > .sa-icon { color: var(--ink-3); }
+.pillmenu__meta { font-size: var(--text-meta); color: var(--ink-3); }
+.pillmenu__sep { height: 1px; margin: var(--space-1) var(--space-2); background: var(--line); }
+.sa-picker__list { padding: var(--space-1); border-radius: var(--radius-panel); background: var(--raised); box-shadow: var(--elevation-4); }
+.sa-picker__opt { min-height: 30px; padding: 0 var(--space-2); border-radius: var(--radius-control); font-size: var(--text-body); color: var(--ink); }
+.sa-picker__opt:hover, .sa-picker__opt[data-active] { background: var(--active-hover); }
+.sa-picker__opt[aria-selected="true"] { font-weight: 600; }
+.sa-picker__opt-hint, .sa-picker__opt-n { font-size: var(--text-meta); color: var(--ink-3); }
 /* Recent projects in the switcher: an Unlist × appears on hover. */
 .pillmenu__row { position: relative; display: flex; align-items: center; }
 .pillmenu__row > .pillmenu__item { flex: 1 1 auto; min-width: 0; padding-right: 32px; }
@@ -402,6 +414,8 @@ button.lrow__hit, a.lrow__hit { cursor: pointer; }
 /* ---- Home --------------------------------------------------------------- */
 .home { max-width: 720px; width: 100%; margin: 0 auto; padding: var(--space-8) var(--space-4) var(--space-12); display: flex; flex-direction: column; gap: var(--space-6); }
 .home__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 0 var(--space-2); }
+.home__actions { display: inline-flex; align-items: center; gap: var(--space-2); }
+.home__badges { display: inline-flex; align-items: center; gap: var(--space-2); }
 .home__title { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: var(--tracking-tight); color: var(--ink); }
 .home > .list, .home__group > .list { padding: 0; }
 .home .section { position: static; background: none; padding: 0 var(--space-2) var(--space-1); min-height: 28px; }

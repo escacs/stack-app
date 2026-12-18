@@ -6,6 +6,7 @@ import {
   errText,
   t3OpenApp,
   t3RegisterProject,
+  t3Status,
   t3Workspace,
   type StackOut,
   type T3ThreadInfo,
@@ -21,6 +22,22 @@ const MAX_INLINE_DOC_CHARS = 16000;
 export const [t3Info, setT3Info] = createSignal<T3WorkspaceReport | null>(null);
 export const [t3Loading, setT3Loading] = createSignal(false);
 export const [t3Error, setT3Error] = createSignal<string | null>(null);
+/** Whether T3 Code was detected on this machine (from `t3_status` or `t3_workspace`). */
+export const [t3Installed, setT3Installed] = createSignal(false);
+/** True only when T3 Code is detected on this machine. */
+export const t3Detected = (): boolean => Boolean(t3Info()?.t3Available || t3Installed());
+
+/** Check whether T3 Code is installed on this machine without requiring an open project. */
+export async function probeT3Status(): Promise<boolean> {
+  try {
+    const st = await t3Status();
+    setT3Installed(st.available);
+    return st.available;
+  } catch {
+    setT3Installed(false);
+    return false;
+  }
+}
 
 let workspaceSeq = 0;
 
@@ -44,6 +61,7 @@ export async function refreshT3Workspace(projectDir: string | null): Promise<voi
     const rep = await t3Workspace(projectDir);
     if (seq !== workspaceSeq) return;
     setT3Info(rep);
+    setT3Installed(rep.t3Available);
   } catch (err) {
     if (seq !== workspaceSeq) return;
     setT3Error(errText(err));
