@@ -138,7 +138,7 @@ export function ScopeSwitcher() {
               <>
                 <Icon name="server" size={12} class="scopepill__caret" />
                 <span class="scopepill__label">{remoteProjectName(r())}</span>
-                <Show when={r().host}>
+                <Show when={r().host && r().host !== remoteProjectName(r())}>
                   <span class="scopepill__sep" aria-hidden="true">·</span>
                   <span class="scopepill__wt">{r().host}</span>
                 </Show>
