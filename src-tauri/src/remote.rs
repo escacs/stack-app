@@ -1879,6 +1879,63 @@ pub(crate) fn build_remote_cli_script(project_path: &str, sub: &str, argv: &Buil
     )
 }
 
+/// Extract `(id, path)` pairs from `[[imports]]` tables in `stack.toml` without
+/// pulling in an external TOML crate.
+fn parse_stack_toml_import_rows(text: &str) -> Vec<(Option<String>, Option<String>)> {
+    let mut rows = Vec::new();
+    let mut in_imports = false;
+    let mut cur_id: Option<String> = None;
+    let mut cur_path: Option<String> = None;
+
+    let flush = |rows: &mut Vec<(Option<String>, Option<String>)>,
+                 id: &mut Option<String>,
+                 path: &mut Option<String>| {
+        if id.is_some() || path.is_some() {
+            rows.push((id.take(), path.take()));
+        }
+    };
+
+    let parse_str_val = |raw: &str| -> Option<String> {
+        let v = raw.trim();
+        let v = v.split(" #").next().unwrap_or(v).trim();
+        let v = v.trim_matches(|c| c == '"' || c == '\'');
+        if v.is_empty() {
+            None
+        } else {
+            Some(v.to_string())
+        }
+    };
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            if in_imports {
+                flush(&mut rows, &mut cur_id, &mut cur_path);
+            }
+            in_imports = line == "[[imports]]";
+            continue;
+        }
+        if !in_imports {
+            continue;
+        }
+        let Some((k, rest)) = line.split_once('=') else {
+            continue;
+        };
+        match k.trim() {
+            "id" => cur_id = parse_str_val(rest),
+            "path" | "to" => cur_path = parse_str_val(rest),
+            _ => {}
+        }
+    }
+    if in_imports {
+        flush(&mut rows, &mut cur_id, &mut cur_path);
+    }
+    rows
+}
+
 /// Parse tracked relative destination paths from `stack.toml` and/or `stack.lock.json`,
 /// strictly validated through [`validate_dest`].
 pub fn collect_shadow_paths(
@@ -1893,19 +1950,15 @@ pub fn collect_shadow_paths(
         }
     }
     if let Some(toml_text) = stack_toml {
-        if let Ok(val) = toml_text.parse::<toml::Value>() {
-            if let Some(arr) = val.get("imports").and_then(|v| v.as_array()) {
-                for row in arr {
-                    if let Some(p) = row.get("path").and_then(|v| v.as_str()) {
-                        if let Ok(clean) = validate_dest(p) {
-                            set.insert(clean);
-                        }
-                    } else if let Some(id) = row.get("id").and_then(|v| v.as_str()) {
-                        if let Ok((k, n)) = split_entry_id(id) {
-                            if let Ok(clean) = validate_dest(&default_dest(k, &n)) {
-                                set.insert(clean);
-                            }
-                        }
+        for (id, path) in parse_stack_toml_import_rows(toml_text) {
+            if let Some(p) = path {
+                if let Ok(clean) = validate_dest(&p) {
+                    set.insert(clean);
+                }
+            } else if let Some(id) = id {
+                if let Ok((k, n)) = split_entry_id(&id) {
+                    if let Ok(clean) = validate_dest(&default_dest(k, &n)) {
+                        set.insert(clean);
                     }
                 }
             }
