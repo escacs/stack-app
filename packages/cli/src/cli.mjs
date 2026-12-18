@@ -1,46 +1,5 @@
 import { getPackageVersion, readConfig, requireStackPath, resolveStackPath, updateConfig } from './config.mjs';
-import {
-  cleanTags,
-  getEntryPath,
-  listEntries,
-  listPresets,
-  parseFrontmatter,
-  searchEntries,
-  showEntry,
-  showPreset,
-  tryDelegateToStackCli,
-} from './catalog.mjs';
-import {
-  applyPreset,
-  importEntry,
-  initProject,
-  refreshGitignore,
-  removeEntry,
-  restoreProject,
-  statusProject,
-  syncProject,
-  updateProject,
-} from './project.mjs';
-import {
-  repoConnect,
-  repoCurate,
-  repoInfo,
-  repoInit,
-  repoPublish,
-  repoPull,
-  repoRemoveEntry,
-  repoUpdateEntry,
-} from './repo.mjs';
-import { authStatus } from './auth.mjs';
-import {
-  marketplaceAdd,
-  marketplaceInstall,
-  marketplaceList,
-  marketplaceRemove,
-  marketplaceSearch,
-} from './marketplace.mjs';
-import { t3Inject, t3Register, t3Status, t3SyncWorktrees } from './t3.mjs';
-import { installSkills, skillStatus, uninstallSkills } from './skill.mjs';
+import { cleanTags, parseFrontmatter } from './meta.mjs';
 import { createUi, sanitizeDeep, sanitizeText } from './ui.mjs';
 
 const VALUE_FLAGS = new Set([
@@ -68,6 +27,8 @@ const VALUE_FLAGS = new Set([
   'message',
   'body',
   'slug',
+  'init',
+  'connect',
 ]);
 
 const VALID_COLOR_MODES = new Set(['auto', 'always', 'never']);
@@ -128,6 +89,9 @@ function classifyExitCode(err) {
 }
 
 const COMMAND_HELP = {
+  setup: 'Usage: stack setup [--init [dir] | --connect <target> [--dir <path>]] [--defaults] [--skip-marketplaces] [--skip-skills] [--json]',
+  onboard: 'Usage: stack setup [--init [dir] | --connect <target> [--dir <path>]] [--defaults] [--skip-marketplaces] [--skip-skills] [--json]',
+  doctor: 'Usage: stack doctor [--stack <path>] [--project <dir>] [--strict] [--json]',
   list: 'Usage: stack list [--kind skill|component|style|worker|template|library] [--stack <path>] [--json]',
   search: 'Usage: stack search <query> [--kind <kind>] [--stack <path>] [--json]',
   show: 'Usage: stack show <id> [--stack <path>] [--json]',
@@ -146,12 +110,18 @@ const COMMAND_HELP = {
   skill: 'Usage: stack skill <install [--all] [--harness <name>] [--force] [--quiet] | status | uninstall [--harness <name>]> [--json]',
 };
 
-function formatRootHelp(ui) {
+function formatRootHelp(ui, { configured = true } = {}) {
   const version = getPackageVersion();
   const blocks = [
     ui.section('stack', `skills, components, styles & presets  v${version}`),
     '',
     `  ${ui.c.muted('Usage:')}  stack <command> [options]`,
+    '',
+    ui.section('Getting Started'),
+    ui.table([
+      [ui.c.cyan('setup'), 'Guided first-time setup (stack repo, marketplaces, skills)'],
+      [ui.c.cyan('doctor'), 'Check Node, Git, GitHub auth, stack repo & agent skills'],
+    ], null, { indent: '  ', gap: 3 }),
     '',
     ui.section('Catalog & Project'),
     ui.table([
@@ -215,7 +185,11 @@ function formatRootHelp(ui) {
       [ui.c.muted('--version, -v'), 'Show CLI version'],
     ], null, { indent: '  ', gap: 3 }),
     '',
-    ui.hint('Run stack <cmd> --help for command-specific options.'),
+    ui.hint(
+      configured
+        ? 'Run stack <cmd> --help for command-specific options.'
+        : 'New here? Run stack setup for guided first-time setup, or stack doctor to check your environment.',
+    ),
   ];
   return blocks.join('\n');
 }
@@ -601,6 +575,7 @@ export function formatHuman(rawResult, ui = createUi()) {
             ['Path', result.path],
             ['Remote', result.remote || ui.c.muted('(local)')],
           ]),
+          ui.hint('Run stack list to browse entries, or stack init inside a project.'),
         ].join('\n');
       }
       if (result.action === 'pull') {
@@ -844,6 +819,63 @@ export function formatHuman(rawResult, ui = createUi()) {
       }
       break;
     }
+
+    case 'doctor': {
+      const iconFor = (status) => {
+        if (status === 'ok') return ui.c.green(ui.glyph('ok'));
+        if (status === 'error') return ui.c.red(ui.glyph('err'));
+        if (status === 'warn') return ui.c.amber(ui.glyph('warn'));
+        return ui.c.muted(ui.glyph('bullet'));
+      };
+      const lines = [
+        ui.section('Stack Doctor', result.ok ? ui.c.green('ready') : ui.c.amber('setup needed')),
+        ...result.checks.map((c) => {
+          const base = `  ${iconFor(c.status)} ${ui.c.bold(c.label.padEnd(18))} ${c.detail}`;
+          return c.fix && c.status !== 'ok' && c.status !== 'info'
+            ? `${base}\n    ${ui.c.muted(`${ui.glyph('arrow')} ${c.fix}`)}`
+            : base;
+        }),
+      ];
+      if (result.nextSteps?.length) {
+        lines.push('', ui.hint(`Next: ${result.nextSteps[0]}`));
+      }
+      return lines.join('\n');
+    }
+
+    case 'setup': {
+      const st = result.stack || {};
+      const lines = [];
+      if (st.action === 'init') {
+        lines.push(`${ui.c.green(ui.glyph('ok'))} Created and connected local stack repository at ${ui.c.bold(st.path)}`);
+      } else if (st.action === 'connect') {
+        const verb = st.cloned ? 'Cloned and connected' : 'Connected';
+        lines.push(`${ui.c.green(ui.glyph('ok'))} ${verb} stack repository at ${ui.c.bold(st.path)}`);
+      } else if (st.path) {
+        lines.push(`${ui.c.green(ui.glyph('ok'))} Using stack repository at ${ui.c.bold(st.path)}`);
+      }
+      if (result.marketplaces?.added?.length) {
+        lines.push(`${ui.c.green(ui.glyph('ok'))} Added starter marketplaces: ${result.marketplaces.added.join(', ')}`);
+      }
+      if (result.skills?.installed?.length) {
+        lines.push(`${ui.c.green(ui.glyph('ok'))} Installed Stack skill for: ${result.skills.installed.join(', ')}`);
+      }
+      if (result.nextSteps?.length) {
+        lines.push(
+          '',
+          ui.section('Next Steps'),
+          ui.table(
+            result.nextSteps.map((s) =>
+              typeof s === 'string'
+                ? [s]
+                : [ui.c.cyan(s.cmd), s.desc],
+            ),
+            null,
+            { indent: '  ', gap: 3 },
+          ),
+        );
+      }
+      return lines.join('\n');
+    }
   }
 
   // Fallback: render structured key-value lines (never raw JSON)
@@ -854,6 +886,7 @@ export function formatHuman(rawResult, ui = createUi()) {
 }
 
 export async function main(argv, io = {}) {
+  const stdin = io.stdin || process.stdin;
   const stdout = io.stdout || process.stdout;
   const stderr = io.stderr || process.stderr;
   const env = io.env || process.env;
@@ -890,7 +923,8 @@ export async function main(argv, io = {}) {
   }
 
   if (!cmd || (flags.help && !cmd)) {
-    const helpText = formatRootHelp(ui);
+    const configured = Boolean(resolveStackPath({ env }));
+    const helpText = formatRootHelp(ui, { configured });
     if (asJson) {
       stdout.write(JSON.stringify({ version: getPackageVersion(), help: helpText }) + '\n');
     } else {
@@ -921,6 +955,7 @@ export async function main(argv, io = {}) {
     if (DELEGATABLE_COMMANDS.has(cmd) && !flags.native) {
       const resolved = resolveStackPath(stackOpts);
       if (resolved) {
+        const { tryDelegateToStackCli } = await import('./catalog.mjs');
         const delegated = tryDelegateToStackCli(resolved.path, argv, { cwd: projectDir, env });
         if (delegated.delegated) {
           if (delegated.stdout) stdout.write(delegated.stdout);
@@ -932,12 +967,43 @@ export async function main(argv, io = {}) {
 
     let result;
     switch (cmd) {
+      case 'setup':
+      case 'onboard': {
+        const { runSetup } = await import('./onboard.mjs');
+        result = await runSetup({
+          env,
+          stdin,
+          stdout,
+          ui,
+          json: asJson,
+          stackPath: stackOpts.stackPath,
+          init: flags.init,
+          connect: flags.connect,
+          dir: typeof flags.dir === 'string' ? flags.dir : undefined,
+          defaults: Boolean(flags.defaults),
+          skipMarketplaces: Boolean(flags['skip-marketplaces']),
+          skipSkills: Boolean(flags['skip-skills']),
+          ask: io.ask,
+        });
+        break;
+      }
+      case 'doctor': {
+        const { runDoctor } = await import('./onboard.mjs');
+        result = runDoctor({
+          env,
+          projectDir,
+          stackPath: stackOpts.stackPath,
+        });
+        break;
+      }
       case 'list': {
+        const { listEntries } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
         result = listEntries(stackPath, { kind: typeof flags.kind === 'string' ? flags.kind : null });
         break;
       }
       case 'search': {
+        const { searchEntries } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
         result = searchEntries(stackPath, positionals.slice(1).join(' '), {
           kind: typeof flags.kind === 'string' ? flags.kind : null,
@@ -945,12 +1011,14 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'show': {
+        const { showEntry } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack show <id>');
         result = showEntry(stackPath, positionals[1]);
         break;
       }
       case 'path': {
+        const { getEntryPath } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack path <id>');
         result = getEntryPath(stackPath, positionals[1]);
@@ -960,12 +1028,15 @@ export async function main(argv, io = {}) {
         const stackPath = requireStackPath(stackOpts);
         const sub = positionals[1] || 'list';
         if (sub === 'list') {
+          const { listPresets } = await import('./catalog.mjs');
           result = listPresets(stackPath);
         } else if (sub === 'show') {
           if (!positionals[2]) throw usageError('Usage: stack preset show <name>');
+          const { showPreset } = await import('./catalog.mjs');
           result = showPreset(stackPath, positionals[2]);
         } else if (sub === 'apply') {
           if (!positionals[2]) throw usageError('Usage: stack preset apply <name>');
+          const { applyPreset } = await import('./project.mjs');
           result = applyPreset(stackPath, projectDir, positionals[2], {
             dryRun: Boolean(flags['dry-run']),
             force: Boolean(flags.force),
@@ -977,12 +1048,14 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'init': {
+        const { initProject } = await import('./project.mjs');
         result = initProject(projectDir);
         break;
       }
       case 'import': {
         const stackPath = requireStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack import <id> [--to <dir>] [--dry-run] [--ref <ref>]');
+        const { importEntry } = await import('./project.mjs');
         result = importEntry(stackPath, projectDir, positionals[1], {
           to: typeof flags.to === 'string' ? flags.to : undefined,
           dryRun: Boolean(flags['dry-run']),
@@ -992,11 +1065,13 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'status': {
+        const { statusProject } = await import('./project.mjs');
         const resolved = resolveStackPath(stackOpts);
         result = statusProject(resolved ? resolved.path : null, projectDir);
         break;
       }
       case 'update': {
+        const { updateProject } = await import('./project.mjs');
         const stackPath = requireStackPath(stackOpts);
         result = updateProject(stackPath, projectDir, positionals[1] || null, {
           dryRun: Boolean(flags['dry-run']),
@@ -1009,12 +1084,14 @@ export async function main(argv, io = {}) {
       case 'remove': {
         const resolved = resolveStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack remove <id> [--force]');
+        const { removeEntry } = await import('./project.mjs');
         result = removeEntry(resolved ? resolved.path : null, projectDir, positionals[1], {
           force: Boolean(flags.force),
         });
         break;
       }
       case 'sync': {
+        const { syncProject } = await import('./project.mjs');
         const stackPath = requireStackPath(stackOpts);
         result = syncProject(stackPath, projectDir, {
           dryRun: Boolean(flags['dry-run']),
@@ -1024,6 +1101,7 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'restore': {
+        const { restoreProject } = await import('./project.mjs');
         const stackPath = requireStackPath(stackOpts);
         result = restoreProject(stackPath, projectDir, positionals[1] || null, {
           dryRun: Boolean(flags['dry-run']),
@@ -1032,12 +1110,14 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'gitignore': {
+        const { refreshGitignore } = await import('./project.mjs');
         result = refreshGitignore(projectDir);
         break;
       }
       case 'auth': {
         const sub = positionals[1] || 'status';
         if (sub === 'status') {
+          const { authStatus } = await import('./auth.mjs');
           result = authStatus(stackOpts);
         } else {
           throw usageError(COMMAND_HELP.auth);
@@ -1046,20 +1126,21 @@ export async function main(argv, io = {}) {
       }
       case 'repo': {
         const sub = positionals[1];
+        const repo = await import('./repo.mjs');
         if (sub === 'init') {
-          result = repoInit(positionals[2], { env, connect: flags['no-connect'] ? false : undefined });
+          result = repo.repoInit(positionals[2], { env, connect: flags['no-connect'] ? false : undefined });
         } else if (sub === 'connect') {
-          result = repoConnect(positionals[2], {
+          result = repo.repoConnect(positionals[2], {
             env,
             dir: typeof flags.dir === 'string' ? flags.dir : undefined,
           });
         } else if (sub === 'pull') {
-          result = repoPull(stackOpts);
+          result = repo.repoPull(stackOpts);
         } else if (sub === 'info') {
-          result = repoInfo(stackOpts);
+          result = repo.repoInfo(stackOpts);
         } else if (sub === 'curate') {
           const stackPath = requireStackPath(stackOpts);
-          result = await repoCurate(stackPath, positionals[2], {
+          result = await repo.repoCurate(stackPath, positionals[2], {
             env,
             kind: typeof flags.kind === 'string' ? flags.kind : undefined,
             name: typeof flags.name === 'string' ? flags.name : undefined,
@@ -1069,7 +1150,7 @@ export async function main(argv, io = {}) {
           });
         } else if (sub === 'update-entry') {
           const stackPath = requireStackPath(stackOpts);
-          result = repoUpdateEntry(stackPath, positionals[2], {
+          result = repo.repoUpdateEntry(stackPath, positionals[2], {
             env,
             summary: typeof flags.summary === 'string' ? flags.summary : undefined,
             tags: typeof flags.tags === 'string' ? flags.tags : undefined,
@@ -1077,10 +1158,10 @@ export async function main(argv, io = {}) {
           });
         } else if (sub === 'remove-entry') {
           const stackPath = requireStackPath(stackOpts);
-          result = repoRemoveEntry(stackPath, positionals[2], { env });
+          result = repo.repoRemoveEntry(stackPath, positionals[2], { env });
         } else if (sub === 'publish') {
           const stackPath = requireStackPath(stackOpts);
-          result = repoPublish(stackPath, {
+          result = repo.repoPublish(stackPath, {
             env,
             message: typeof flags.message === 'string' ? flags.message : undefined,
             body: typeof flags.body === 'string' ? flags.body : undefined,
@@ -1096,22 +1177,23 @@ export async function main(argv, io = {}) {
       }
       case 'marketplace': {
         const sub = positionals[1];
+        const mp = await import('./marketplace.mjs');
         if (sub === 'list') {
-          result = marketplaceList({ env });
+          result = mp.marketplaceList({ env });
         } else if (sub === 'add') {
-          result = marketplaceAdd(positionals[2], positionals[3], {
+          result = mp.marketplaceAdd(positionals[2], positionals[3], {
             env,
             type: typeof flags.type === 'string' ? flags.type : undefined,
           });
         } else if (sub === 'remove') {
-          result = marketplaceRemove(positionals[2], { env });
+          result = mp.marketplaceRemove(positionals[2], { env });
         } else if (sub === 'search') {
-          result = await marketplaceSearch(positionals.slice(2).join(' '), {
+          result = await mp.marketplaceSearch(positionals.slice(2).join(' '), {
             env,
             marketplace: typeof flags.marketplace === 'string' ? flags.marketplace : undefined,
           });
         } else if (sub === 'install') {
-          result = await marketplaceInstall(positionals[2], {
+          result = await mp.marketplaceInstall(positionals[2], {
             env,
             projectDir,
             to: typeof flags.to === 'string' ? flags.to : undefined,
@@ -1125,16 +1207,17 @@ export async function main(argv, io = {}) {
       }
       case 't3': {
         const sub = positionals[1];
+        const t3 = await import('./t3.mjs');
         if (sub === 'status') {
-          result = t3Status({ projectDir });
+          result = t3.t3Status({ projectDir });
         } else if (sub === 'register') {
-          result = t3Register({
+          result = t3.t3Register({
             projectDir,
             title: typeof flags.title === 'string' ? flags.title : undefined,
           });
         } else if (sub === 'inject') {
           const stackPath = requireStackPath(stackOpts);
-          result = t3Inject(stackPath, positionals[2], {
+          result = t3.t3Inject(stackPath, positionals[2], {
             projectDir,
             thread: typeof flags.thread === 'string' ? flags.thread : undefined,
             newThread: Boolean(flags.new),
@@ -1151,7 +1234,7 @@ export async function main(argv, io = {}) {
           });
         } else if (sub === 'sync-worktrees') {
           const stackPath = requireStackPath(stackOpts);
-          result = t3SyncWorktrees(stackPath, {
+          result = t3.t3SyncWorktrees(stackPath, {
             projectDir,
             dryRun: Boolean(flags['dry-run']),
             restore: Boolean(flags.restore),
@@ -1163,17 +1246,18 @@ export async function main(argv, io = {}) {
       }
       case 'skill': {
         const sub = positionals[1] || 'status';
+        const sk = await import('./skill.mjs');
         if (sub === 'install') {
-          result = installSkills({
+          result = sk.installSkills({
             env,
             all: Boolean(flags.all),
             harness: typeof flags.harness === 'string' ? flags.harness : undefined,
             force: Boolean(flags.force),
           });
         } else if (sub === 'status') {
-          result = skillStatus({ env });
+          result = sk.skillStatus({ env });
         } else if (sub === 'uninstall') {
-          result = uninstallSkills({
+          result = sk.uninstallSkills({
             env,
             harness: typeof flags.harness === 'string' ? flags.harness : undefined,
           });
@@ -1191,8 +1275,11 @@ export async function main(argv, io = {}) {
     } else if (!(flags.quiet && cmd === 'skill' && !result.errors?.length)) {
       stdout.write(formatHuman(result, ui) + '\n');
     }
-    if (!asJson && cmd !== 'skill') {
-      maybeShowSkillHint({ env, stderr, ui });
+    if (!asJson && cmd !== 'skill' && cmd !== 'setup' && cmd !== 'doctor') {
+      await maybeShowSkillHint({ env, stderr, ui });
+    }
+    if (cmd === 'doctor' && flags.strict && !result.ok) {
+      return 1;
     }
     return 0;
   } catch (err) {
@@ -1212,10 +1299,11 @@ export async function main(argv, io = {}) {
  * (pnpm, bun, `--ignore-scripts`): agent harnesses are present but no stack
  * SKILL.md is installed. Persisted as `skillHintShown: true` in config.json.
  */
-export function maybeShowSkillHint({ env = process.env, stderr = process.stderr, ui } = {}) {
+export async function maybeShowSkillHint({ env = process.env, stderr = process.stderr, ui } = {}) {
   try {
     if (env.STACK_NO_AUTO_SKILL === '1' || env.CI === 'true' || env.CI === '1') return false;
     if (readConfig(env).skillHintShown === true) return false;
+    const { skillStatus } = await import('./skill.mjs');
     const st = skillStatus({ env });
     if (!(st.detectedCount > 0 && st.installedCount === 0)) return false;
     updateConfig((c) => ({ ...c, skillHintShown: true }), env);

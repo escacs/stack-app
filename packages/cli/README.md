@@ -29,6 +29,13 @@ If another `stack` binary is already on your `PATH`, use `stack-cli` — every c
 ## Quick start
 
 ```bash
+# Guided first-time setup (stack repo, starter marketplaces, agent skills)
+stack setup
+
+# Or check your environment anytime
+stack doctor
+
+# Or run each step manually:
 # 1. Create a new stack repository or connect an existing one
 stack repo init ~/my-stack
 # or

@@ -3,62 +3,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { runGit } from './config.mjs';
 import { parseToml } from './toml.mjs';
+import { KIND_TO_DIR, DIR_TO_KIND, cleanTags, parseFrontmatter } from './meta.mjs';
 
-export const KIND_TO_DIR = {
-  skill: 'skills',
-  component: 'components',
-  style: 'styles',
-  worker: 'workers',
-  template: 'templates',
-  library: 'libraries',
-};
-
-export const DIR_TO_KIND = Object.fromEntries(
-  Object.entries(KIND_TO_DIR).map(([k, v]) => [v, k]),
-);
+export { KIND_TO_DIR, DIR_TO_KIND, cleanTags, parseFrontmatter };
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
-const NOISE_TAGS = new Set(['fixture', 'test', 'wip', 'internal']);
-
-/**
- * Filters out redundant tags (matching entry name, slug, kind, kind-plural)
- * and reserved noise tags (`fixture`, `test`, `wip`, `internal`).
- */
-export function cleanTags(tags, { name, id, kind } = {}) {
-  if (!Array.isArray(tags)) return [];
-  const excluded = new Set(NOISE_TAGS);
-  const addExcluded = (val) => {
-    if (!val) return;
-    const s = String(val).trim().toLowerCase();
-    if (s) excluded.add(s);
-  };
-
-  addExcluded(name);
-  addExcluded(id);
-  if (id && String(id).includes('/')) {
-    const parts = String(id).split('/');
-    addExcluded(parts[0]);
-    addExcluded(parts.slice(1).join('/'));
-  }
-  if (kind) {
-    const k = String(kind).trim().toLowerCase();
-    addExcluded(k);
-    if (KIND_TO_DIR[k]) addExcluded(KIND_TO_DIR[k]);
-    addExcluded(`${k}s`);
-  }
-
-  const seen = new Set();
-  const out = [];
-  for (const raw of tags) {
-    const t = String(raw ?? '').trim();
-    if (!t) continue;
-    const lower = t.toLowerCase();
-    if (excluded.has(lower) || seen.has(lower)) continue;
-    seen.add(lower);
-    out.push(t);
-  }
-  return out;
-}
 
 /**
  * Returns the path to `<stack>/tools/stack/cli.mjs` if it exists.
@@ -116,79 +65,32 @@ export function tryDelegateToStackCli(stackPath, argv, opts = {}) {
   }
 }
 
-/**
- * Minimal YAML frontmatter parser for SKILL.md / README.md files.
- */
-export function parseFrontmatter(text) {
-  const str = String(text || '');
-  const match = str.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) return { data: {}, body: str };
-
-  const yamlText = match[1];
-  const body = match[2];
-  const data = {};
-  const lines = yamlText.split(/\r?\n/);
-
-  let currentArrayKey = null;
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    if (currentArrayKey && /^\s*-\s+/.test(rawLine)) {
-      const val = rawLine.replace(/^\s*-\s+/, '').trim().replace(/^["']|["']$/g, '');
-      data[currentArrayKey].push(val);
-      continue;
-    }
-
-    const kv = rawLine.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
-    if (!kv) {
-      currentArrayKey = null;
-      continue;
-    }
-    const key = kv[1];
-    let val = kv[2].trim();
-    if (!val) {
-      data[key] = [];
-      currentArrayKey = key;
-      continue;
-    }
-    currentArrayKey = null;
-
-    if (val.startsWith('[') && val.endsWith(']')) {
-      data[key] = val
-        .slice(1, -1)
-        .split(',')
-        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-        .filter(Boolean);
-    } else if (val === 'true') {
-      data[key] = true;
-    } else if (val === 'false') {
-      data[key] = false;
-    } else {
-      data[key] = val.replace(/^["']|["']$/g, '');
-    }
-  }
-
-  return { data, body };
-}
-
 export function walkFiles(dir, baseDir = dir) {
   const results = [];
-  if (!fs.existsSync(dir)) return results;
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.DS_Store') {
-      continue;
+  const isWinSep = path.sep !== '/';
+  function walk(cur) {
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
     }
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...walkFiles(full, baseDir));
-    } else if (entry.isFile()) {
-      const stat = fs.statSync(full);
-      const rel = path.relative(baseDir, full).split(path.sep).join('/');
-      results.push({ path: rel, fullPath: full, size: stat.size });
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const name = entry.name;
+      if (name === '.git' || name === 'node_modules' || name === '.DS_Store') continue;
+      const full = path.join(cur, name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        const stat = fs.statSync(full);
+        let rel = path.relative(baseDir, full);
+        if (isWinSep) rel = rel.split(path.sep).join('/');
+        results.push({ path: rel, fullPath: full, size: stat.size });
+      }
     }
   }
+  walk(dir);
   results.sort((a, b) => a.path.localeCompare(b.path));
   return results;
 }

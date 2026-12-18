@@ -26,7 +26,7 @@ function Finish($cliCmd) {
   }
   $ver = try { (& $cliCmd --version 2>$null) } catch { $Pkg }
   Say "installed $ver"
-  Say 'run `stack-cli --help` to get started.'
+  Say 'run `stack-cli setup` to get started (or `stack-cli --help`).'
 }
 
 function Invoke-NpmFallback($reason, $ver) {

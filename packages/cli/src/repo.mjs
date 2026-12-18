@@ -40,9 +40,18 @@ function isGitCheckoutRoot(dir) {
   }
 }
 
-function hasBinary(bin) {
+function hasBinary(bin, env = process.env) {
   try {
-    execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 3000 });
+    execFileSync(bin, ['--version'], { stdio: 'ignore', timeout: 3000, env });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isGhAuthenticated(env = process.env) {
+  try {
+    execFileSync('gh', ['auth', 'status'], { stdio: 'ignore', timeout: 5000, env });
     return true;
   } catch {
     return false;
@@ -292,20 +301,7 @@ export function repoConnect(target, opts = {}) {
     }
   } else {
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
-    try {
-      if (isOwnerRepo && hasBinary('gh')) {
-        execFileSync('gh', ['repo', 'clone', target, destDir], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 60000,
-        });
-      } else {
-        execFileSync('git', ['clone', '--', cloneUrl, destDir], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 60000,
-        });
-      }
-    } catch (err) {
-      // Remove whatever a failed/partial clone left behind.
+    const cleanupDest = () => {
       try {
         if (destEmpty) {
           for (const name of fs.readdirSync(destDir)) {
@@ -317,8 +313,33 @@ export function repoConnect(target, opts = {}) {
       } catch {
         // best effort
       }
-      const detail = (err.stderr || err.message || '').toString().trim();
-      throw new Error(`Failed to clone ${cloneUrl}: ${detail}`);
+    };
+    let ghDone = false;
+    if (isOwnerRepo && hasBinary('gh', env) && isGhAuthenticated(env)) {
+      try {
+        execFileSync('gh', ['repo', 'clone', target, destDir], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 60000,
+          env,
+        });
+        ghDone = true;
+      } catch {
+        // Clean up any partial checkout and fall back to plain git clone.
+        cleanupDest();
+      }
+    }
+    if (!ghDone) {
+      try {
+        execFileSync('git', ['clone', '--', cloneUrl, destDir], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 60000,
+          env: { ...env, GIT_TERMINAL_PROMPT: '0' },
+        });
+      } catch (err) {
+        cleanupDest();
+        const detail = (err.stderr || err.message || '').toString().trim();
+        throw new Error(`Failed to clone ${cloneUrl}: ${detail}`);
+      }
     }
     cloned = true;
   }
