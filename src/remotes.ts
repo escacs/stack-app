@@ -2,7 +2,7 @@
 // helpers for labels, the add form and push feedback. The Rust side
 // (src-tauri/src/remote.rs) re-validates everything; these checks only keep
 // the form honest before a round trip.
-import type { AppConfig, DiscoveredHost, RemotePushResult, RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
+import type { AppConfig, DiscoveredHost, RemotePushResult, RemoteTarget, RemoteTestReport, T3EnvironmentsReport, T3LinkedEnv } from './bridge';
 
 export type RemoteKind = RemoteTarget['kind'];
 export type RemoteMode = 'cli' | 'shadow';
@@ -333,4 +333,16 @@ export function sshFixHint(
     summary: 'Check the host address, network/Tailscale connection, and SSH service.',
     command: `ssh${pFlag} ${h}`,
   };
+}
+
+/** Quiet one-line diagnostic when T3 Code is present locally but no linked T3 Connect environments were returned. */
+export function t3ConnectNote(report: T3EnvironmentsReport | null, showT3: boolean): string | null {
+  if (!report || report.environments.length > 0) return null;
+  if (report.desktopCatalogDetected) {
+    return "T3 Code Desktop remotes are stored in an encrypted local catalog and aren't exported by t3 environment list. Run t3 up --connect and t3 environment link to list them here, or connect over SSH above.";
+  }
+  if (!showT3) return null;
+  if (report.error) return `T3 Connect: ${report.error}`;
+  if (report.t3Available) return 'No T3 Connect environments linked yet (run t3 environment link).';
+  return null;
 }

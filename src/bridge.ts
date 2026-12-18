@@ -409,6 +409,8 @@ export type T3EnvironmentsReport = {
   error: string | null;
   /** ~/.ssh/config aliases, then online Tailscale peers no alias already reaches. */
   discoveredHosts: DiscoveredHost[];
+  /** True when T3 Code Desktop's encrypted local connection-catalog.json exists. */
+  desktopCatalogDetected?: boolean;
 };
 
 export type RemoteTestReport = {

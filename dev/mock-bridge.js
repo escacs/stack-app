@@ -303,6 +303,7 @@
         { name: "prod-vps", host: "prod-vps", source: "ssh-config", hostName: "prod-vps.example.net" },
         { name: "gpu-box", host: "gpu-box.tail0.ts.net", source: "tailscale", os: "linux", online: true },
       ],
+      desktopCatalogDetected: false,
     }),
     remote_list_ssh_hosts: async () => ["devbox", "prod-vps"],
     remote_test: async ({ target }) => {

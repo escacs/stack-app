@@ -38,6 +38,7 @@ import {
   remoteProjectKey,
   remotesOf,
   sshFixHint,
+  t3ConnectNote,
   testOk,
   testSummary,
   type RemoteDraft,
@@ -87,7 +88,14 @@ export function RemoteHosts() {
 
   const remotes = createMemo(() => remotesOf(config()));
   const mode = createMemo<RemoteMode>(() => remoteModeOf(config()));
-  const showT3 = createMemo(() => t3Detected() || Boolean(envs()?.t3Available) || remotes().some((r) => r.kind === 't3-connect'));
+  const showT3 = createMemo(
+    () =>
+      t3Detected() ||
+      Boolean(envs()?.t3Available) ||
+      Boolean(envs()?.desktopCatalogDetected) ||
+      remotes().some((r) => r.kind === 't3-connect'),
+  );
+  const t3Note = createMemo(() => t3ConnectNote(envs(), showT3()));
 
   const machineKey = (host: string, port?: number): string =>
     `${host.trim().toLowerCase()}:${port && port !== 22 ? port : 22}`;
@@ -609,6 +617,9 @@ export function RemoteHosts() {
               }}
             </For>
           </ul>
+        </Show>
+        <Show when={t3Note()}>
+          {(note) => <p class="dimtxt" role="status">{note()}</p>}
         </Show>
       </div>
 

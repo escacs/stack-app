@@ -1797,7 +1797,13 @@
     t3_open_app: async () => null,
     remote_list_t3_environments: async () => {
       await sleep(250);
-      return { t3Available: true, environments: structuredClone(MOCK_T3_ENVS), error: null, discoveredHosts: structuredClone(MOCK_DISCOVERED_HOSTS) };
+      return {
+        t3Available: true,
+        environments: structuredClone(MOCK_T3_ENVS),
+        error: null,
+        discoveredHosts: structuredClone(MOCK_DISCOVERED_HOSTS),
+        desktopCatalogDetected: false,
+      };
     },
     remote_list_ssh_hosts: async () => [...MOCK_SSH_HOSTS],
     remote_test: async ({ target }) => {

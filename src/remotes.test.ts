@@ -23,6 +23,7 @@ import {
   remoteProjectName,
   remotesOf,
   sshFixHint,
+  t3ConnectNote,
   testSummary,
 } from './remotes';
 import type { RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
@@ -183,5 +184,15 @@ describe('remote scan dialog helpers', () => {
     expect(sshFixHint('dev@10.0.0.5', 2222, 'auth').command).toBe('ssh-copy-id -p 2222 dev@10.0.0.5');
     expect(sshFixHint('dev@prod-vps', undefined, 'hostkey').command).toBe('ssh-keygen -R prod-vps');
     expect(sshFixHint('devbox', undefined, 'unreachable').command).toBe('ssh devbox');
+  });
+
+  it('explains T3 Desktop encrypted catalog vs missing linked T3 Connect server environments', () => {
+    const empty = { t3Available: false, environments: [], error: null, discoveredHosts: [] };
+    expect(t3ConnectNote(null, false)).toBeNull();
+    expect(t3ConnectNote(empty, false)).toBeNull();
+    expect(t3ConnectNote({ ...empty, desktopCatalogDetected: true }, false)).toMatch(/encrypted local catalog/);
+    expect(t3ConnectNote({ ...empty, t3Available: true }, true)).toMatch(/t3 environment link/);
+    expect(t3ConnectNote({ ...empty, error: 'server not running' }, true)).toBe('T3 Connect: server not running');
+    expect(t3ConnectNote({ ...empty, t3Available: true, desktopCatalogDetected: true, environments: [env] }, true)).toBeNull();
   });
 });

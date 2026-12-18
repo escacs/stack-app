@@ -795,33 +795,161 @@ fn bundled_node_in(resource_dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Parse a Node version folder name like `"v22.24.0"` or `"24.1.0-rc.1"` into
+/// `(major, minor, patch)` for descending version sort.
+fn parse_node_version_dir(name: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = name.trim().trim_start_matches(['v', 'V']);
+    let mut parts = trimmed.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts
+        .next()
+        .and_then(|s| s.split('-').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let patch: u32 = parts
+        .next()
+        .and_then(|s| s.split('-').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// Scan a versioned Node directory (e.g. `~/.nvm/versions/node` with `tail = &["bin"]`
+/// or `fnm/node-versions` with `tail = &["installation", "bin"]`) and return existing
+/// bin folders sorted newest version first.
+fn versioned_node_bins(versions_dir: &Path, tail: &[&str]) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(versions_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<((u32, u32, u32), String, PathBuf)> = rd
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ver = parse_node_version_dir(&name)?;
+            let mut bin = entry.path();
+            for seg in tail {
+                bin.push(seg);
+            }
+            bin.is_dir().then_some((ver, name, bin))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    found.into_iter().map(|(_, _, p)| p).collect()
+}
+
+/// Version-manager bin folders (`volta`, `asdf`, `mise`, `nvm`, `fnm`) under
+/// `home` (plus explicit `NVM_DIR` / `FNM_DIR`). Shared by `node` discovery and
+/// `remote::fallback_bin_dirs` so GUI launches find Node and global npm CLIs
+/// (`t3`, `stack-cli`, etc.) installed under nvm/fnm.
+pub(crate) fn version_manager_bin_dirs(
+    home: Option<&Path>,
+    nvm_dir: Option<&Path>,
+    fnm_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.is_absolute() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+
+    let home = home.filter(|h| h.is_absolute());
+    if let Some(h) = home {
+        push_unique(h.join(".volta").join("bin"));
+        push_unique(h.join(".asdf").join("shims"));
+        push_unique(h.join(".local").join("share").join("mise").join("shims"));
+    }
+
+    // nvm: $NVM_DIR/versions/node/*/bin, else ~/.nvm/versions/node/*/bin
+    let mut nvm_roots: Vec<PathBuf> = Vec::new();
+    if let Some(d) = nvm_dir.filter(|p| p.is_absolute()) {
+        nvm_roots.push(d.to_path_buf());
+    }
+    if let Some(h) = home {
+        let def = h.join(".nvm");
+        if !nvm_roots.contains(&def) {
+            nvm_roots.push(def);
+        }
+    }
+    for root in nvm_roots {
+        for bin in versioned_node_bins(&root.join("versions").join("node"), &["bin"]) {
+            push_unique(bin);
+        }
+    }
+
+    // fnm: $FNM_DIR, ~/.local/share/fnm, ~/Library/Application Support/fnm (macOS), ~/.fnm
+    let mut fnm_roots: Vec<PathBuf> = Vec::new();
+    if let Some(d) = fnm_dir.filter(|p| p.is_absolute()) {
+        fnm_roots.push(d.to_path_buf());
+    }
+    if let Some(h) = home {
+        for cand in [
+            h.join(".local").join("share").join("fnm"),
+            h.join("Library").join("Application Support").join("fnm"),
+            h.join(".fnm"),
+        ] {
+            if !fnm_roots.contains(&cand) {
+                fnm_roots.push(cand);
+            }
+        }
+    }
+    for root in fnm_roots {
+        let default_alias = root.join("aliases").join("default").join("bin");
+        if default_alias.is_dir() {
+            push_unique(default_alias);
+        }
+        for bin in versioned_node_bins(&root.join("node-versions"), &["installation", "bin"]) {
+            push_unique(bin);
+        }
+    }
+
+    dirs
+}
+
+#[cfg(unix)]
+fn node_fallback_dirs_in(
+    home: Option<&Path>,
+    nvm_dir: Option<&Path>,
+    fnm_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(h) = home.filter(|h| h.is_absolute()) {
+        dirs.push(h.join(".local").join("bin"));
+    }
+    dirs.extend(version_manager_bin_dirs(home, nvm_dir, fnm_dir));
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        dirs.push(PathBuf::from(d));
+    }
+    dirs
+}
+
 /// Standard OS locations where Node.js may be installed when GUI launches
 /// inherit a stripped `PATH` (or before a relaunch after installing Node).
 fn node_fallback_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
     #[cfg(windows)]
     {
+        let mut dirs = Vec::new();
         if let Some(pf) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
             dirs.push(PathBuf::from(pf).join("nodejs"));
         }
         if let Some(la) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
             dirs.push(PathBuf::from(la).join("Programs").join("nodejs"));
         }
+        dirs
     }
     #[cfg(unix)]
     {
-        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-            let h = PathBuf::from(home);
-            dirs.push(h.join(".local").join("bin"));
-            dirs.push(h.join(".volta").join("bin"));
-            dirs.push(h.join(".asdf").join("shims"));
-            dirs.push(h.join(".local").join("share").join("mise").join("shims"));
-        }
-        for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
-            dirs.push(PathBuf::from(d));
-        }
+        let home = std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let nvm_dir = std::env::var_os("NVM_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let fnm_dir = std::env::var_os("FNM_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        node_fallback_dirs_in(home.as_deref(), nvm_dir.as_deref(), fnm_dir.as_deref())
     }
-    dirs
 }
 
 /// Ordered candidate `node` executables: bundled private runtime first, then
@@ -849,9 +977,11 @@ fn node_candidates_in(
             push_unique(on_path);
         }
     }
-    if let Ok(joined) = std::env::join_paths(fallback_dirs) {
-        if let Some(fb) = find_node_in(&joined, appdir) {
-            push_unique(fb);
+    for dir in fallback_dirs {
+        if let Ok(joined) = std::env::join_paths([dir]) {
+            if let Some(fb) = find_node_in(&joined, appdir) {
+                push_unique(fb);
+            }
         }
     }
     out
@@ -2324,6 +2454,42 @@ mod tests {
             std::slice::from_ref(&fb_dir),
         );
         assert_eq!(dev, vec![on_path, on_fb]);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn node_fallback_dirs_discovers_nvm_and_fnm_newest_first() {
+        let root = proj("nvmfnm");
+        let home = root.join("home");
+        let nvm_v18 = home.join(".nvm/versions/node/v18.20.4/bin");
+        let nvm_v22 = home.join(".nvm/versions/node/v22.24.0/bin");
+        let nvm_v26 = home.join(".nvm/versions/node/v26.15.1/bin");
+        let fnm_default = home.join("Library/Application Support/fnm/aliases/default/bin");
+        let fnm_v20 = home.join("Library/Application Support/fnm/node-versions/v20.11.0/installation/bin");
+        let fnm_v24 = home.join("Library/Application Support/fnm/node-versions/v24.2.0/installation/bin");
+        for d in [&nvm_v18, &nvm_v22, &nvm_v26, &fnm_default, &fnm_v20, &fnm_v24] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // Non-version folder under nvm is ignored.
+        std::fs::create_dir_all(home.join(".nvm/versions/node/not-a-version/bin")).unwrap();
+
+        let dirs = node_fallback_dirs_in(Some(&home), None, None);
+        let pos = |p: &Path| dirs.iter().position(|d| d == p);
+        assert!(pos(&nvm_v26) < pos(&nvm_v22), "nvm sorts newest first: {dirs:?}");
+        assert!(pos(&nvm_v22) < pos(&nvm_v18), "nvm sorts newest first: {dirs:?}");
+        assert!(pos(&fnm_default) < pos(&fnm_v24), "fnm default alias comes first: {dirs:?}");
+        assert!(pos(&fnm_v24) < pos(&fnm_v20), "fnm sorts newest first: {dirs:?}");
+        assert!(pos(&nvm_v26) < pos(Path::new("/opt/homebrew/bin")));
+        assert!(pos(&home.join(".nvm/versions/node/not-a-version/bin")).is_none());
+
+        // Custom NVM_DIR is respected too.
+        let custom_nvm = root.join("custom-nvm");
+        let custom_bin = custom_nvm.join("versions/node/v23.5.0/bin");
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        let custom_dirs = node_fallback_dirs_in(Some(&home), Some(&custom_nvm), None);
+        assert!(custom_dirs.contains(&custom_bin));
 
         let _ = std::fs::remove_dir_all(&root);
     }
