@@ -1844,6 +1844,65 @@
       const files = kind === 'skill' ? 2 : 3;
       return { ok: true, entryId: `${kind}/${name}`, remotePath, filesTransferred: files, message: `Pushed ${files} files to ${target.label || target.host}:${remotePath}` };
     },
+    remote_scan_projects: async ({ host }) => {
+      await sleep(300);
+      if (!host || String(host).startsWith('-')) throw `host '${host}' is not allowed`;
+      const h = String(host).replace(/^[^@]*@/, '');
+      if (h.includes('prod-vps')) {
+        return [
+          { path: '/srv/folio', name: 'folio', hasLock: false, markers: ['.git'] },
+          { path: '/srv/api-gateway', name: 'api-gateway', hasLock: true, markers: ['.git', 'stack.toml'] },
+        ];
+      }
+      return [
+        { path: '~/code/folio', name: 'folio', hasLock: true, markers: ['.git', 'stack.toml', '.agents/skills'] },
+        { path: '~/code/api-gateway', name: 'api-gateway', hasLock: false, markers: ['.git'] },
+        { path: '~/dev/docs-site', name: 'docs-site', hasLock: false, markers: ['.git'] },
+      ];
+    },
+    remote_project_branches: async ({ target }) => {
+      await sleep(200);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      return {
+        isGit: true,
+        mainRoot: target.projectPath,
+        current: 'main',
+        branches: [
+          { name: 'main', isCurrent: true, isRemote: false, upstream: 'origin/main', worktreePath: target.projectPath },
+          { name: 'feat/remote-sync', isCurrent: false, isRemote: false, upstream: 'origin/feat/remote-sync' },
+        ],
+        worktrees: [{ path: target.projectPath, branch: 'main', detached: false, isMain: true, isT3: false, hasLock: true, isCurrent: true }],
+        dirty: false,
+      };
+    },
+    remote_read_project_file: async ({ target, path }) => {
+      await sleep(120);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      return { exists: true, size: 64, binary: false, truncated: false, text: `# Remote file: ${path}\n` };
+    },
+    remote_stack_run: async ({ target, mode, subcommand, args = [], stackDir }) => {
+      await sleep(250);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      const prod = target.host.endsWith('prod-vps');
+      if (prod && mode !== 'shadow') {
+        throw `stack CLI was not found on ${target.host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations.`;
+      }
+      // Delegate to the mock stack_run handler so remote projects behave identically to local ones.
+      return handlers.stack_run({ subcommand, args, projectDir: '/home/dev/projects/folio', stackDir });
+    },
+    remote_marketplace_install: async ({ target, mode, source, to, dryRun }) => {
+      await sleep(300);
+      const blocked = mockRemoteCheck(target);
+      if (blocked) throw blocked;
+      const prod = target.host.endsWith('prod-vps');
+      if (prod && mode !== 'shadow') {
+        throw `stack CLI was not found on ${target.host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations.`;
+      }
+      return handlers.marketplace_install({ source, projectDir: '/home/dev/projects/folio', to, dryRun });
+    },
     marketplace_fetch: async ({ url }) => {
       const u = String(url || '');
       if (u.includes('skills.sh/api/search')) {

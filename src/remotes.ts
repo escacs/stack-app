@@ -5,6 +5,37 @@
 import type { AppConfig, RemotePushResult, RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
 
 export type RemoteKind = RemoteTarget['kind'];
+export type RemoteMode = 'cli' | 'shadow';
+
+export const REMOTE_PROJECT_PREFIX = 'remote:';
+
+/** Encode a saved remote target id as a project key (`remote:<id>`). */
+export const remoteProjectKey = (id: string): string => `${REMOTE_PROJECT_PREFIX}${id}`;
+
+/** True when a project path/key addresses a saved remote project. */
+export const isRemoteProject = (path: string | null | undefined): boolean =>
+  !!path && path.startsWith(REMOTE_PROJECT_PREFIX);
+
+/** Extract the `RemoteTarget.id` from a `remote:<id>` key, or null for local paths. */
+export const remoteProjectId = (path: string | null | undefined): string | null =>
+  path && path.startsWith(REMOTE_PROJECT_PREFIX) ? path.slice(REMOTE_PROJECT_PREFIX.length) : null;
+
+/** Resolve a `remote:<id>` project key against saved remotes. */
+export const findRemoteTarget = (
+  path: string | null | undefined,
+  remotes: readonly RemoteTarget[],
+): RemoteTarget | null => {
+  const id = remoteProjectId(path);
+  return id ? (remotes.find((r) => r.id === id) ?? null) : null;
+};
+
+/** Short display name for a remote project (label, else folder basename, else host). */
+export const remoteProjectName = (t: RemoteTarget): string =>
+  t.label.trim() || t.projectPath.split(/[\\/]+/).filter(Boolean).pop() || t.host;
+
+/** Effective remote execution mode: `'cli'` (Option A, default) or `'shadow'` (Option B, experimental). */
+export const remoteModeOf = (c: AppConfig | null | undefined): RemoteMode =>
+  c?.remoteMode === 'shadow' ? 'shadow' : 'cli';
 
 export type RemoteDraft = {
   label: string;

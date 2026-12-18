@@ -6,13 +6,19 @@ import {
   draftForEnv,
   draftToRemote,
   emptyDraft,
+  findRemoteTarget,
   hostError,
   hostSuggestions,
+  isRemoteProject,
   newRemoteId,
   pathError,
   portError,
   pushLine,
   remoteMeta,
+  remoteModeOf,
+  remoteProjectId,
+  remoteProjectKey,
+  remoteProjectName,
   remotesOf,
   testSummary,
 } from './remotes';
@@ -111,5 +117,25 @@ describe('discovered hosts', () => {
     expect(discoveredMeta({ host: 'devbox', source: 'ssh-config', hostName: '10.0.0.5', user: 'dev', port: 2222 })).toBe('dev@10.0.0.5:2222');
     expect(discoveredMeta({ host: 'web', source: 'ssh-config' })).toBe('web');
     expect(discoveredMeta({ host: 'gpu.tail0.ts.net', source: 'tailscale', os: 'linux' })).toBe('linux · gpu.tail0.ts.net');
+  });
+});
+
+describe('first-class remote project keys and mode', () => {
+  it('encodes, detects, and resolves remote:<id> project keys', () => {
+    const key = remoteProjectKey('r1');
+    expect(key).toBe('remote:r1');
+    expect(isRemoteProject(key)).toBe(true);
+    expect(isRemoteProject('/home/dev/projects/folio')).toBe(false);
+    expect(remoteProjectId(key)).toBe('r1');
+    expect(remoteProjectId('/home/dev/projects/folio')).toBeNull();
+    expect(findRemoteTarget(key, [devbox])).toEqual(devbox);
+    expect(remoteProjectName(devbox)).toBe('devbox');
+    expect(remoteProjectName({ ...devbox, label: '' })).toBe('app');
+  });
+
+  it('defaults remote execution mode to cli and honors experimental shadow', () => {
+    expect(remoteModeOf(null)).toBe('cli');
+    expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, notice: null })).toBe('cli');
+    expect(remoteModeOf({ recentProjects: [], stackPath: null, scanRoot: null, scanRoots: [], worker: null, project: null, remoteMode: 'shadow', notice: null })).toBe('shadow');
   });
 });

@@ -13,8 +13,12 @@ use tauri::AppHandle;
 use crate::auth::{AuthReport, RepoSyncStatus};
 use crate::branches::{ProjectBranchesReport, RepoBranchesReport, RepoSwitchReport};
 use crate::config::RemoteTarget;
+use crate::project::ProjectFile;
 use crate::provision::ProvisionReport;
-use crate::remote::{RemotePushResult, RemoteStatusReport, RemoteTestReport, T3EnvironmentsReport};
+use crate::remote::{
+    RemoteDiscoveredProject, RemotePushResult, RemoteStatusReport, RemoteTestReport,
+    T3EnvironmentsReport,
+};
 use crate::stack::{NodeStatus, StackReport, StackRunOutput};
 use crate::t3::{T3Status, T3ThreadActionResult, T3WorkspaceReport};
 
@@ -270,4 +274,52 @@ pub async fn remote_push_entry(
         crate::remote::remote_push_entry(stack_path_override, target, entry_id, dest_override)
     })
     .await?
+}
+
+#[tauri::command]
+pub async fn remote_scan_projects(
+    host: String,
+    port: Option<u16>,
+    roots: Option<Vec<String>>,
+) -> Result<Vec<RemoteDiscoveredProject>, String> {
+    blocking(move || crate::remote::remote_scan_projects(host, port, roots)).await?
+}
+
+#[tauri::command]
+pub async fn remote_project_branches(target: RemoteTarget) -> Result<ProjectBranchesReport, String> {
+    blocking(move || crate::remote::remote_project_branches(target)).await?
+}
+
+#[tauri::command]
+pub async fn remote_read_project_file(
+    target: RemoteTarget,
+    path: String,
+) -> Result<ProjectFile, String> {
+    blocking(move || crate::remote::remote_read_project_file(target, path)).await?
+}
+
+#[tauri::command]
+pub async fn remote_stack_run(
+    target: RemoteTarget,
+    mode: Option<String>,
+    subcommand: String,
+    args: Option<Vec<String>>,
+    stack_dir: Option<String>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || {
+        crate::remote::remote_stack_run(target, mode, subcommand, args, stack_dir)
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_marketplace_install(
+    target: RemoteTarget,
+    mode: Option<String>,
+    source: String,
+    to: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    blocking(move || crate::remote::remote_marketplace_install(target, mode, source, to, dry_run))
+        .await?
 }

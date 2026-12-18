@@ -25,6 +25,8 @@ export type AppConfig = {
   marketplaces?: MarketplaceSource[];
   /** Saved remote projects (SSH hosts, T3 Connect environments). Hosts and paths only, no secrets. */
   remotes?: RemoteTarget[];
+  /** Remote project execution mode: 'cli' (default) or 'shadow' (experimental agentless sync). */
+  remoteMode?: 'cli' | 'shadow' | null;
   /** One-line notice when get_config recovered from a corrupt file, else null. Never persisted. */
   notice: string | null;
 };
@@ -122,12 +124,55 @@ export const addRecentProject = (path: string): Promise<AppConfig> =>
 export const removeRecentProject = (path: string): Promise<AppConfig> =>
   invoke('remove_recent_project', { path });
 
-export const validateProject = (path: string): Promise<ProjectReport> =>
-  invoke('validate_project', { path });
+type RemoteContext = {
+  remotes: readonly RemoteTarget[];
+  mode: 'cli' | 'shadow';
+  stackPath: string | null;
+};
+
+let remoteCtxProvider: (() => RemoteContext) | null = null;
+
+/** Registered once by store.ts so `remote:<id>` project keys route transparently. */
+export function setRemoteProjectResolver(fn: () => RemoteContext): void {
+  remoteCtxProvider = fn;
+}
+
+const REMOTE_KEY_PREFIX = 'remote:';
+
+function resolveRemoteProject(projectDir: string): { target: RemoteTarget; mode: 'cli' | 'shadow'; stackPath: string | null } | null {
+  if (!projectDir.startsWith(REMOTE_KEY_PREFIX)) return null;
+  const id = projectDir.slice(REMOTE_KEY_PREFIX.length);
+  const ctx = remoteCtxProvider?.();
+  const target = ctx?.remotes.find((r) => r.id === id) ?? null;
+  if (!target) throw new Error(`Saved remote project "${id}" was not found.`);
+  return { target, mode: ctx?.mode ?? 'cli', stackPath: ctx?.stackPath ?? null };
+}
+
+function isCatalogOnlyStackCmd(subcommand: string, args: string[]): boolean {
+  if (subcommand === 'list' || subcommand === 'show' || subcommand === 'search') return true;
+  if (subcommand === 'preset' && (args[0] === 'list' || args[0] === 'show')) return true;
+  return false;
+}
+
+export async function validateProject(path: string): Promise<ProjectReport> {
+  const remote = resolveRemoteProject(path);
+  if (remote) {
+    const r = await remoteTest(remote.target);
+    const valid = r.reachable && r.pathExists;
+    const markers: string[] = [];
+    if (r.hasStackToml) markers.push('stack.toml');
+    const errors: string[] = [];
+    if (!valid) errors.push(r.error ?? `${remote.target.label || remote.target.host}:${remote.target.projectPath} could not be reached.`);
+    return { path, valid, markers, errors };
+  }
+  return invoke('validate_project', { path });
+}
 
 /** Folders that could be stack entries imported by hand (adopt suggestions). */
-export const projectFolders = (path: string): Promise<ProjectFolders> =>
-  invoke('project_folders', { path });
+export function projectFolders(path: string): Promise<ProjectFolders> {
+  if (path.startsWith(REMOTE_KEY_PREFIX)) return Promise.resolve({ folders: [] });
+  return invoke('project_folders', { path });
+}
 
 /** One project file for the review-changes diff (read-only, confined to the project). */
 export type ProjectFile = {
@@ -139,8 +184,11 @@ export type ProjectFile = {
   text: string | null;
 };
 
-export const readProjectFile = (projectDir: string, path: string): Promise<ProjectFile> =>
-  invoke('read_project_file', { projectDir, path });
+export function readProjectFile(projectDir: string, path: string): Promise<ProjectFile> {
+  const remote = resolveRemoteProject(projectDir);
+  if (remote) return invoke('remote_read_project_file', { target: remote.target, path });
+  return invoke('read_project_file', { projectDir, path });
+}
 
 export const nodeStatus = (): Promise<NodeStatus> => invoke('node_status');
 
@@ -150,9 +198,29 @@ export function stackRun(
   projectDir: string,
   stackDir?: string | null,
 ): Promise<StackOut> {
+  const finalArgs = withOffline(subcommand, args);
+  const remote = resolveRemoteProject(projectDir);
+  if (remote) {
+    if (isCatalogOnlyStackCmd(subcommand, finalArgs)) {
+      const localDir = stackDir || remote.stackPath || '.';
+      return invoke('stack_run', {
+        subcommand,
+        args: finalArgs,
+        projectDir: localDir,
+        ...(stackDir ? { stackDir } : {}),
+      });
+    }
+    return invoke('remote_stack_run', {
+      target: remote.target,
+      mode: remote.mode,
+      subcommand,
+      args: finalArgs,
+      ...(stackDir ? { stackDir } : {}),
+    });
+  }
   return invoke('stack_run', {
     subcommand,
-    args: withOffline(subcommand, args),
+    args: finalArgs,
     projectDir,
     ...(stackDir ? { stackDir } : {}),
   });
@@ -270,6 +338,8 @@ export type T3ThreadActionResult = {
   status: string | null;
 };
 
+export const t3Status = (): Promise<T3Status> => invoke('t3_status');
+
 export const t3Workspace = (projectDir: string): Promise<T3WorkspaceReport> =>
   invoke('t3_workspace', { projectDir });
 
@@ -373,12 +443,32 @@ export type RemotePushResult = {
   message: string;
 };
 
+export type RemoteDiscoveredProject = {
+  path: string;
+  name: string;
+  hasLock: boolean;
+  markers: string[];
+};
+
 /** Linked T3 Connect environments plus discovered hosts; never rejects for a missing t3 (t3Available: false). */
 export const remoteListT3Environments = (): Promise<T3EnvironmentsReport> =>
   invoke('remote_list_t3_environments');
 
 /** Concrete Host aliases from ~/.ssh/config (read-only). */
 export const remoteListSshHosts = (): Promise<string[]> => invoke('remote_list_ssh_hosts');
+
+/** Scan a remote host over SSH for project directories (`.git` / `stack.toml`). */
+export function remoteScanProjects(opts: {
+  host: string;
+  port?: number | null;
+  roots?: string[] | null;
+}): Promise<RemoteDiscoveredProject[]> {
+  return invoke('remote_scan_projects', {
+    host: opts.host,
+    ...(opts.port ? { port: opts.port } : {}),
+    ...(opts.roots?.length ? { roots: opts.roots } : {}),
+  });
+}
 
 /** SSH reachability plus project folder, stack.toml, stack-cli and node on the remote. */
 export const remoteTest = (target: RemoteTarget): Promise<RemoteTestReport> =>
@@ -407,13 +497,23 @@ export function remotePushEntry(opts: {
 export const marketplaceFetch = (url: string): Promise<string> =>
   invoke('marketplace_fetch', { url });
 
-/** Install a marketplace skill or component into projectDir via @escacs/stack-cli. */
+/** Install a marketplace skill or component into projectDir via @escacs/stack-cli (or SSH for remote projects). */
 export function marketplaceInstall(opts: {
   source: string;
   projectDir: string;
   to?: string | null;
   dryRun?: boolean;
 }): Promise<StackOut> {
+  const remote = resolveRemoteProject(opts.projectDir);
+  if (remote) {
+    return invoke('remote_marketplace_install', {
+      target: remote.target,
+      mode: remote.mode,
+      source: opts.source,
+      ...(opts.to ? { to: opts.to } : {}),
+      ...(opts.dryRun ? { dryRun: true } : {}),
+    });
+  }
   return invoke('marketplace_install', {
     source: opts.source,
     projectDir: opts.projectDir,
@@ -655,9 +755,12 @@ export function repoSwitchBranch(opts: {
   });
 }
 
-/** Branches and worktrees of a project folder (read-only; no T3 Code needed). */
-export const projectBranches = (projectDir: string): Promise<ProjectBranchesReport> =>
-  invoke('project_branches', { projectDir });
+/** Branches and worktrees of a project folder (read-only; works for local and remote projects). */
+export function projectBranches(projectDir: string): Promise<ProjectBranchesReport> {
+  const remote = resolveRemoteProject(projectDir);
+  if (remote) return invoke('remote_project_branches', { target: remote.target });
+  return invoke('project_branches', { projectDir });
+}
 
 /**
  * Relaunch the app cleanly after installing an update (on Linux, ensures the

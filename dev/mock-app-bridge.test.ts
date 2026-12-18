@@ -250,6 +250,26 @@ describe('mock remote projects', () => {
     expect(res.message).toMatch(/SSH host/);
     await expect(invoke('remote_test', { target: { ...t3, kind: 'ssh', host: '-oProxyCommand=x' } })).rejects.toMatch(/not allowed/);
   });
+
+  it('scans remote projects, lists remote branches, and runs Option A cli vs Option B shadow mode', async () => {
+    const invoke = (await loadBridge('populated+remotes')) as unknown as AnyInvoke;
+    const scanned = await invoke('remote_scan_projects', { host: 'devbox' });
+    expect(scanned.some((p: { path: string; hasLock: boolean }) => p.path === '~/code/folio' && p.hasLock)).toBe(true);
+
+    const devbox = { id: 'r1', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/folio' };
+    const prod = { id: 'r2', label: 'prod-vps', kind: 'ssh', host: 'prod-vps', projectPath: '/srv/folio' };
+    const branches = await invoke('remote_project_branches', { target: devbox });
+    expect(branches.isGit).toBe(true);
+    expect(branches.current).toBe('main');
+
+    const cliOut = await invoke('remote_stack_run', { target: devbox, mode: 'cli', subcommand: 'status', args: ['--json'] });
+    expect(cliOut.code).toBe(0);
+
+    // prod-vps lacks stack-cli: Option A (cli) explains how to install or switch to shadow mode; Option B (shadow) works.
+    await expect(invoke('remote_stack_run', { target: prod, mode: 'cli', subcommand: 'status', args: ['--json'] })).rejects.toMatch(/shadow mode/i);
+    const shadowOut = await invoke('remote_stack_run', { target: prod, mode: 'shadow', subcommand: 'status', args: ['--json'] });
+    expect(shadowOut.code).toBe(0);
+  });
 });
 
 describe('mock stage-1 bridge additions', () => {

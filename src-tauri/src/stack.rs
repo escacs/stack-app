@@ -135,9 +135,9 @@ pub(crate) fn is_ref(s: &str) -> bool {
 /// Validated argv split into CLI flags and user-supplied positionals.
 /// [`run_stack`] emits flags, then `--project <dir>`, then `--` plus the
 /// positionals, so user terms can never parse as flags.
-struct BuiltArgv {
-    flags: Vec<String>,
-    positionals: Vec<String>,
+pub(crate) struct BuiltArgv {
+    pub(crate) flags: Vec<String>,
+    pub(crate) positionals: Vec<String>,
 }
 
 impl BuiltArgv {
@@ -153,6 +153,18 @@ impl BuiltArgv {
 /// (boolean, `import` and `preset apply` only: both write nothing) and `--`
 /// (separator: everything after it is positional, never a flag).
 fn build_argv(sub: &str, args: &[String], project: &Path) -> Result<BuiltArgv, String> {
+    build_argv_with(sub, args, |t| {
+        join_inside(project, t).map(|p| p.display().to_string())
+    })
+}
+
+/// Validate `args` for `sub` with a caller-provided `--to` resolver so local
+/// (`join_inside`) and remote (`validate_dest`) share the exact same allowlist.
+pub(crate) fn build_argv_with(
+    sub: &str,
+    args: &[String],
+    resolve_to: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<BuiltArgv, String> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut kind: Option<&str> = None;
     let mut to: Option<&str> = None;
@@ -247,13 +259,14 @@ fn build_argv(sub: &str, args: &[String], project: &Path) -> Result<BuiltArgv, S
     if offline && !matches!(sub, "list" | "search" | "show" | "status") {
         return Err("--offline is only supported by list, search, show and status".to_string());
     }
+    let mut resolve_to = Some(resolve_to);
     // Emit flags in one deterministic order: --kind, --to, --ref, --file,
     // --dry-run, --offline, --json.
-    let flag_vec = |with_kind: bool,
-                    with_to: bool,
-                    with_ref: bool,
-                    with_file: bool,
-                    with_dryrun: bool|
+    let mut flag_vec = |with_kind: bool,
+                        with_to: bool,
+                        with_ref: bool,
+                        with_file: bool,
+                        with_dryrun: bool|
      -> Result<Vec<String>, String> {
         let mut flags: Vec<String> = Vec::new();
         if with_kind {
@@ -263,8 +276,10 @@ fn build_argv(sub: &str, args: &[String], project: &Path) -> Result<BuiltArgv, S
         }
         if with_to {
             if let Some(t) = to {
-                let dest = join_inside(project, t)?;
-                flags.extend(["--to".to_string(), dest.display().to_string()]);
+                let dest = resolve_to
+                    .take()
+                    .ok_or_else(|| "duplicate --to flag".to_string())?(t)?;
+                flags.extend(["--to".to_string(), dest]);
             }
         }
         if with_ref {

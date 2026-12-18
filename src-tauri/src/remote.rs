@@ -25,16 +25,28 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::branches::{parse_branch_refs, ProjectBranchesReport, REF_FORMAT};
 use crate::config::RemoteTarget;
+use crate::marketplace::{marketplace_install, validate_marketplace_source};
 use crate::paths::confine_existing;
+use crate::project::ProjectFile;
 use crate::stack::{
-    find_binary_in, is_id, normalize_kind, resolve_stack_dir, run_with_timeout_hint,
-    run_with_timeout_input, unpoison_env,
+    build_argv_with, find_binary_in, is_id, normalize_kind, resolve_stack_dir,
+    run_with_timeout_hint, run_with_timeout_input, stack_run, unpoison_env, BuiltArgv,
+    StackRunOutput,
 };
+use crate::t3::WorktreeInfo;
+
+static SHADOW_SEQ: AtomicU64 = AtomicU64::new(0);
+const REMOTE_FILE_READ_CAP: u64 = 256 * 1024;
+const MAX_REMOTE_SCAN_RESULTS: usize = 100;
+const REMOTE_CLI_MISSING_MARKER: &str = "__STACK_REMOTE_CLI_MISSING__";
 
 const SSH_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SSH_WRITE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -141,6 +153,15 @@ pub struct RemotePushResult {
     pub remote_path: String,
     pub files_transferred: usize,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDiscoveredProject {
+    pub path: String,
+    pub name: String,
+    pub has_lock: bool,
+    pub markers: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -387,14 +408,20 @@ struct SshOut {
     stderr: String,
 }
 
-fn run_ssh(
+struct SshBytesOut {
+    code: i32,
+    stdout: Vec<u8>,
+    stderr: String,
+}
+
+fn run_ssh_bytes(
     host: &str,
     port: Option<u16>,
     remote_cmd: &str,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
     what: &str,
-) -> Result<SshOut, String> {
+) -> Result<SshBytesOut, String> {
     let ssh = resolve_bin("ssh").ok_or_else(|| {
         "ssh was not found on PATH. Install OpenSSH (ssh) to use remote projects.".to_string()
     })?;
@@ -408,10 +435,26 @@ fn run_ssh(
         what,
         "Check the host is reachable and your SSH key is loaded (ssh-add).",
     )?;
-    Ok(SshOut {
+    Ok(SshBytesOut {
         code,
-        stdout: String::from_utf8_lossy(&out.bytes).into_owned(),
+        stdout: out.bytes,
         stderr: String::from_utf8_lossy(&err.bytes).into_owned(),
+    })
+}
+
+fn run_ssh(
+    host: &str,
+    port: Option<u16>,
+    remote_cmd: &str,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    what: &str,
+) -> Result<SshOut, String> {
+    let out = run_ssh_bytes(host, port, remote_cmd, stdin, timeout, what)?;
+    Ok(SshOut {
+        code: out.code,
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: out.stderr,
     })
 }
 
@@ -1495,6 +1538,868 @@ pub fn remote_push_entry(
     })
 }
 
+// ---------------------------------------------------------------------------
+// First-class remote projects: discovery, branches, file read, CLI & shadow run
+// ---------------------------------------------------------------------------
+
+/// Default scan roots checked on a remote machine (depth 1 only).
+const REMOTE_SCAN_DEFAULTS: &[&str] = &["~/Projects", "~/dev", "~/code", "~"];
+
+/// Build a shallow, read-only POSIX sh script that finds immediate project
+/// folders under `roots` containing `.git`, `stack.toml`, or `stack.lock.json`.
+pub fn build_scan_projects_script(roots: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for r in roots {
+        let expr = remote_path_expr(r);
+        parts.push(format!(
+            "R={expr}; if [ -d \"$R\" ]; then for d in \"$R\"/*; do [ -d \"$d\" ] || continue; b=$(basename \"$d\"); case \"$b\" in .*) continue;; esac; m=\"\"; [ -e \"$d/.git\" ] && m=\"$m,.git\"; [ -f \"$d/stack.toml\" ] && m=\"$m,stack.toml\"; [ -f \"$d/stack.lock.json\" ] && m=\"$m,stack.lock.json\"; [ -d \"$d/.agents/skills\" ] && m=\"$m,.agents/skills\"; [ -d \"$d/.claude/skills\" ] && m=\"$m,.claude/skills\"; [ -d \"$d/.stack\" ] && m=\"$m,.stack\"; case \"$m\" in *stack.toml*|*stack.lock.json*|*.git*) printf '%s\\t%s\\t%s\\n' \"$d\" \"$b\" \"${{m#,}}\";; esac; done; fi"
+        ));
+    }
+    parts.join("; ")
+}
+
+/// Parse tab-separated `path\tname\tmarkers` lines from [`build_scan_projects_script`].
+/// Deduplicates by path, sorts lock-holders first then alphabetically, and caps results.
+pub fn parse_scan_projects_output(raw: &str) -> Vec<RemoteDiscoveredProject> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<RemoteDiscoveredProject> = Vec::new();
+    for line in raw.lines() {
+        let mut cols = line.splitn(3, '\t');
+        let Some(path) = cols.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(name) = cols.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let raw_markers = cols.next().unwrap_or("");
+        if !seen.insert(path.to_string()) {
+            continue;
+        }
+        let markers: Vec<String> = raw_markers
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        let has_lock = markers
+            .iter()
+            .any(|m| m == "stack.toml" || m == "stack.lock.json");
+        out.push(RemoteDiscoveredProject {
+            path: path.to_string(),
+            name: name.to_string(),
+            has_lock,
+            markers,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.has_lock
+            .cmp(&a.has_lock)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    out.truncate(MAX_REMOTE_SCAN_RESULTS);
+    out
+}
+
+/// Scan a remote host over SSH for project folders (`stack.toml` / `.git`).
+pub fn remote_scan_projects(
+    host: String,
+    port: Option<u16>,
+    roots: Option<Vec<String>>,
+) -> Result<Vec<RemoteDiscoveredProject>, String> {
+    let host = validate_ssh_host(&host)?;
+    let clean_roots: Vec<String> = match roots {
+        Some(list) if !list.is_empty() => {
+            let mut v = Vec::new();
+            for r in list.into_iter().take(8) {
+                v.push(validate_remote_path(&r)?);
+            }
+            v
+        }
+        _ => REMOTE_SCAN_DEFAULTS.iter().map(|s| s.to_string()).collect(),
+    };
+    let script = build_scan_projects_script(&clean_roots);
+    let out = run_ssh(
+        &host,
+        port,
+        &sh_wrap(&script, false),
+        None,
+        SSH_READ_TIMEOUT,
+        "ssh scan projects",
+    )?;
+    if out.code != 0 && out.stdout.trim().is_empty() {
+        return Err(ssh_error(&out, &host));
+    }
+    Ok(parse_scan_projects_output(&out.stdout))
+}
+
+/// Read-only git branch & worktree probe script for a remote project.
+pub fn build_remote_branches_script(project_path: &str) -> String {
+    let p = remote_path_expr(project_path);
+    let fmt = sh_quote(REF_FORMAT);
+    format!(
+        "P={p}; [ -d \"$P\" ] || exit 3; \
+         git -C \"$P\" -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --is-inside-work-tree >/dev/null 2>&1 || {{ echo 'IS_GIT=0'; exit 0; }}; \
+         echo 'IS_GIT=1'; \
+         printf 'TOP=%s\\n' \"$(git -C \"$P\" -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --show-toplevel 2>/dev/null)\"; \
+         if [ -n \"$(git -C \"$P\" -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain 2>/dev/null)\" ]; then echo 'DIRTY=1'; else echo 'DIRTY=0'; fi; \
+         echo '---REFS---'; \
+         git -C \"$P\" -c core.fsmonitor=false -c core.hooksPath=/dev/null for-each-ref --format={fmt} refs/heads refs/remotes 2>/dev/null; \
+         echo '---END---'"
+    )
+}
+
+pub fn parse_remote_branches_output(raw: &str, fallback_root: &str) -> ProjectBranchesReport {
+    let mut is_git = false;
+    let mut main_root = fallback_root.to_string();
+    let mut dirty = false;
+    let mut in_refs = false;
+    let mut refs_buf = String::new();
+    for line in raw.lines() {
+        if line == "---REFS---" {
+            in_refs = true;
+            continue;
+        }
+        if line == "---END---" {
+            in_refs = false;
+            continue;
+        }
+        if in_refs {
+            refs_buf.push_str(line);
+            refs_buf.push('\n');
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("IS_GIT=") {
+            is_git = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("TOP=") {
+            if !v.trim().is_empty() {
+                main_root = v.trim().to_string();
+            }
+        } else if let Some(v) = line.strip_prefix("DIRTY=") {
+            dirty = v.trim() == "1";
+        }
+    }
+    if !is_git {
+        return ProjectBranchesReport {
+            is_git: false,
+            main_root: fallback_root.to_string(),
+            current: None,
+            branches: vec![],
+            worktrees: vec![],
+            dirty: false,
+        };
+    }
+    let (current, branches) = parse_branch_refs(&refs_buf);
+    let wt = WorktreeInfo {
+        path: main_root.clone(),
+        branch: current.clone(),
+        detached: current.is_none(),
+        is_main: true,
+        is_t3: false,
+        has_lock: true,
+        is_current: true,
+    };
+    ProjectBranchesReport {
+        is_git: true,
+        main_root,
+        current,
+        branches,
+        worktrees: vec![wt],
+        dirty,
+    }
+}
+
+/// Read-only git branches for a remote project over SSH.
+pub fn remote_project_branches(target: RemoteTarget) -> Result<ProjectBranchesReport, String> {
+    validate_target(&target)?;
+    if target.kind == KIND_T3 && !has_ssh_host(&target) {
+        return Ok(ProjectBranchesReport {
+            is_git: false,
+            main_root: target.project_path,
+            current: None,
+            branches: vec![],
+            worktrees: vec![],
+            dirty: false,
+        });
+    }
+    let (host, path) = ssh_parts(&target)?;
+    let out = run_ssh(
+        &host,
+        target.port,
+        &sh_wrap(&build_remote_branches_script(&path), false),
+        None,
+        SSH_READ_TIMEOUT,
+        "ssh branches",
+    )?;
+    if out.code != 0 {
+        return Err(ssh_error(&out, &host));
+    }
+    Ok(parse_remote_branches_output(&out.stdout, &path))
+}
+
+/// Read one confined file inside a remote project (for missing-file checks and
+/// Review changes diffs). Rejects symlinks and files over [`REMOTE_FILE_READ_CAP`].
+pub fn remote_read_project_file(target: RemoteTarget, rel_path: String) -> Result<ProjectFile, String> {
+    validate_target(&target)?;
+    let clean = validate_dest(&rel_path)?;
+    if target.kind == KIND_T3 && !has_ssh_host(&target) {
+        return Err(T3_NEEDS_SSH.to_string());
+    }
+    let (host, path) = ssh_parts(&target)?;
+    let p = remote_path_expr(&path);
+    let rel = sh_quote(&clean);
+    let script = format!(
+        "P={p}; F=\"$P/\"{rel}; \
+         if [ ! -e \"$F\" ] && [ ! -L \"$F\" ]; then exit 44; fi; \
+         if [ -L \"$F\" ] || [ ! -f \"$F\" ]; then exit 45; fi; \
+         SZ=$(wc -c < \"$F\" | tr -d ' '); \
+         if [ \"$SZ\" -gt {REMOTE_FILE_READ_CAP} ]; then printf '%s' \"$SZ\"; exit 46; fi; \
+         cat \"$F\""
+    );
+    let out = run_ssh_bytes(
+        &host,
+        target.port,
+        &sh_wrap(&script, false),
+        None,
+        SSH_READ_TIMEOUT,
+        "ssh read file",
+    )?;
+    match out.code {
+        0 => {
+            let size = out.stdout.len() as u64;
+            if out.stdout.iter().take(4096).any(|b| *b == 0) {
+                Ok(ProjectFile {
+                    exists: true,
+                    size,
+                    binary: true,
+                    truncated: false,
+                    text: None,
+                })
+            } else {
+                Ok(ProjectFile {
+                    exists: true,
+                    size,
+                    binary: false,
+                    truncated: false,
+                    text: Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+                })
+            }
+        }
+        44 => Ok(ProjectFile {
+            exists: false,
+            size: 0,
+            binary: false,
+            truncated: false,
+            text: None,
+        }),
+        45 => Ok(ProjectFile {
+            exists: true,
+            size: 0,
+            binary: true,
+            truncated: false,
+            text: None,
+        }),
+        46 => {
+            let size = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(REMOTE_FILE_READ_CAP + 1);
+            Ok(ProjectFile {
+                exists: true,
+                size,
+                binary: false,
+                truncated: true,
+                text: None,
+            })
+        }
+        _ => Err(ssh_error(
+            &SshOut {
+                code: out.code,
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: out.stderr,
+            },
+            &host,
+        )),
+    }
+}
+
+/// Option A (default): build the remote shell script to run the allowlisted
+/// `stack` CLI command directly on the remote machine.
+pub(crate) fn build_remote_cli_script(project_path: &str, sub: &str, argv: &BuiltArgv) -> String {
+    let p = remote_path_expr(project_path);
+    let mut cmd_parts: Vec<String> = vec!["\"$CLI\"".to_string(), sh_quote(sub)];
+    for f in &argv.flags {
+        cmd_parts.push(sh_quote(f));
+    }
+    cmd_parts.push("--project".to_string());
+    cmd_parts.push("\"$P\"".to_string());
+    if !argv.positionals.is_empty() {
+        cmd_parts.push("--".to_string());
+        for pos in &argv.positionals {
+            cmd_parts.push(sh_quote(pos));
+        }
+    }
+    format!(
+        "P={p}; [ -d \"$P\" ] || {{ echo 'Remote project folder does not exist' >&2; exit 3; }}; \
+         CLI=''; \
+         if command -v stack-cli >/dev/null 2>&1; then CLI=stack-cli; \
+         elif command -v stack >/dev/null 2>&1; then CLI=stack; \
+         else echo '{REMOTE_CLI_MISSING_MARKER}' >&2; exit 127; fi; \
+         cd \"$P\" && {}",
+        cmd_parts.join(" ")
+    )
+}
+
+/// Parse tracked relative destination paths from `stack.toml` and/or `stack.lock.json`,
+/// strictly validated through [`validate_dest`].
+pub fn collect_shadow_paths(
+    stack_toml: Option<&str>,
+    stack_lock_json: Option<&str>,
+    extra_to: Option<&str>,
+) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    if let Some(t) = extra_to {
+        if let Ok(clean) = validate_dest(t) {
+            set.insert(clean);
+        }
+    }
+    if let Some(toml_text) = stack_toml {
+        if let Ok(val) = toml_text.parse::<toml::Value>() {
+            if let Some(arr) = val.get("imports").and_then(|v| v.as_array()) {
+                for row in arr {
+                    if let Some(p) = row.get("path").and_then(|v| v.as_str()) {
+                        if let Ok(clean) = validate_dest(p) {
+                            set.insert(clean);
+                        }
+                    } else if let Some(id) = row.get("id").and_then(|v| v.as_str()) {
+                        if let Ok((k, n)) = split_entry_id(id) {
+                            if let Ok(clean) = validate_dest(&default_dest(k, &n)) {
+                                set.insert(clean);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(lock_text) = stack_lock_json {
+        if let Ok(val) = serde_json::from_str::<Value>(lock_text) {
+            if let Some(arr) = val.get("imports").and_then(|v| v.as_array()) {
+                for row in arr {
+                    if let Some(p) = row.get("path").and_then(|v| v.as_str()) {
+                        if let Ok(clean) = validate_dest(p) {
+                            set.insert(clean);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// Extract a ustar/GNU tar archive into `dest_root` with strict confinement:
+/// rejects `..`, absolute paths, symlinks, hardlinks, and caps total files/bytes.
+pub fn extract_tar_confined(tar: &[u8], dest_root: &Path) -> Result<usize, String> {
+    let mut pos = 0usize;
+    let mut files = 0usize;
+    let mut total_bytes = 0u64;
+    let mut long_name: Option<String> = None;
+
+    while pos + 512 <= tar.len() {
+        let hdr = &tar[pos..pos + 512];
+        pos += 512;
+        if hdr.iter().all(|&b| b == 0) {
+            break;
+        }
+        let size_str = std::str::from_utf8(&hdr[124..136])
+            .unwrap_or("")
+            .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+        let size = if size_str.is_empty() {
+            0u64
+        } else {
+            u64::from_str_radix(size_str, 8)
+                .map_err(|_| "corrupt tar header size".to_string())?
+        };
+        let padded = ((size as usize) + 511) & !511;
+        if pos + padded > tar.len() {
+            return Err("truncated tar stream".to_string());
+        }
+        let body = &tar[pos..pos + (size as usize)];
+        pos += padded;
+
+        let typeflag = hdr[156];
+        if typeflag == b'L' {
+            // GNU longname extension: body holds the filename for the next entry.
+            let s = String::from_utf8_lossy(body)
+                .trim_end_matches('\0')
+                .to_string();
+            long_name = Some(s);
+            continue;
+        }
+        if typeflag == b'x' || typeflag == b'g' {
+            // PAX extended header: skip metadata payload.
+            continue;
+        }
+        let raw_name = if let Some(ln) = long_name.take() {
+            ln
+        } else {
+            let name_part = String::from_utf8_lossy(&hdr[0..100])
+                .trim_end_matches('\0')
+                .to_string();
+            let prefix_part = String::from_utf8_lossy(&hdr[345..500])
+                .trim_end_matches('\0')
+                .to_string();
+            if prefix_part.is_empty() {
+                name_part
+            } else {
+                format!("{prefix_part}/{name_part}")
+            }
+        };
+        let trimmed = raw_name.trim_start_matches("./").trim_end_matches('/');
+        if trimmed.is_empty() || trimmed == "." {
+            continue;
+        }
+        // Reject symlinks/hardlinks or unsafe paths outright.
+        if typeflag == b'1' || typeflag == b'2' {
+            continue;
+        }
+        let clean = validate_dest(trimmed)?;
+        let out_path = dest_root.join(&clean);
+        if typeflag == b'5' {
+            std::fs::create_dir_all(&out_path).map_err(|e| format!("shadow mkdir: {e}"))?;
+        } else if typeflag == b'0' || typeflag == 0 {
+            files += 1;
+            total_bytes = total_bytes.saturating_add(size);
+            if files > MAX_PUSH_FILES || total_bytes > MAX_PUSH_BYTES {
+                return Err("remote shadow payload exceeded safety cap".to_string());
+            }
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("shadow mkdir: {e}"))?;
+            }
+            std::fs::write(&out_path, body).map_err(|e| format!("shadow write: {e}"))?;
+        }
+    }
+    Ok(files)
+}
+
+struct TempShadowDir(PathBuf);
+impl Drop for TempShadowDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create_shadow_dir() -> Result<TempShadowDir, String> {
+    let seq = SHADOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("stack-shadow-{}-{seq}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create shadow workspace: {e}"))?;
+    Ok(TempShadowDir(dir))
+}
+
+fn collect_relative_files(root: &Path, rel_paths: &[String]) -> Result<Vec<PackFile>, String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total = 0u64;
+    for rel in rel_paths {
+        let full = root.join(rel);
+        if !full.exists() {
+            continue;
+        }
+        if full.is_file() {
+            if seen.insert(rel.clone()) {
+                let meta = std::fs::metadata(&full).map_err(|e| format!("stat shadow {rel}: {e}"))?;
+                total = total.saturating_add(meta.len());
+                if out.len() >= MAX_PUSH_FILES || total > MAX_PUSH_BYTES {
+                    return Err("shadow sync exceeded size cap".to_string());
+                }
+                #[cfg(unix)]
+                let exec = {
+                    use std::os::unix::fs::PermissionsExt;
+                    meta.permissions().mode() & 0o111 != 0
+                };
+                #[cfg(not(unix))]
+                let exec = false;
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                out.push(PackFile {
+                    rel: rel.clone(),
+                    full,
+                    exec,
+                    mtime,
+                });
+            }
+        } else if full.is_dir() {
+            let sub = collect_files(&full)?;
+            for pf in sub {
+                let joined = format!("{rel}/{}", pf.rel);
+                if seen.insert(joined.clone()) {
+                    let meta = std::fs::metadata(&pf.full).map_err(|e| format!("stat shadow {joined}: {e}"))?;
+                    total = total.saturating_add(meta.len());
+                    if out.len() >= MAX_PUSH_FILES || total > MAX_PUSH_BYTES {
+                        return Err("shadow sync exceeded size cap".to_string());
+                    }
+                    out.push(PackFile {
+                        rel: joined,
+                        full: pf.full,
+                        exec: pf.exec,
+                        mtime: pf.mtime,
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn pull_remote_shadow(
+    host: &str,
+    port: Option<u16>,
+    remote_path: &str,
+    shadow_root: &Path,
+    extra_to: Option<&str>,
+) -> Result<(Vec<String>, HashSet<String>), String> {
+    let p = remote_path_expr(remote_path);
+    // Step 1: pull stack.toml, stack.lock.json, and .gitignore if present.
+    let meta_script = format!(
+        "P={p}; [ -d \"$P\" ] || exit 3; cd \"$P\" && \
+         L=''; for f in stack.toml stack.lock.json .gitignore; do [ -f \"$f\" ] && L=\"$L $f\"; done; \
+         if [ -n \"$L\" ]; then tar -cf - $L; fi"
+    );
+    let meta_out = run_ssh_bytes(
+        host,
+        port,
+        &sh_wrap(&meta_script, false),
+        None,
+        SSH_READ_TIMEOUT,
+        "ssh shadow pull metadata",
+    )?;
+    if meta_out.code == 3 {
+        return Err(format!("{remote_path} does not exist on {host}."));
+    }
+    if meta_out.code != 0 {
+        return Err(ssh_error(
+            &SshOut {
+                code: meta_out.code,
+                stdout: String::new(),
+                stderr: meta_out.stderr,
+            },
+            host,
+        ));
+    }
+    if !meta_out.stdout.is_empty() {
+        extract_tar_confined(&meta_out.stdout, shadow_root)?;
+    }
+    let toml_text = std::fs::read_to_string(shadow_root.join("stack.toml")).ok();
+    let lock_text = std::fs::read_to_string(shadow_root.join("stack.lock.json")).ok();
+    let tracked = collect_shadow_paths(toml_text.as_deref(), lock_text.as_deref(), extra_to);
+
+    // Step 2: pull tracked destination folders/files over SSH as a tar stream.
+    if !tracked.is_empty() {
+        let quoted: Vec<String> = tracked.iter().map(|s| sh_quote(s)).collect();
+        let pull_script = format!(
+            "P={p}; cd \"$P\" && \
+             set --; for f in {}; do [ -e \"$f\" ] && set -- \"$@\" \"$f\"; done; \
+             if [ \"$#\" -gt 0 ]; then tar -cf - \"$@\"; fi",
+            quoted.join(" ")
+        );
+        let files_out = run_ssh_bytes(
+            host,
+            port,
+            &sh_wrap(&pull_script, false),
+            None,
+            SSH_WRITE_TIMEOUT,
+            "ssh shadow pull files",
+        )?;
+        if files_out.code != 0 {
+            return Err(ssh_error(
+                &SshOut {
+                    code: files_out.code,
+                    stdout: String::new(),
+                    stderr: files_out.stderr,
+                },
+                host,
+            ));
+        }
+        if !files_out.stdout.is_empty() {
+            extract_tar_confined(&files_out.stdout, shadow_root)?;
+        }
+    }
+    let before_files: HashSet<String> = collect_relative_files(shadow_root, &tracked)?
+        .into_iter()
+        .map(|f| f.rel)
+        .collect();
+    Ok((tracked, before_files))
+}
+
+fn push_remote_shadow(
+    host: &str,
+    port: Option<u16>,
+    remote_path: &str,
+    shadow_root: &Path,
+    old_tracked: &[String],
+    before_files: &HashSet<String>,
+    extra_to: Option<&str>,
+) -> Result<(), String> {
+    let toml_text = std::fs::read_to_string(shadow_root.join("stack.toml")).ok();
+    let lock_text = std::fs::read_to_string(shadow_root.join("stack.lock.json")).ok();
+    let mut all_paths: BTreeSet<String> = old_tracked.iter().cloned().collect();
+    for p in collect_shadow_paths(toml_text.as_deref(), lock_text.as_deref(), extra_to) {
+        all_paths.insert(p);
+    }
+    for meta in ["stack.toml", "stack.lock.json", ".gitignore"] {
+        if shadow_root.join(meta).is_file() {
+            all_paths.insert(meta.to_string());
+        }
+    }
+    let path_vec: Vec<String> = all_paths.into_iter().collect();
+    let after_files = collect_relative_files(shadow_root, &path_vec)?;
+    let after_set: HashSet<String> = after_files.iter().map(|f| f.rel.clone()).collect();
+    let removed: Vec<String> = before_files
+        .iter()
+        .filter(|f| !after_set.contains(*f))
+        .cloned()
+        .collect();
+
+    let p = remote_path_expr(remote_path);
+    if !after_files.is_empty() {
+        let tar = build_tar(&after_files)?;
+        let push_script = format!("P={p}; [ -d \"$P\" ] || exit 3; tar -xf - -C \"$P\"");
+        let out = run_ssh(
+            host,
+            port,
+            &sh_wrap(&push_script, false),
+            Some(tar),
+            SSH_WRITE_TIMEOUT,
+            "ssh shadow push",
+        )?;
+        if out.code != 0 {
+            return Err(ssh_error(&out, host));
+        }
+    }
+    if !removed.is_empty() {
+        let mut clean_rm = Vec::new();
+        for f in &removed {
+            if let Ok(c) = validate_dest(f) {
+                clean_rm.push(sh_quote(&c));
+            }
+        }
+        if !clean_rm.is_empty() {
+            let rm_script = format!(
+                "P={p}; cd \"$P\" && rm -f -- {}",
+                clean_rm.join(" ")
+            );
+            let out = run_ssh(
+                host,
+                port,
+                &sh_wrap(&rm_script, false),
+                None,
+                SSH_READ_TIMEOUT,
+                "ssh shadow cleanup",
+            )?;
+            if out.code != 0 {
+                return Err(ssh_error(&out, host));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_mutating_remote_sub(sub: &str, args: &[String]) -> bool {
+    let dry = args.iter().any(|a| a == "--dry-run");
+    if dry {
+        return false;
+    }
+    matches!(
+        sub,
+        "import" | "update" | "restore" | "sync" | "remove" | "gitignore" | "init" | "preset"
+    )
+}
+
+fn extract_to_arg(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i + 1 < args.len() {
+        if args[i] == "--to" {
+            return Some(args[i + 1].clone());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Run an allowlisted `stack` command against a remote project.
+/// - `"cli"` (default): runs `stack` / `stack-cli` on the remote over SSH.
+/// - `"shadow"` (experimental): pulls `stack.toml` + tracked entry files into a
+///   temporary local shadow workspace, runs the local `stack` CLI, and streams
+///   changes back over SSH via tar.
+pub fn remote_stack_run(
+    target: RemoteTarget,
+    mode: Option<String>,
+    subcommand: String,
+    args: Option<Vec<String>>,
+    stack_dir: Option<String>,
+) -> Result<StackRunOutput, String> {
+    validate_target(&target)?;
+    if target.kind == KIND_T3 && !has_ssh_host(&target) {
+        return Err(T3_NEEDS_SSH.to_string());
+    }
+    let (host, path) = ssh_parts(&target)?;
+    let raw_args = args.unwrap_or_default();
+    let argv = build_argv_with(&subcommand, &raw_args, validate_dest)?;
+
+    if mode.as_deref() == Some("shadow") {
+        let extra_to = extract_to_arg(&raw_args);
+        let shadow = create_shadow_dir()?;
+        let (tracked, before_files) =
+            pull_remote_shadow(&host, target.port, &path, &shadow.0, extra_to.as_deref())?;
+        let out = stack_run(
+            subcommand.clone(),
+            Some(raw_args.clone()),
+            shadow.0.display().to_string(),
+            stack_dir,
+        )?;
+        if out.code == 0 && is_mutating_remote_sub(&subcommand, &raw_args) {
+            push_remote_shadow(
+                &host,
+                target.port,
+                &path,
+                &shadow.0,
+                &tracked,
+                &before_files,
+                extra_to.as_deref(),
+            )?;
+        }
+        return Ok(out);
+    }
+
+    // Default Option A: run `stack` CLI directly on the remote host over SSH.
+    let script = build_remote_cli_script(&path, &subcommand, &argv);
+    let timeout = if matches!(subcommand.as_str(), "status" | "list" | "show" | "search") {
+        SSH_READ_TIMEOUT
+    } else {
+        SSH_WRITE_TIMEOUT
+    };
+    let out = run_ssh(
+        &host,
+        target.port,
+        &sh_wrap(&script, true),
+        None,
+        timeout,
+        "ssh stack",
+    )?;
+    if out.code == 127 || out.stderr.contains(REMOTE_CLI_MISSING_MARKER) {
+        return Err(format!(
+            "stack CLI was not found on {host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations."
+        ));
+    }
+    if out.code == 255 {
+        return Err(ssh_error(&out, &host));
+    }
+    Ok(StackRunOutput {
+        code: out.code,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        truncated: false,
+    })
+}
+
+/// Install a marketplace entry into a remote project (Option A CLI default, Option B shadow experimental).
+pub fn remote_marketplace_install(
+    target: RemoteTarget,
+    mode: Option<String>,
+    source: String,
+    to: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<StackRunOutput, String> {
+    validate_target(&target)?;
+    let clean_source = validate_marketplace_source(&source)?;
+    let clean_to = match to.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => Some(validate_dest(t)?),
+        None => None,
+    };
+    if target.kind == KIND_T3 && !has_ssh_host(&target) {
+        return Err(T3_NEEDS_SSH.to_string());
+    }
+    let (host, path) = ssh_parts(&target)?;
+
+    if mode.as_deref() == Some("shadow") {
+        let shadow = create_shadow_dir()?;
+        let (tracked, before_files) =
+            pull_remote_shadow(&host, target.port, &path, &shadow.0, clean_to.as_deref())?;
+        let out = marketplace_install(
+            clean_source,
+            shadow.0.display().to_string(),
+            clean_to.clone(),
+            dry_run,
+        )?;
+        if out.code == 0 && !dry_run.unwrap_or(false) {
+            push_remote_shadow(
+                &host,
+                target.port,
+                &path,
+                &shadow.0,
+                &tracked,
+                &before_files,
+                clean_to.as_deref(),
+            )?;
+        }
+        return Ok(out);
+    }
+
+    let p = remote_path_expr(&path);
+    let mut parts = vec![
+        "\"$CLI\"".to_string(),
+        "marketplace".to_string(),
+        "install".to_string(),
+        sh_quote(&clean_source),
+        "--project".to_string(),
+        "\"$P\"".to_string(),
+    ];
+    if let Some(ref t) = clean_to {
+        parts.push("--to".to_string());
+        parts.push(sh_quote(t));
+    }
+    if dry_run.unwrap_or(false) {
+        parts.push("--dry-run".to_string());
+    }
+    let script = format!(
+        "P={p}; [ -d \"$P\" ] || {{ echo 'Remote project folder does not exist' >&2; exit 3; }}; \
+         CLI=''; \
+         if command -v stack-cli >/dev/null 2>&1; then CLI=stack-cli; \
+         elif command -v stack >/dev/null 2>&1; then CLI=stack; \
+         else echo '{REMOTE_CLI_MISSING_MARKER}' >&2; exit 127; fi; \
+         cd \"$P\" && {}",
+        parts.join(" ")
+    );
+    let out = run_ssh(
+        &host,
+        target.port,
+        &sh_wrap(&script, true),
+        None,
+        SSH_WRITE_TIMEOUT,
+        "ssh marketplace install",
+    )?;
+    if out.code == 127 || out.stderr.contains(REMOTE_CLI_MISSING_MARKER) {
+        return Err(format!(
+            "stack CLI was not found on {host}. Install it there (npm i -g @escacs/stack-cli), or enable Experimental agentless shadow mode in Settings → Integrations."
+        ));
+    }
+    if out.code == 255 {
+        return Err(ssh_error(&out, &host));
+    }
+    Ok(StackRunOutput {
+        code: out.code,
+        stdout: out.stdout,
+        stderr: out.stderr,
+        truncated: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2012,5 +2917,108 @@ Host devbox
         assert_eq!(ids, vec!["env-a", "env-b", "env-c"]);
         assert!(merged[0].reachable);
         assert_eq!(merged[0].url.as_deref(), Some("https://a"));
+    }
+
+    #[test]
+    fn scan_projects_output_sorts_lock_holders_first_and_dedups() {
+        let raw = "\
+/home/dev/code/zeta\tzeta\t.git
+/home/dev/code/alpha\talpha\t.git,stack.toml
+/home/dev/code/alpha\talpha\t.git,stack.toml
+/home/dev/code/beta\tbeta\t.git
+";
+        let got = parse_scan_projects_output(raw);
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].name, "alpha");
+        assert!(got[0].has_lock);
+        assert_eq!(got[1].name, "beta");
+        assert!(!got[1].has_lock);
+        assert_eq!(got[2].name, "zeta");
+    }
+
+    #[test]
+    fn remote_branches_output_parses_refs_and_non_git() {
+        let non_git = parse_remote_branches_output("IS_GIT=0\n", "/srv/app");
+        assert!(!non_git.is_git);
+        assert!(non_git.branches.is_empty());
+
+        let git_raw = "\
+IS_GIT=1
+TOP=/home/dev/code/folio
+DIRTY=1
+---REFS---
+refs/heads/main\torigin/main\t*\t/home/dev/code/folio
+refs/heads/feat/x\t\t \t
+---END---
+";
+        let rep = parse_remote_branches_output(git_raw, "~/code/folio");
+        assert!(rep.is_git);
+        assert!(rep.dirty);
+        assert_eq!(rep.main_root, "/home/dev/code/folio");
+        assert_eq!(rep.current.as_deref(), Some("main"));
+        assert_eq!(rep.branches.len(), 2);
+    }
+
+    #[test]
+    fn remote_cli_script_quotes_subcommand_and_args_safely() {
+        let argv = build_argv_with(
+            "import",
+            &["skills/file-pr".into(), "--to".into(), ".agents/skills/file-pr".into(), "--json".into()],
+            validate_dest,
+        )
+        .unwrap();
+        let script = build_remote_cli_script("~/code/folio", "import", &argv);
+        assert!(script.contains("'$HOME'/code/folio") || script.contains("\"$HOME\"/'code/folio'"));
+        assert!(script.contains("'import'"));
+        assert!(script.contains("'--to' '.agents/skills/file-pr'"));
+        assert!(script.contains("--project \"$P\" -- 'skills/file-pr'"));
+    }
+
+    #[test]
+    fn shadow_paths_confine_destinations_and_reject_traversal() {
+        let toml = r#"
+[[imports]]
+id = "skills/file-pr"
+path = ".agents/skills/file-pr"
+
+[[imports]]
+id = "skills/bad"
+path = "../../etc/passwd"
+"#;
+        let paths = collect_shadow_paths(Some(toml), None, Some(".agents/skills/extra"));
+        assert_eq!(
+            paths,
+            vec![".agents/skills/extra".to_string(), ".agents/skills/file-pr".to_string()]
+        );
+    }
+
+    #[test]
+    fn extract_tar_confined_round_trips_and_rejects_escape() {
+        let src = scratch("tar-src");
+        let dst = scratch("tar-dst");
+        std::fs::write(src.join("stack.toml"), "version = 1\n").unwrap();
+        std::fs::create_dir_all(src.join(".agents/skills/a")).unwrap();
+        std::fs::write(src.join(".agents/skills/a/SKILL.md"), "# hi\n").unwrap();
+        let files = collect_files(&src).unwrap();
+        let tar = build_tar(&files).unwrap();
+        let n = extract_tar_confined(&tar, &dst).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(std::fs::read_to_string(dst.join("stack.toml")).unwrap(), "version = 1\n");
+        assert_eq!(std::fs::read_to_string(dst.join(".agents/skills/a/SKILL.md")).unwrap(), "# hi\n");
+
+        // Malicious tar entry with .. crafted directly in raw header must be rejected.
+        let mut bad_hdr = [0u8; 512];
+        bad_hdr[0..13].copy_from_slice(b"../escape.txt");
+        bad_hdr[124..135].copy_from_slice(b"00000000002");
+        bad_hdr[156] = b'0';
+        let mut bad_tar = Vec::new();
+        bad_tar.extend_from_slice(&bad_hdr);
+        let mut blk = [0u8; 512];
+        blk[0..2].copy_from_slice(b"no");
+        bad_tar.extend_from_slice(&blk);
+        bad_tar.extend_from_slice(&[0u8; 1024]);
+        assert!(extract_tar_confined(&bad_tar, &dst).is_err());
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dst);
     }
 }
