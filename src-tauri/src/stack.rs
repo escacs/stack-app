@@ -571,6 +571,20 @@ pub fn set_resource_dir(dir: PathBuf) {
 const LOADER_VARS: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"];
 /// Variables the AppImage runtime adds; meaningless to a child node.
 const BUNDLE_VARS: &[&str] = &["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+/// Variables `linuxdeploy-plugin-gtk.sh` exports into the mounted AppImage.
+/// Stripped before relaunching an updated AppImage so the new process never
+/// inherits pointers to the exiting mount.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const APPIMAGE_GTK_VARS: &[&str] = &[
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GSETTINGS_SCHEMA_DIR",
+    "GIO_MODULE_DIR",
+    "GI_TYPELIB_PATH",
+];
 
 /// Rewrite one path-list variable of the child without its bundle entries.
 /// Untouched when it has none (a plain run keeps its env as it is). When
@@ -638,6 +652,60 @@ fn clean_env(cmd: &mut Command, deep: bool) {
 /// `gh`/`git` children inherit the same poisoned AppImage variables.
 pub(crate) fn unpoison_env(cmd: &mut Command) {
     clean_env(cmd, SCRUB_ENV.load(Ordering::Relaxed));
+}
+
+/// Strip stale AppImage mount paths and hook variables before relaunching the
+/// app binary on Linux. User entries outside the mount are preserved.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn sanitize_relaunch_env_with(
+    cmd: &mut Command,
+    appdir: &OsStr,
+    get: impl Fn(&str) -> Option<OsString>,
+) {
+    for v in LOADER_VARS.iter().chain(&["PATH", "XDG_DATA_DIRS"]) {
+        strip_var(cmd, v, get(v), appdir);
+    }
+    for v in BUNDLE_VARS {
+        if get(v).is_some() {
+            cmd.env_remove(v);
+        }
+    }
+    for v in APPIMAGE_GTK_VARS {
+        if let Some(val) = get(v) {
+            if has_bundle_entry(&val, appdir) {
+                cmd.env_remove(v);
+            }
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn sanitize_relaunch_env(cmd: &mut Command) {
+    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
+    sanitize_relaunch_env_with(cmd, &appdir, |k| std::env::var_os(k));
+}
+
+/// Ensure `path` has execute permission on Unix (adds `+x` matching each set
+/// read bit when no execute bit is present, e.g. `0o644` -> `0o755`,
+/// `0o600` -> `0o700`). Already-executable files are untouched.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn ensure_executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path)?;
+    let mode = meta.permissions().mode();
+    if mode & 0o111 != 0 {
+        return Ok(());
+    }
+    let exec_bits = (mode & 0o444) >> 2;
+    let next = mode | if exec_bits != 0 { exec_bits } else { 0o100 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(next))
+}
+
+#[cfg(not(unix))]
+#[allow(dead_code)]
+pub(crate) fn ensure_executable(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 const NODE_NOT_FOUND: &str = "node was not found on PATH. Install Node.js 22 or newer (https://nodejs.org), then relaunch the app.";
@@ -2270,5 +2338,65 @@ mod tests {
         assert!(st_old.error.as_deref().unwrap_or("").contains("22+"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_executable_restores_exec_bits_matching_read_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = proj("execbit");
+        let f_world = root.join("app-644.AppImage");
+        let f_priv = root.join("app-600.AppImage");
+        let f_ok = root.join("app-755.AppImage");
+        for (p, mode) in [(&f_world, 0o644), (&f_priv, 0o600), (&f_ok, 0o755)] {
+            std::fs::write(p, b"#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+
+        ensure_executable(&f_world).unwrap();
+        ensure_executable(&f_priv).unwrap();
+        ensure_executable(&f_ok).unwrap();
+
+        let mode_of = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode_of(&f_world), 0o755);
+        assert_eq!(mode_of(&f_priv), 0o700);
+        assert_eq!(mode_of(&f_ok), 0o755);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sanitize_relaunch_env_strips_old_appimage_mount_vars() {
+        let appdir = OsStr::new("/tmp/.mount_StackOLD123");
+        let get = |k: &str| -> Option<OsString> {
+            match k {
+                "APPDIR" => Some("/tmp/.mount_StackOLD123".into()),
+                "APPIMAGE" => Some("/home/user/.local/bin/stack-app.AppImage".into()),
+                "LD_LIBRARY_PATH" => Some("/tmp/.mount_StackOLD123/usr/lib:/opt/mine/lib".into()),
+                "XDG_DATA_DIRS" => {
+                    Some("/tmp/.mount_StackOLD123/usr/share:/usr/local/share:/usr/share".into())
+                }
+                "GTK_PATH" => Some("/tmp/.mount_StackOLD123//usr/lib/gtk-3.0".into()),
+                "GDK_PIXBUF_MODULE_FILE" => {
+                    Some("/tmp/.mount_StackOLD123//usr/lib/gdk-pixbuf-2.0/loaders.cache".into())
+                }
+                "GIO_MODULE_DIR" => Some("/usr/lib/gio/modules".into()),
+                _ => None,
+            }
+        };
+        let mut cmd = Command::new("/home/user/.local/bin/stack-app.AppImage");
+        sanitize_relaunch_env_with(&mut cmd, appdir, get);
+        let envs = env_of(&cmd);
+        assert_eq!(envs["APPDIR"], None);
+        assert_eq!(envs["APPIMAGE"], None);
+        assert_eq!(envs["LD_LIBRARY_PATH"].as_deref(), Some("/opt/mine/lib"));
+        assert_eq!(
+            envs["XDG_DATA_DIRS"].as_deref(),
+            Some("/usr/local/share:/usr/share")
+        );
+        assert_eq!(envs["GTK_PATH"], None);
+        assert_eq!(envs["GDK_PIXBUF_MODULE_FILE"], None);
+        // Non-AppImage user value is left untouched.
+        assert!(!envs.contains_key("GIO_MODULE_DIR"));
     }
 }

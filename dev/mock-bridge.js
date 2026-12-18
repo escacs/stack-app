@@ -423,6 +423,7 @@
         dirty: false,
       };
     },
+    relaunch_app: async () => null,
     repo_publish: async ({ message, branch } = {}) => {
       if (!canContribute()) throw "Forbidden: read-only access — request write access or enable forking in GitHub repository settings";
       return json({

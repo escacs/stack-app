@@ -659,6 +659,12 @@ export function repoSwitchBranch(opts: {
 export const projectBranches = (projectDir: string): Promise<ProjectBranchesReport> =>
   invoke('project_branches', { projectDir });
 
+/**
+ * Relaunch the app cleanly after installing an update (on Linux, ensures the
+ * AppImage is executable and strips stale mount env vars before spawning).
+ */
+export const relaunchApp = (): Promise<void> => invoke('relaunch_app');
+
 // Bridge errors arrive as rejected strings (real shell) or nulls (mock
 // miss). Normalize to a displayable message.
 export function errText(err: unknown): string {

@@ -6,7 +6,7 @@
 // re-runs the failed step. A newer build found by the startup check
 // (store.appUpdate) offers install without a click. About the app, not
 // the project — hence the footer.
-import { Match, Show, Switch, createSignal, onCleanup } from 'solid-js';
+import { Match, Show, Switch, createSignal } from 'solid-js';
 import { Icon } from '../icons';
 import { Button } from '../ui';
 import { LABEL } from '../vocab';
@@ -24,33 +24,34 @@ import {
   type UpdateProgress,
 } from '../updater';
 
-export function Updates(props: { version?: string | null; tip?: string }) {
-  const [checking, setChecking] = createSignal(false);
-  const [installing, setInstalling] = createSignal(false);
-  const [update, setUpdate] = createSignal<Update | null>(null);
-  const [progress, setProgress] = createSignal<UpdateProgress | null>(null);
-  const [installed, setInstalled] = createSignal(false);
-  const [fresh, setFresh] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-  const [failedOp, setFailedOp] = createSignal<'check' | 'install' | 'relaunch'>('check');
+// Keep updater state at module scope so navigating away from Settings during
+// a download/install never loses live progress or the Relaunch button.
+const [checking, setChecking] = createSignal(false);
+const [installing, setInstalling] = createSignal(false);
+const [update, setUpdate] = createSignal<Update | null>(null);
+const [progress, setProgress] = createSignal<UpdateProgress | null>(null);
+const [installed, setInstalled] = createSignal(false);
+const [fresh, setFresh] = createSignal(false);
+const [error, setError] = createSignal<string | null>(null);
+const [failedOp, setFailedOp] = createSignal<'check' | 'install' | 'relaunch'>('check');
+let freshTimer: ReturnType<typeof setTimeout> | null = null;
 
+function showFresh() {
+  setFresh(true);
+  if (freshTimer) clearTimeout(freshTimer);
+  freshTimer = setTimeout(() => {
+    freshTimer = null;
+    setFresh(false);
+  }, 4000);
+}
+
+export function Updates(props: { version?: string | null; tip?: string }) {
   // Palette: the same check the footer link runs.
   useAction('check-updates', { run: () => void check(), reason: () => (busy() ? 'Already checking' : null) });
 
   // Version on offer: a manual check's handle, else the startup check's.
   const offered = () => update()?.version ?? appUpdate();
   const busy = () => checking() || installing();
-
-  // `up to date` lingers, then fades back to the link.
-  let freshTimer: ReturnType<typeof setTimeout> | null = null;
-  onCleanup(() => {
-    if (freshTimer) clearTimeout(freshTimer);
-  });
-  function showFresh() {
-    setFresh(true);
-    if (freshTimer) clearTimeout(freshTimer);
-    freshTimer = setTimeout(() => setFresh(false), 4000);
-  }
 
   async function check() {
     if (busy()) return;

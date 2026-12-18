@@ -173,6 +173,7 @@ Uninstalling the app or CLI never deletes your stack repository or any project f
 ## Troubleshooting
 
 - **"node was not found on PATH" / "node 22+ is required"** — Install Node.js 22+ from [nodejs.org](https://nodejs.org) and relaunch the app. On macOS/Linux, ensure your GUI session can see the directory containing `node`.
+- **Linux AppImage does nothing when launched** — If you manually downloaded or replaced the AppImage, restore its executable bit (`chmod +x ~/.local/bin/stack-app.AppImage`, or `chmod +x Stack_*_amd64.AppImage`). Desktop launchers hide `Permission denied` errors when `Terminal=false`.
 - **Linux AppImage fails to mount** — Install FUSE 2 (`libfuse2` / `fuse-libs` / `fuse2`).
 - **Linux AppImage fails with missing `libwebkit2gtk-4.1.so`** — Install the WebKitGTK 4.1 runtime for your distro (see [Prerequisites](#prerequisites)).
 - **Clone fails during setup** — Check that `gh auth status` succeeds or that your SSH key is loaded (`ssh-add -l`), then click **Re-check** or **Clone repository** again.

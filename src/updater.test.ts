@@ -27,9 +27,9 @@ describe('formatUpdateProgress', () => {
     expect(formatUpdateProgress(null)).toBeNull();
   });
 
-  it('names the total once downloaded', () => {
+  it('shows installing state once downloaded', () => {
     expect(formatUpdateProgress({ downloaded: 173000, total: 173000, done: true })).toBe(
-      'downloaded 169k',
+      'Installing (169k)…',
     );
   });
 

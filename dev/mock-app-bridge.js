@@ -1553,6 +1553,7 @@
     },
     'plugin:updater|download_and_install': mockDownloadAndInstall,
     'plugin:process|restart': async () => null,
+    relaunch_app: async () => null,
     'plugin:resources|close': async () => null,
     // Event listen: only the startup update event is emulated, and only
     // under +update-available (fires once, shortly after boot subscribes).
