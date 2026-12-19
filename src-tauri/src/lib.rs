@@ -9,8 +9,9 @@
 //! `@escacs/stack-cli` for stack curation and `repo_publish` (see `auth`),
 //! and `git` branch reads plus a non-forcing `git switch` in the stack
 //! checkout, with hooks and fsmonitor disabled (see `branches`).
-//! Release builds resolve that CLI only from `stack-cli` on PATH or
-//! `npx @escacs/stack-cli@0`, never from a script found near the CWD.
+//! Release builds resolve `@escacs/stack-cli` from the app's bundled
+//! `stack-cli/bin/stack.mjs` resource first, then `stack-cli` on PATH/fallback
+//! dirs or `npx @escacs/stack-cli@0`, never from a script found near the CWD.
 //! Remote projects (see `remote`) run `ssh` with a fixed argv and
 //! `BatchMode=yes`, quote every value in the remote command, and stream
 //! entry files as a tar archive on stdin; no credentials are stored.

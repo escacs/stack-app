@@ -9,7 +9,8 @@ use std::time::Duration;
 use crate::auth::stack_cli_command;
 use crate::paths::{canonical_dir, join_inside};
 use crate::stack::{
-    probe_node, resolve_node, run_with_timeout_hint, unpoison_env, StackRunOutput, WRITE_TIMEOUT,
+    apply_child_path, probe_node, resolve_node, run_with_timeout_hint, unpoison_env,
+    StackRunOutput, WRITE_TIMEOUT,
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
@@ -191,6 +192,7 @@ pub fn marketplace_install(
     let mut cmd = stack_cli_command("marketplace install")?;
 
     unpoison_env(&mut cmd);
+    apply_child_path(&mut cmd, resolve_node().as_deref());
     cmd.args(&cli_args);
     cmd.current_dir(&canon_project);
 

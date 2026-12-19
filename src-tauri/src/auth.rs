@@ -21,8 +21,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::stack::{
-    find_binary_in, probe_node, resolve_node, resolve_stack_dir, run_with_timeout_hint,
-    unpoison_env, StackRunOutput, WRITE_TIMEOUT,
+    apply_child_path, probe_node, resolve_bundled_stack_cli, resolve_node, resolve_stack_dir,
+    run_with_timeout_hint, unpoison_env, StackRunOutput, WRITE_TIMEOUT,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -159,10 +159,10 @@ struct GhUser {
     avatar_url: Option<String>,
 }
 
+/// `PATH`, then the standard bin folders a GUI launch misses (`~/.local/bin`,
+/// nvm/fnm/volta/asdf/mise, Homebrew, system bins). See `remote::resolve_bin`.
 fn resolve_bin(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let appdir = std::env::var_os("APPDIR").unwrap_or_default();
-    find_binary_in(name, &path, &appdir)
+    crate::remote::resolve_bin(name)
 }
 
 /// Extract `owner/repo` from a GitHub git remote URL (`git@github.com:...`,
@@ -933,26 +933,11 @@ pub fn build_repo_remove_args(canon_stack: &Path, id: &str) -> Result<Vec<String
 /// breaking or hijacked future major is never fetched implicitly.
 pub(crate) const STACK_CLI_NPX_SPEC: &str = "@escacs/stack-cli@0";
 
-/// Dev builds run this repo's own `packages/cli/bin/stack.mjs`, located from
-/// the compile-time manifest dir. Release builds never look for a local
-/// script: walking up from the CWD could execute an untrusted checkout's CLI.
-#[cfg(debug_assertions)]
-fn find_local_cli_script() -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.join("packages/cli/bin/stack.mjs"))
-        .filter(|p| p.is_file())
-}
-
-#[cfg(not(debug_assertions))]
-fn find_local_cli_script() -> Option<PathBuf> {
-    None
-}
-
-/// Build the base command for `@escacs/stack-cli`: the repo's dev script
-/// (debug builds only), then `stack-cli` on PATH, then pinned `npx`.
+/// Build the base command for `@escacs/stack-cli`: the app's bundled
+/// `stack-cli/bin/stack.mjs` (or this repo's `packages/cli/bin/stack.mjs` in
+/// debug builds), then `stack-cli` on PATH/fallback dirs, then pinned `npx`.
 pub(crate) fn stack_cli_command(label: &str) -> Result<Command, String> {
-    if let Some(script) = find_local_cli_script() {
+    if let Some(script) = resolve_bundled_stack_cli() {
         let node_st = probe_node();
         if !node_st.ok {
             return Err(node_st
@@ -986,6 +971,7 @@ fn run_cli_command(
     let mut cmd = stack_cli_command(label)?;
 
     unpoison_env(&mut cmd);
+    apply_child_path(&mut cmd, resolve_node().as_deref());
     cmd.args(cli_args);
     cmd.current_dir(cwd);
 
@@ -1937,8 +1923,11 @@ mod tests {
         let expected = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
-            .join("packages/cli/bin/stack.mjs");
-        if let Some(found) = find_local_cli_script() {
+            .join("packages")
+            .join("cli")
+            .join("bin")
+            .join("stack.mjs");
+        if let Some(found) = resolve_bundled_stack_cli() {
             assert_eq!(found, expected);
         } else {
             assert!(!expected.is_file());

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { getPackageVersion, readConfig, requireStackPath, resolveStackPath, updateConfig } from './config.mjs';
 import { cleanTags, parseFrontmatter } from './meta.mjs';
 import { createUi, sanitizeDeep, sanitizeText } from './ui.mjs';
@@ -8,6 +10,7 @@ const VALUE_FLAGS = new Set([
   'kind',
   'to',
   'ref',
+  'file',
   'dir',
   'type',
   'marketplace',
@@ -315,6 +318,9 @@ export function formatHuman(rawResult, ui = createUi()) {
     }
 
     case 'show': {
+      if (typeof result.file === 'string') {
+        return result.text ?? '';
+      }
       const m = result.manifest || {};
       const tags = cleanTags(m.tags || [], { name: m.name, id: result.id, kind: m.kind });
       const targets = Array.isArray(m.targets)
@@ -999,7 +1005,8 @@ export async function main(argv, io = {}) {
       case 'list': {
         const { listEntries } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
-        result = listEntries(stackPath, { kind: typeof flags.kind === 'string' ? flags.kind : null });
+        const kindArg = typeof flags.kind === 'string' ? flags.kind : (positionals[1] || null);
+        result = listEntries(stackPath, { kind: kindArg });
         break;
       }
       case 'search': {
@@ -1011,10 +1018,13 @@ export async function main(argv, io = {}) {
         break;
       }
       case 'show': {
-        const { showEntry } = await import('./catalog.mjs');
+        const { showEntry, showEntryFile } = await import('./catalog.mjs');
         const stackPath = requireStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack show <id>');
-        result = showEntry(stackPath, positionals[1]);
+        result =
+          typeof flags.file === 'string'
+            ? showEntryFile(stackPath, positionals[1], flags.file)
+            : showEntry(stackPath, positionals[1]);
         break;
       }
       case 'path': {
@@ -1056,8 +1066,17 @@ export async function main(argv, io = {}) {
         const stackPath = requireStackPath(stackOpts);
         if (!positionals[1]) throw usageError('Usage: stack import <id> [--to <dir>] [--dry-run] [--ref <ref>]');
         const { importEntry } = await import('./project.mjs');
+        let toOpt = typeof flags.to === 'string' ? flags.to : undefined;
+        if (toOpt && path.isAbsolute(toOpt)) {
+          const absProj = path.resolve(projectDir);
+          const realProj = fs.existsSync(absProj) ? fs.realpathSync(absProj) : absProj;
+          const rel = path.relative(realProj, path.resolve(toOpt));
+          if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+            toOpt = rel.split(path.sep).join('/');
+          }
+        }
         result = importEntry(stackPath, projectDir, positionals[1], {
-          to: typeof flags.to === 'string' ? flags.to : undefined,
+          to: toOpt,
           dryRun: Boolean(flags['dry-run']),
           force: Boolean(flags.force),
           ref: typeof flags.ref === 'string' ? flags.ref : undefined,

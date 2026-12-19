@@ -311,9 +311,18 @@ export function loadCatalog(stackPath) {
   return { entries, uncommitted };
 }
 
+export function normalizeKind(raw) {
+  if (!raw) return null;
+  const low = String(raw).trim().toLowerCase();
+  if (!low) return null;
+  if (KIND_TO_DIR[low]) return low;
+  if (DIR_TO_KIND[low]) return DIR_TO_KIND[low];
+  return low;
+}
+
 export function listEntries(stackPath, opts = {}) {
   const { entries, uncommitted } = loadCatalog(stackPath);
-  const kind = opts.kind || null;
+  const kind = normalizeKind(opts.kind);
   const filtered = kind ? entries.filter((e) => e.kind === kind) : entries;
   return {
     command: 'list',
@@ -327,7 +336,7 @@ export function listEntries(stackPath, opts = {}) {
 export function searchEntries(stackPath, query, opts = {}) {
   const q = String(query || '').trim().toLowerCase();
   const { entries, uncommitted } = loadCatalog(stackPath);
-  const kind = opts.kind || null;
+  const kind = normalizeKind(opts.kind);
   const filtered = entries.filter((e) => {
     if (kind && e.kind !== kind) return false;
     if (!q) return true;
@@ -393,6 +402,48 @@ export function showEntry(stackPath, id) {
   };
   if (entry.library) out.library = entry.library;
   return out;
+}
+
+export function showEntryFile(stackPath, id, relFile) {
+  const entry = findEntry(stackPath, id);
+  if (!entry) {
+    throw new Error(`Entry not found: ${id}`);
+  }
+  if (
+    typeof relFile !== 'string' ||
+    !relFile ||
+    relFile.includes('\0') ||
+    relFile.includes('\\') ||
+    path.isAbsolute(relFile) ||
+    relFile.startsWith('/') ||
+    relFile.split('/').some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    throw new Error(`Unsafe path "${relFile}": invalid entry file path`);
+  }
+  const hit = entry._fileList.find((f) => f.path === relFile);
+  if (!hit) {
+    throw new Error(`File not found in ${entry.id}: ${relFile}`);
+  }
+  const realDir = fs.realpathSync(entry._dir);
+  const fullPath = path.resolve(realDir, relFile);
+  const realFile = fs.realpathSync(fullPath);
+  if (realFile !== realDir && !realFile.startsWith(realDir + path.sep)) {
+    throw new Error(`Unsafe path "${relFile}": escapes entry directory`);
+  }
+  const buf = fs.readFileSync(realFile);
+  const ext = path.extname(relFile).toLowerCase();
+  const isImage = IMAGE_EXTS.has(ext);
+  const isBinary = !isImage && buf.includes(0);
+  return {
+    command: 'show',
+    id: entry.id,
+    file: relFile,
+    size: buf.length,
+    binary: isBinary,
+    markdown: ext === '.md',
+    text: isImage || isBinary ? null : buf.toString('utf8'),
+    base64: isImage ? buf.toString('base64') : null,
+  };
 }
 
 export function getEntryPath(stackPath, id) {
