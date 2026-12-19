@@ -177,6 +177,8 @@ Read-only users can browse entries and inspect diffs, while editing and publishi
 Configure remote targets in **Settings › Integrations › Remote hosts**:
 
 - **T3 Connect** — lists linked remote environments discovered via T3 Code (`Reachable` / `Not answering`). Click **Attach project…** next to an environment to prefill a remote project entry.
+  - A quiet line shows this machine's T3 Connect sign-in state from `t3 connect status --json`: signed in or not, linked or not, and reachability. Stack never reads the account id or any token. When you are signed out, copy `t3 connect login` and run it in a terminal; t3 handles the browser sign-in itself.
+  - Machines you connected to your T3 account in the browser do not show up here on their own, because t3 has no command that lists an account's machines. Link each one once: run `t3 pair` on that machine, then click **Link a machine**, enter its address (`https://…`, or `http://` on this machine or your LAN), the pairing code and an access level (default **Approval required**). Stack runs `t3 environment link` and refreshes the list.
 - **Remote projects** — click **Add remote project** to save a label, kind (`SSH` or `T3 Connect`), SSH host (autocompleted from `~/.ssh/config` and T3 environments), remote project path, and optional port.
   - Click **Test** to verify SSH reachability, Node.js, `stack.toml`, and remote OS without storing passwords (uses your local SSH agent/keys in batch mode).
   - Once saved, open any committed entry in **Browse** and pick **`Import ▾` → `Push to remote…`** to stream the entry's files cleanly over SSH into the remote project.

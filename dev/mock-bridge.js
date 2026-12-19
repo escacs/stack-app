@@ -304,7 +304,19 @@
         { name: "gpu-box", host: "gpu-box.tail0.ts.net", source: "tailscale", os: "linux", online: true },
       ],
       desktopCatalogDetected: false,
+      connect: { authenticated: true, linked: true, revoked: false, reachability: "reachable" },
     }),
+    remote_link_t3_environment: async ({ url }) => {
+      if (!/^https?:\/\/[^\s/?#@]+/i.test(String(url || ""))) throw "The address must start with https://";
+      return {
+        t3Available: true,
+        environments: [{ environmentId: "env-linked", name: "Linked machine", url, reachable: true, access: "approval-required" }],
+        error: null,
+        discoveredHosts: [],
+        desktopCatalogDetected: false,
+        connect: { authenticated: true, linked: true, revoked: false, reachability: "reachable" },
+      };
+    },
     remote_list_ssh_hosts: async () => ["devbox", "prod-vps"],
     remote_test: async ({ target }) => {
       if (!target?.host) {

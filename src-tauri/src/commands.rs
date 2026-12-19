@@ -248,7 +248,16 @@ pub async fn remote_list_t3_environments() -> Result<T3EnvironmentsReport, Strin
 }
 
 #[tauri::command]
-pub async fn remote_list_ssh_hosts() -> Result<Vec<String>, String> {
+pub async fn remote_link_t3_environment(
+    url: String,
+    pairing_code: Option<String>,
+    access: Option<String>,
+) -> Result<T3EnvironmentsReport, String> {
+    blocking(move || crate::remote::remote_link_t3_environment(url, pairing_code, access)).await?
+}
+
+#[tauri::command]
+pub async fn remote_list_ssh_hosts()-> Result<Vec<String>, String> {
     blocking(crate::remote::remote_list_ssh_hosts).await
 }
 

@@ -51,6 +51,17 @@ const REMOTE_CLI_MISSING_MARKER: &str = "__STACK_REMOTE_CLI_MISSING__";
 const SSH_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SSH_WRITE_TIMEOUT: Duration = Duration::from_secs(45);
 const T3_LIST_TIMEOUT: Duration = Duration::from_secs(15);
+const T3_LINK_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_T3_URL_LEN: usize = 2048;
+const MAX_PAIRING_CODE_LEN: usize = 64;
+/// `--access` choices `t3 environment link` accepts.
+pub const T3_ACCESS_MODES: [&str; 5] = [
+    "read-only",
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+];
 const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Caps on one pushed entry: keeps a mistaken push (a huge asset folder)
 /// from streaming for minutes.
@@ -115,6 +126,25 @@ pub struct T3EnvironmentsReport {
     /// True when T3 Code Desktop's encrypted local `connection-catalog.json`
     /// exists (desktop client remotes aren't exported by `t3 environment list`).
     pub desktop_catalog_detected: bool,
+    /// T3 Connect sign-in state from `t3 connect status --json`; `None` when
+    /// `t3` is missing or the status call failed.
+    pub connect: Option<T3ConnectState>,
+}
+
+/// The T3 Connect sign-in state Stack shows. Booleans and a status word
+/// only: the account id, relay URL and anything credential-like are never
+/// read into this struct.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct T3ConnectState {
+    /// This machine's t3 is signed in to a T3 Connect account.
+    pub authenticated: bool,
+    /// This machine is linked to that account (reachable through the relay).
+    pub linked: bool,
+    /// The account revoked this machine's link.
+    pub revoked: bool,
+    /// `reachability.status` as t3 reports it (`reachable`, ...).
+    pub reachability: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -914,6 +944,168 @@ pub fn parse_t3_environments_json(raw: &str) -> Result<Vec<T3LinkedEnv>, String>
     Ok(out)
 }
 
+/// Sign-in state from `t3 connect status --json`. Reads only the booleans
+/// and `reachability.status`; every other field (account id, relay URL) is
+/// ignored. Missing fields read as false; anything but a JSON object is
+/// `None`.
+pub fn parse_t3_connect_status(raw: &str) -> Option<T3ConnectState> {
+    let val: Value = serde_json::from_str(raw.trim()).ok()?;
+    if !val.is_object() {
+        return None;
+    }
+    let flag = |k: &str| val.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let reachability = val
+        .get("reachability")
+        .and_then(|r| r.get("status"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 32
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        });
+    Some(T3ConnectState {
+        authenticated: flag("authenticated"),
+        linked: flag("linked"),
+        revoked: flag("revoked"),
+        reachability,
+    })
+}
+
+/// Best of several homes' states: signed in beats not, linked beats not,
+/// reachable beats not.
+pub fn better_connect_state(a: T3ConnectState, b: T3ConnectState) -> T3ConnectState {
+    let rank = |s: &T3ConnectState| {
+        (
+            s.authenticated,
+            s.linked && !s.revoked,
+            s.reachability.as_deref() == Some("reachable"),
+        )
+    };
+    if rank(&b) > rank(&a) {
+        b
+    } else {
+        a
+    }
+}
+
+/// True for hosts where plain `http://` stays on this machine or a private
+/// network: loopback, RFC 1918, Tailscale's 100.64/10, `.local` and
+/// `.ts.net` names.
+fn is_private_http_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    if h == "localhost" || h == "[::1]" || h.ends_with(".local") || h.ends_with(".ts.net") {
+        return true;
+    }
+    match h.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => {
+            let o = ip.octets();
+            ip.is_loopback() || ip.is_private() || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        Err(_) => false,
+    }
+}
+
+/// The address `t3 environment link` gets: `https://host[:port][/path]`, or
+/// `http://` for a loopback, LAN or Tailscale host. No whitespace, control
+/// characters, user info or leading `-`.
+pub fn validate_t3_link_url(url: &str) -> Result<String, String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err("Enter the machine's T3 address.".to_string());
+    }
+    if url.len() > MAX_T3_URL_LEN {
+        return Err("That address is too long.".to_string());
+    }
+    if url.starts_with('-') || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("That address contains characters that are not allowed.".to_string());
+    }
+    let lower = url.to_ascii_lowercase();
+    let (https, rest) = if lower.starts_with("https://") {
+        (true, &url[8..])
+    } else if lower.starts_with("http://") {
+        (false, &url[7..])
+    } else {
+        return Err(
+            "The address must start with https:// (or http:// on this machine or your LAN)."
+                .to_string(),
+        );
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err("Leave user names and passwords out of the address.".to_string());
+    }
+    let host = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(end) => &authority[..=end],
+            None => return Err("That address has no valid host.".to_string()),
+        }
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let port = &authority[host.len()..];
+    let host_ok = !host.is_empty()
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']' | ':'));
+    let port_ok =
+        port.is_empty() || (port.starts_with(':') && port[1..].parse::<u16>().is_ok_and(|p| p > 0));
+    if !host_ok || !port_ok {
+        return Err("That address has no valid host.".to_string());
+    }
+    if !https && !is_private_http_host(host) {
+        return Err("Use https:// for a machine outside this computer or your LAN.".to_string());
+    }
+    Ok(url.to_string())
+}
+
+/// A pairing code from `t3 pair`: letters, digits, `-` and `_`, at most 64
+/// characters, never starting with `-`.
+pub fn validate_pairing_code(code: &str) -> Result<String, String> {
+    let code = code.trim();
+    if code.is_empty()
+        || code.len() > MAX_PAIRING_CODE_LEN
+        || code.starts_with('-')
+        || !code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("The pairing code should be the letters and digits t3 pair printed.".to_string());
+    }
+    Ok(code.to_string())
+}
+
+/// One of [`T3_ACCESS_MODES`].
+pub fn validate_t3_access(access: &str) -> Result<String, String> {
+    let access = access.trim();
+    T3_ACCESS_MODES
+        .iter()
+        .find(|m| **m == access)
+        .map(|m| (*m).to_string())
+        .ok_or_else(|| format!("Unknown access mode '{access}'."))
+}
+
+/// The argv after `t3` for one link. Inputs must already be validated, so
+/// the URL never starts with `-` and stays a positional.
+pub fn build_t3_link_argv(
+    url: &str,
+    pairing_code: Option<&str>,
+    access: Option<&str>,
+) -> Vec<String> {
+    let mut argv = vec!["environment".to_string(), "link".to_string()];
+    if let Some(code) = pairing_code {
+        argv.push("--pairing-code".to_string());
+        argv.push(code.to_string());
+    }
+    if let Some(access) = access {
+        argv.push("--access".to_string());
+        argv.push(access.to_string());
+    }
+    argv.push(url.to_string());
+    argv
+}
+
 /// Entry ids from a `stack.toml`: every `id = "..."` inside `[[imports]]`.
 pub fn parse_stack_toml_imports(text: &str) -> Vec<String> {
     let mut ids = Vec::new();
@@ -1355,6 +1547,99 @@ fn list_linked_t3_environments() -> (bool, Vec<T3LinkedEnv>, Option<String>) {
     (true, merge_t3_environments(lists), None)
 }
 
+/// One `t3 connect status --json` run, with `--base-dir` when given. Only
+/// the parsed booleans leave this function; raw output is dropped.
+fn probe_t3_connect_status(t3: &Path, base_dir: Option<&Path>) -> Option<T3ConnectState> {
+    let mut cmd = Command::new(t3);
+    unpoison_env(&mut cmd);
+    cmd.args(["connect", "status", "--json"]);
+    if let Some(dir) = base_dir {
+        cmd.arg("--base-dir").arg(dir);
+    }
+    match run_with_timeout_hint(&mut cmd, T3_LIST_TIMEOUT, "t3 connect status", "") {
+        Ok((0, out, _)) => parse_t3_connect_status(&String::from_utf8_lossy(&out.bytes)),
+        _ => None,
+    }
+}
+
+/// T3 Connect sign-in state, the best across every T3 home. `None` when
+/// `t3` is missing or no home answered (an old t3 without `connect`).
+fn t3_connect_state() -> Option<T3ConnectState> {
+    let t3 = resolve_bin("t3")?;
+    let dirs = t3_base_dirs();
+    if dirs.is_empty() {
+        return probe_t3_connect_status(&t3, None);
+    }
+    std::thread::scope(|s| {
+        let handles: Vec<_> = dirs
+            .iter()
+            .map(|d| {
+                let t3 = &t3;
+                s.spawn(move || probe_t3_connect_status(t3, Some(d)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .reduce(better_connect_state)
+    })
+}
+
+/// Link another T3 environment to this machine's t3 with
+/// `t3 environment link [--pairing-code c] [--access a] <url>`, then return
+/// the refreshed list. The pairing code is a one-time code from `t3 pair`
+/// on the other machine. It goes on argv because `t3 environment link` has
+/// no stdin or file option for it; it is never logged and is scrubbed from
+/// any error text t3 prints.
+pub fn remote_link_t3_environment(
+    url: String,
+    pairing_code: Option<String>,
+    access: Option<String>,
+) -> Result<T3EnvironmentsReport, String> {
+    let url = validate_t3_link_url(&url)?;
+    let code = match pairing_code.as_deref().map(str::trim) {
+        Some(c) if !c.is_empty() => Some(validate_pairing_code(c)?),
+        _ => None,
+    };
+    let access = match access.as_deref().map(str::trim) {
+        Some(a) if !a.is_empty() => Some(validate_t3_access(a)?),
+        _ => None,
+    };
+    let t3 = resolve_bin("t3").ok_or_else(|| {
+        "t3 was not found. Install T3 Code's CLI, then try again.".to_string()
+    })?;
+    let mut cmd = Command::new(&t3);
+    unpoison_env(&mut cmd);
+    cmd.args(build_t3_link_argv(&url, code.as_deref(), access.as_deref()));
+    let scrub = |text: &str| -> String {
+        let text = text.trim();
+        match code.as_deref() {
+            Some(c) => text.replace(c, "<pairing code>"),
+            None => text.to_string(),
+        }
+    };
+    match run_with_timeout_hint(
+        &mut cmd,
+        T3_LINK_TIMEOUT,
+        "t3 environment link",
+        "Check that the other machine's T3 Code server is running and the address is right.",
+    ) {
+        Ok((0, _, _)) => Ok(remote_list_t3_environments()),
+        Ok((code_num, out, err)) => {
+            let msg = scrub(&String::from_utf8_lossy(&err.bytes));
+            let out_s = scrub(&String::from_utf8_lossy(&out.bytes));
+            Err(if !msg.is_empty() {
+                msg
+            } else if !out_s.is_empty() {
+                out_s
+            } else {
+                format!("t3 environment link exited {code_num}")
+            })
+        }
+        Err(e) => Err(scrub(&e)),
+    }
+}
+
 /// Online Tailscale peers; best-effort (no tailscale, logged out, slow
 /// daemon: an empty list).
 fn tailscale_peers() -> Vec<DiscoveredHost> {
@@ -1394,10 +1679,15 @@ fn ssh_config_entries() -> Vec<SshConfigHost> {
 /// (`~/.ssh/config` aliases, online Tailscale peers). Never fails: a
 /// missing `t3` is `t3Available: false`, discovery problems are empty lists.
 pub fn remote_list_t3_environments() -> T3EnvironmentsReport {
-    let (linked, peers) = std::thread::scope(|s| {
+    let (linked, peers, connect) = std::thread::scope(|s| {
         let peers = s.spawn(tailscale_peers);
+        let connect = s.spawn(t3_connect_state);
         let linked = list_linked_t3_environments();
-        (linked, peers.join().unwrap_or_default())
+        (
+            linked,
+            peers.join().unwrap_or_default(),
+            connect.join().ok().flatten(),
+        )
     });
     let (t3_available, environments, error) = linked;
     let t3_home = std::env::var_os("T3CODE_HOME")
@@ -1411,6 +1701,7 @@ pub fn remote_list_t3_environments() -> T3EnvironmentsReport {
         error,
         discovered_hosts: merge_discovered_hosts(ssh_config_entries(), peers),
         desktop_catalog_detected,
+        connect,
     }
 }
 
@@ -2907,6 +3198,136 @@ Host bad;name
         );
         assert!(parse_ssh_config_hosts("").is_empty());
         assert!(parse_ssh_config_hosts("HostName x\nHostKeyAlias y").is_empty());
+    }
+
+    #[test]
+    fn t3_connect_status_reads_only_state() {
+        let raw = r#"{"desired":true,"authenticated":true,"linked":true,"revoked":false,
+            "cloudUserId":"user_secret","relayUrl":"https://relay.t3.codes",
+            "reachability":{"status":"Reachable","readyConnections":4}}"#;
+        let st = parse_t3_connect_status(raw).unwrap();
+        assert_eq!(
+            st,
+            T3ConnectState {
+                authenticated: true,
+                linked: true,
+                revoked: false,
+                reachability: Some("reachable".to_string()),
+            }
+        );
+        let json = serde_json::to_string(&st).unwrap();
+        assert!(!json.contains("user_secret") && !json.contains("relay"));
+
+        // Missing fields read as false; odd status words are dropped.
+        let st = parse_t3_connect_status(r#"{"reachability":{"status":"a b"}}"#).unwrap();
+        assert_eq!(st, T3ConnectState::default());
+        let st = parse_t3_connect_status(r#"{"authenticated":"yes","reachability":7}"#).unwrap();
+        assert!(!st.authenticated && st.reachability.is_none());
+
+        for bad in ["", "{oops", "[]", "42", "null"] {
+            assert!(parse_t3_connect_status(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn t3_connect_state_prefers_signed_in_home() {
+        let off = T3ConnectState::default();
+        let signed = T3ConnectState { authenticated: true, ..Default::default() };
+        let linked = T3ConnectState {
+            authenticated: true,
+            linked: true,
+            reachability: Some("reachable".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(better_connect_state(off.clone(), signed.clone()), signed);
+        assert_eq!(better_connect_state(linked.clone(), signed.clone()), linked);
+        assert!(better_connect_state(signed, off).authenticated);
+    }
+
+    #[test]
+    fn t3_link_url_validation() {
+        for ok in [
+            "https://mac-studio.tail0.ts.net:3773",
+            "https://example.com",
+            "https://example.com/path?x=1",
+            "HTTPS://Example.com:443/",
+            "http://localhost:3773",
+            "http://127.0.0.1:3773",
+            "http://[::1]:3773",
+            "http://192.168.1.20:3773",
+            "http://10.0.0.5",
+            "http://100.101.102.103:3773",
+            "http://gpu-box.tail0.ts.net:3773",
+            "http://devbox.local:3773",
+            "  https://example.com  ",
+        ] {
+            assert!(validate_t3_link_url(ok).is_ok(), "{ok}");
+        }
+        assert_eq!(
+            validate_t3_link_url("  https://example.com ").unwrap(),
+            "https://example.com"
+        );
+        let long = format!("https://example.com/{}", "a".repeat(MAX_T3_URL_LEN));
+        for bad in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "--url=https://evil",
+            "-https://example.com",
+            "https://",
+            "https://exa mple.com",
+            "https://example.com/\n--access full-access",
+            "https://user:pass@example.com",
+            "https://example.com:0",
+            "https://example.com:99999",
+            "https://example.com:abc",
+            "https://ex;ample.com",
+            "https://-example.com",
+            "http://example.com",
+            "http://8.8.8.8:3773",
+            "http://100.200.1.1",
+            long.as_str(),
+        ] {
+            assert!(validate_t3_link_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn t3_pairing_code_and_access_validation() {
+        for ok in ["ABCD-1234", "abc_def", "x", "  K7Q2  "] {
+            assert!(validate_pairing_code(ok).is_ok(), "{ok}");
+        }
+        assert_eq!(validate_pairing_code(" K7Q2 ").unwrap(), "K7Q2");
+        let long = "a".repeat(MAX_PAIRING_CODE_LEN + 1);
+        for bad in ["", "-x", "--access", "ab cd", "ab;cd", "ab$cd", "é", long.as_str()] {
+            assert!(validate_pairing_code(bad).is_err(), "{bad}");
+        }
+        for ok in T3_ACCESS_MODES {
+            assert_eq!(validate_t3_access(ok).unwrap(), ok);
+        }
+        for bad in ["", "full", "FULL-ACCESS", "--help", "auto;rm"] {
+            assert!(validate_t3_access(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn t3_link_argv_is_fixed() {
+        assert_eq!(
+            build_t3_link_argv("https://h:3773", None, None),
+            vec!["environment", "link", "https://h:3773"]
+        );
+        assert_eq!(
+            build_t3_link_argv("https://h", Some("K7Q2"), Some("approval-required")),
+            vec![
+                "environment",
+                "link",
+                "--pairing-code",
+                "K7Q2",
+                "--access",
+                "approval-required",
+                "https://h"
+            ]
+        );
     }
 
     #[test]

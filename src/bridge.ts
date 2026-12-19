@@ -411,7 +411,22 @@ export type T3EnvironmentsReport = {
   discoveredHosts: DiscoveredHost[];
   /** True when T3 Code Desktop's encrypted local connection-catalog.json exists. */
   desktopCatalogDetected?: boolean;
+  /** Sign-in state from `t3 connect status --json`; null when t3 is missing or did not answer. */
+  connect?: T3ConnectState | null;
 };
+
+/** T3 Connect sign-in state: booleans and a status word only, never account ids or tokens. */
+export type T3ConnectState = {
+  authenticated: boolean;
+  linked: boolean;
+  revoked: boolean;
+  /** `reachability.status` as t3 reports it, e.g. "reachable". */
+  reachability: string | null;
+};
+
+/** `--access` choices for `t3 environment link`. */
+export const T3_ACCESS_MODES = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'] as const;
+export type T3AccessMode = (typeof T3_ACCESS_MODES)[number];
 
 export type RemoteTestReport = {
   reachable: boolean;
@@ -477,6 +492,18 @@ export type RemoteSetupResult = {
 /** Linked T3 Connect environments plus discovered hosts; never rejects for a missing t3 (t3Available: false). */
 export const remoteListT3Environments = (): Promise<T3EnvironmentsReport> =>
   invoke('remote_list_t3_environments');
+
+/** Runs `t3 environment link <url>` with an optional pairing code (from `t3 pair` there) and access mode; resolves to the refreshed list. */
+export const remoteLinkT3Environment = (args: {
+  url: string;
+  pairingCode?: string | null;
+  access?: T3AccessMode | null;
+}): Promise<T3EnvironmentsReport> =>
+  invoke('remote_link_t3_environment', {
+    url: args.url,
+    pairingCode: args.pairingCode ?? null,
+    access: args.access ?? null,
+  });
 
 /** Concrete Host aliases from ~/.ssh/config (read-only). */
 export const remoteListSshHosts = (): Promise<string[]> => invoke('remote_list_ssh_hosts');

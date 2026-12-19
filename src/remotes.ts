@@ -2,7 +2,7 @@
 // helpers for labels, the add form and push feedback. The Rust side
 // (src-tauri/src/remote.rs) re-validates everything; these checks only keep
 // the form honest before a round trip.
-import type { AppConfig, DiscoveredHost, RemotePushResult, RemoteTarget, RemoteTestReport, T3EnvironmentsReport, T3LinkedEnv } from './bridge';
+import type { AppConfig, DiscoveredHost, RemotePushResult, RemoteTarget, RemoteTestReport, T3ConnectState, T3EnvironmentsReport, T3LinkedEnv } from './bridge';
 
 export type RemoteKind = RemoteTarget['kind'];
 export type RemoteMode = 'cli' | 'shadow';
@@ -343,6 +343,32 @@ export function t3ConnectNote(report: T3EnvironmentsReport | null, showT3: boole
   }
   if (!showT3) return null;
   if (report.error) return `T3 Connect: ${report.error}`;
-  if (report.t3Available) return 'No T3 Connect environments linked yet (run t3 environment link).';
+  if (report.t3Available) {
+    return 'No T3 machines linked here yet. Machines you connected to your T3 account in the browser still need linking here once: run t3 pair on that machine, then link it with its address and pairing code.';
+  }
+  return null;
+}
+
+/** One quiet line for the T3 Connect sign-in state, or null when t3 did not report it. */
+export function t3ConnectStateLine(state: T3ConnectState | null | undefined): string | null {
+  if (!state) return null;
+  if (!state.authenticated) return 'T3 Connect: not signed in on this machine.';
+  if (state.revoked) return 'T3 Connect: signed in, but this machine’s link was revoked.';
+  const parts = ['signed in', state.linked ? 'this machine is linked' : 'this machine is not linked'];
+  if (state.linked && state.reachability) parts.push(state.reachability);
+  return `T3 Connect: ${parts.join(' · ')}.`;
+}
+
+/** First problem with a Link a machine draft, or null. The backend validates again. */
+export function t3LinkDraftError(url: string, pairingCode: string): string | null {
+  const u = url.trim();
+  if (!u) return "Enter the machine's T3 address.";
+  if (!/^https?:\/\/[^\s/?#@]+/i.test(u) || /\s/.test(u)) {
+    return 'The address must start with https:// (or http:// on this machine or your LAN).';
+  }
+  const code = pairingCode.trim();
+  if (code && (code.length > 64 || code.startsWith('-') || !/^[A-Za-z0-9_-]+$/.test(code))) {
+    return 'The pairing code should be the letters and digits t3 pair printed.';
+  }
   return null;
 }

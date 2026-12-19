@@ -24,6 +24,8 @@ import {
   remotesOf,
   sshFixHint,
   t3ConnectNote,
+  t3ConnectStateLine,
+  t3LinkDraftError,
   testSummary,
 } from './remotes';
 import type { RemoteTarget, RemoteTestReport, T3LinkedEnv } from './bridge';
@@ -191,8 +193,30 @@ describe('remote scan dialog helpers', () => {
     expect(t3ConnectNote(null, false)).toBeNull();
     expect(t3ConnectNote(empty, false)).toBeNull();
     expect(t3ConnectNote({ ...empty, desktopCatalogDetected: true }, false)).toMatch(/encrypted local catalog/);
-    expect(t3ConnectNote({ ...empty, t3Available: true }, true)).toMatch(/t3 environment link/);
+    expect(t3ConnectNote({ ...empty, t3Available: true }, true)).toMatch(/linking here once.*t3 pair/);
     expect(t3ConnectNote({ ...empty, error: 'server not running' }, true)).toBe('T3 Connect: server not running');
     expect(t3ConnectNote({ ...empty, t3Available: true, desktopCatalogDetected: true, environments: [env] }, true)).toBeNull();
+  });
+
+  it('describes T3 Connect sign-in state in one line', () => {
+    const base = { authenticated: false, linked: false, revoked: false, reachability: null };
+    expect(t3ConnectStateLine(null)).toBeNull();
+    expect(t3ConnectStateLine(undefined)).toBeNull();
+    expect(t3ConnectStateLine(base)).toBe('T3 Connect: not signed in on this machine.');
+    expect(t3ConnectStateLine({ ...base, authenticated: true })).toBe('T3 Connect: signed in · this machine is not linked.');
+    expect(t3ConnectStateLine({ ...base, authenticated: true, linked: true, reachability: 'reachable' })).toBe(
+      'T3 Connect: signed in · this machine is linked · reachable.',
+    );
+    expect(t3ConnectStateLine({ ...base, authenticated: true, linked: true, revoked: true })).toMatch(/revoked/);
+  });
+
+  it('checks a Link a machine draft before calling t3', () => {
+    expect(t3LinkDraftError('', '')).toMatch(/address/);
+    expect(t3LinkDraftError('mac-studio:3773', '')).toMatch(/https:\/\//);
+    expect(t3LinkDraftError('https://a b', '')).toMatch(/https:\/\//);
+    expect(t3LinkDraftError('https://mac-studio.tail0.ts.net:3773', '')).toBeNull();
+    expect(t3LinkDraftError('http://192.168.1.5:3773', 'K7Q2-AB')).toBeNull();
+    expect(t3LinkDraftError('https://h', '--access')).toMatch(/pairing code/);
+    expect(t3LinkDraftError('https://h', 'ab cd')).toMatch(/pairing code/);
   });
 });
