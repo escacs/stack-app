@@ -339,7 +339,8 @@ describe('repo + catalog + project lifecycle', () => {
       // Traversal in showEntryFile is rejected
       assert.throws(() => showEntryFile(stackDir, 'skill/starter', '../catalog.json'), /Unsafe path/);
 
-      // Confined absolute `--to` inside projectDir works (as passed by stack_run)
+      // Confined absolute `--to` inside projectDir works (as passed by stack_run),
+      // including when projectDir itself goes through a symlink (e.g. macOS /var -> /private/var).
       const insideTo = path.join(projectDir, 'custom', 'starter');
       const impOk = await capture([
         'import', '--to', insideTo, '--dry-run', '--json', '--project', projectDir, '--', 'skill/starter',
@@ -347,6 +348,14 @@ describe('repo + catalog + project lifecycle', () => {
       assert.equal(impOk.code, 0, impOk.stdout);
       const impJson = JSON.parse(impOk.stdout);
       assert.equal(impJson.imported[0].path, 'custom/starter');
+
+      const linkedProj = path.join(tmpRoot, 'proj-link');
+      fs.symlinkSync(projectDir, linkedProj, 'dir');
+      const impSym = await capture([
+        'import', '--to', path.join(linkedProj, 'custom', 'starter'), '--dry-run', '--json', '--project', linkedProj, '--', 'skill/starter',
+      ]);
+      assert.equal(impSym.code, 0, impSym.stdout);
+      assert.equal(JSON.parse(impSym.stdout).imported[0].path, 'custom/starter');
 
       // Absolute `--to` outside projectDir is still rejected
       const outsideTo = path.join(tmpRoot, 'escaped');

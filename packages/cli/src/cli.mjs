@@ -1069,10 +1069,20 @@ export async function main(argv, io = {}) {
         let toOpt = typeof flags.to === 'string' ? flags.to : undefined;
         if (toOpt && path.isAbsolute(toOpt)) {
           const absProj = path.resolve(projectDir);
-          const realProj = fs.existsSync(absProj) ? fs.realpathSync(absProj) : absProj;
-          const rel = path.relative(realProj, path.resolve(toOpt));
-          if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-            toOpt = rel.split(path.sep).join('/');
+          const absTo = path.resolve(toOpt);
+          const insideRel = (base) => {
+            const rel = path.relative(base, absTo);
+            if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+              return null;
+            }
+            return rel.split(path.sep).join('/');
+          };
+          let rel = insideRel(absProj);
+          if (!rel && fs.existsSync(absProj)) {
+            rel = insideRel(fs.realpathSync(absProj));
+          }
+          if (rel) {
+            toOpt = rel;
           }
         }
         result = importEntry(stackPath, projectDir, positionals[1], {
