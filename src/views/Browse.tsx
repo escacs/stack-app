@@ -53,8 +53,11 @@ import {
 import { config, lock, refreshLock, refreshReport, stack } from '../store';
 import { pullRepo, repoPulling } from '../repoSync';
 import { t3Info } from '../t3';
+import { isRemoteProject } from '../remotes';
+import { allWorktreesLabel, importAcrossWorktrees, otherWorktrees, worktreeImportToast, type ImportScope, type ImportTarget } from '../worktreeImport';
+import { branchInfo, refreshProjectBranches } from './project/WorkspaceTabs';
 import { LABEL } from '../vocab';
-import { Alert, Button, CliErr, IconButton, LinkButton, OverflowMenu, Picker, TechDetails, type OverflowItem } from '../ui';
+import { Alert, Button, CliErr, IconButton, LinkButton, OverflowMenu, Picker, Segmented, TechDetails, type OverflowItem } from '../ui';
 import { Icon, kindIcon } from '../icons';
 import { CardGrid, Crumbs, FolderGrid, GithubAvatar, Presence, StateWord, ViewToggle, copyText, openContextMenu, type CardItem, type Crumb, type MenuItem } from '../layout';
 import { Sprite } from '../site';
@@ -600,6 +603,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     clearPlanTimer();
     keyboardNav = false;
     setCurId(e.id);
+    readyScope();
     setSingle({
       id: e.id,
       dest: dest ?? (needsImportDest(e) ? (importDestHint(e) ?? '') : ''),
@@ -642,6 +646,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       toastOutcome(importOutcome(r, s.id), { project: c.project, stackPath: c.stackPath });
       recordImported(c.project, r.imported.map((p) => p.id));
       setImportedAt(readImportedAt(c.project));
+      await importIntoOtherWorktrees(c.stackPath, [{ id: s.id, dest: s.dest }]);
       setSingle(null);
       setSelected(new Set<string>());
       anchor = null;
@@ -873,6 +878,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
     }
     const base = batchBase(plan);
     const targets = confirmTargets(plan, base);
+    readyScope();
     if (!targets.length) {
       setBatch({
         phase: 'done',
@@ -1074,6 +1080,11 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
       setSelected(new Set<string>());
       anchor = null;
       toastBatch();
+      const refused = new Set(refusals.map((x) => x.id));
+      await importIntoOtherWorktrees(
+        c.stackPath,
+        targets.slice(0, attempted).filter((t) => !refused.has(t.id)).map((t) => ({ id: t.id, dest: t.dest })),
+      );
       setBatch({ phase: 'done', label: b.label, counts, refusals, expanded: false });
       focusList();
     } finally {
@@ -1499,7 +1510,45 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
 
   // ------------------------------------------------------------------ plan dialogs
 
-  const targetBranch = (): string => t3Info()?.worktrees.find((w) => w.isCurrent)?.branch ?? 'project';
+  const targetBranch = (): string =>
+    t3Info()?.worktrees.find((w) => w.isCurrent)?.branch ?? branchInfo()?.worktrees.find((w) => w.isCurrent)?.branch ?? 'project';
+
+  // Import into every checked-out worktree (issue #36): plain git and T3 Code
+  // worktrees alike. The plan asks once; the open worktree imports first.
+  const [scope, setScope] = createSignal<ImportScope>('current');
+  const others = createMemo(() => {
+    const p = config()?.project;
+    if (!p || isRemoteProject(p)) return [];
+    return otherWorktrees(branchInfo()?.worktrees ?? t3Info()?.worktrees ?? [], p);
+  });
+  /** A new plan starts on this worktree only and re-reads the worktree list. */
+  function readyScope(): void {
+    setScope('current');
+    const p = config()?.project;
+    if (p && !isRemoteProject(p)) void refreshProjectBranches(p);
+  }
+  async function importIntoOtherWorktrees(stackPath: string | null, list: ImportTarget[]): Promise<void> {
+    const wts = others();
+    if (scope() !== 'all' || !wts.length || !list.length) return;
+    const summary = await importAcrossWorktrees(wts, list, (dir, args) => stackRun('import', args, dir, stackPath));
+    pushToast(worktreeImportToast(summary));
+  }
+  const scopeNode = () => (
+    <Show when={others().length}>
+      <div class="plan__dest">
+        <span class="plan__dest-label">Import into</span>
+        <Segmented
+          label="Import into"
+          value={scope()}
+          options={[
+            { value: 'current', label: `This worktree (${targetBranch()})` },
+            { value: 'all', label: allWorktreesLabel(others().length), title: 'Every checked-out worktree of this repository, T3 Code ones included' },
+          ]}
+          onChange={setScope}
+        />
+      </div>
+    </Show>
+  );
 
   const entryPlanNode = () => {
     const s = single();
@@ -1518,7 +1567,9 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
           failure={s.failure}
           onConfirm={() => void confirmSingle()}
           onCancel={() => cancelSingle()}
-        />
+        >
+          {scopeNode()}
+        </ImportPlan>
       </Suspense>
     );
   };
@@ -1576,6 +1627,7 @@ export default function Browse(props: { scenario: string; segs: string[] }) {
         <Show when={b.plan.unimportable.length}>
           <Alert tone="warning" class="plan__note">Not in the stack, skipped: {b.plan.unimportable.join(', ')}.</Alert>
         </Show>
+        {scopeNode()}
       </ImportPlan>
       </Suspense>
     );
