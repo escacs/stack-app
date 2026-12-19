@@ -1070,6 +1070,12 @@ export async function main(argv, io = {}) {
         if (toOpt && path.isAbsolute(toOpt)) {
           const absProj = path.resolve(projectDir);
           const absTo = path.resolve(toOpt);
+          const realProj = fs.existsSync(absProj) ? fs.realpathSync(absProj) : absProj;
+          if (absTo === absProj || absTo === realProj) {
+            throw new Error(
+              `Unsafe path "${toOpt}": destination must be a subdirectory inside the project, not the project root`,
+            );
+          }
           const insideRel = (base) => {
             const rel = path.relative(base, absTo);
             if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
@@ -1077,10 +1083,7 @@ export async function main(argv, io = {}) {
             }
             return rel.split(path.sep).join('/');
           };
-          let rel = insideRel(absProj);
-          if (!rel && fs.existsSync(absProj)) {
-            rel = insideRel(fs.realpathSync(absProj));
-          }
+          const rel = insideRel(absProj) ?? insideRel(realProj);
           if (rel) {
             toOpt = rel;
           }

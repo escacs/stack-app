@@ -357,6 +357,13 @@ describe('repo + catalog + project lifecycle', () => {
       assert.equal(impSym.code, 0, impSym.stdout);
       assert.equal(JSON.parse(impSym.stdout).imported[0].path, 'custom/starter');
 
+      // Absolute `--to` pointing at the project root gives a clear error
+      const impRoot = await capture([
+        'import', '--to', projectDir, '--dry-run', '--json', '--project', projectDir, '--', 'skill/starter',
+      ]);
+      assert.notEqual(impRoot.code, 0);
+      assert.match(impRoot.stdout, /project root/i);
+
       // Absolute `--to` outside projectDir is still rejected
       const outsideTo = path.join(tmpRoot, 'escaped');
       const impBad = await capture([

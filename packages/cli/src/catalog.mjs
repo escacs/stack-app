@@ -19,16 +19,24 @@ export function getDelegatedCliPath(stackPath) {
 }
 
 /**
+ * Shared header marker and scan window for generated `@stack-cli-shim` files
+ * (kept in sync with `STACK_CLI_SHIM_MARKER` / `SHIM_HEADER_SCAN_BYTES` in
+ * `src-tauri/src/stack.rs`).
+ */
+export const STACK_CLI_SHIM_MARKER = '@stack-cli-shim';
+const SHIM_HEADER_SCAN_BYTES = 2048;
+
+/**
  * Checks whether `<stack>/tools/stack/cli.mjs` is a generated `@stack-cli-shim`
- * by reading its first 512 bytes.
+ * by reading its first 2048 bytes.
  */
 export function isStackCliShim(filePath) {
   try {
     const fd = fs.openSync(filePath, 'r');
     try {
-      const buf = Buffer.alloc(512);
-      const bytesRead = fs.readSync(fd, buf, 0, 512, 0);
-      return buf.subarray(0, bytesRead).toString('utf8').includes('@stack-cli-shim');
+      const buf = Buffer.alloc(SHIM_HEADER_SCAN_BYTES);
+      const bytesRead = fs.readSync(fd, buf, 0, SHIM_HEADER_SCAN_BYTES, 0);
+      return buf.subarray(0, bytesRead).toString('utf8').includes(STACK_CLI_SHIM_MARKER);
     } finally {
       fs.closeSync(fd);
     }
