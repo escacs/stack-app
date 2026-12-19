@@ -274,6 +274,7 @@ pub fn run() {
             commands::repo_switch_branch,
             commands::project_branches,
             commands::remote_list_t3_environments,
+            commands::remote_link_t3_environment,
             commands::remote_list_ssh_hosts,
             commands::remote_test,
             commands::remote_project_status,
