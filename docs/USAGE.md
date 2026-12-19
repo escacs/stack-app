@@ -115,6 +115,7 @@ Nothing is written to your project until you confirm the **Import plan** dialog 
 - Shows any dependencies pulled in automatically (`needed by …`) and whether `.gitignore` will update.
 - Lets you customize **Destination folder** (skills default to `.agents/skills/<name>` with a `.claude/skills/<name>` link; components prompt for a target like `src/components/<name>`). Paths outside the project are always rejected.
 - Completed imports show a toast with **Undo**.
+- When the repository has other checked-out worktrees (plain Git or T3 Code), **Import into** asks for **This worktree** or **All N worktrees**. With all, the open worktree imports first, then the same entries and folders go into each other worktree, and a toast lists each one as imported, already imported or failed. Branches with no worktree are left alone. This also applies to batch imports.
 
 #### Batch importing
 
