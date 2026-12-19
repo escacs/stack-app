@@ -12,6 +12,7 @@ import {
   listPresets,
   searchEntries,
   showEntry,
+  showEntryFile,
   showPreset,
   tryDelegateToStackCli,
 } from '../src/catalog.mjs';
@@ -280,6 +281,96 @@ describe('repo + catalog + project lifecycle', () => {
         () => parseStackToml('[[imports]]\nid = "skills/a"\nhashes = {"SKILL.md":"abc"}\n'),
         /Malformed TOML inline table/,
       );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('supports desktop-app stack_run argv shapes (list kind positional, show --file, confined absolute --to)', async () => {
+    const { main } = await import('../src/cli.mjs');
+    const tmpRoot = makeTmpDir('stack-cli-desktop-interop-');
+    const stackDir = path.join(tmpRoot, 'stack');
+    const projectDir = path.join(tmpRoot, 'proj');
+    fs.mkdirSync(projectDir, { recursive: true });
+    const env = { ...process.env, HOME: tmpRoot, STACK_DIR: stackDir };
+
+    const capture = async (argv) => {
+      let stdout = '';
+      let stderr = '';
+      const code = await main(argv, {
+        env,
+        cwd: projectDir,
+        stdout: { write: (s) => { stdout += s; } },
+        stderr: { write: (s) => { stderr += s; } },
+      });
+      return { code, stdout, stderr };
+    };
+
+    try {
+      repoInit(stackDir, { connect: false, env });
+
+      // Positional kind on `list -- <kind>` filters properly
+      const workerList = await capture(['list', '--json', '--project', projectDir, '--', 'worker']);
+      assert.equal(workerList.code, 0);
+      const parsedWorker = JSON.parse(workerList.stdout);
+      assert.equal(parsedWorker.kind, 'worker');
+      assert.equal(parsedWorker.count, 0);
+
+      const skillList = await capture(['list', '--json', '--project', projectDir, '--', 'skills']);
+      assert.equal(skillList.code, 0);
+      const parsedSkill = JSON.parse(skillList.stdout);
+      assert.equal(parsedSkill.kind, 'skill');
+      assert.equal(parsedSkill.count, 1);
+
+      // `show --file SKILL.md --json -- skill/starter` returns ShowFileJson shape
+      const fileRes = await capture([
+        'show', '--file', 'SKILL.md', '--json', '--project', projectDir, '--', 'skill/starter',
+      ]);
+      assert.equal(fileRes.code, 0);
+      const fileJson = JSON.parse(fileRes.stdout);
+      assert.equal(fileJson.command, 'show');
+      assert.equal(fileJson.id, 'skill/starter');
+      assert.equal(fileJson.file, 'SKILL.md');
+      assert.equal(fileJson.binary, false);
+      assert.equal(fileJson.markdown, true);
+      assert.equal(fileJson.base64, null);
+      assert.ok(fileJson.text.includes('Starter Skill'));
+
+      // Traversal in showEntryFile is rejected
+      assert.throws(() => showEntryFile(stackDir, 'skill/starter', '../catalog.json'), /Unsafe path/);
+
+      // Confined absolute `--to` inside projectDir works (as passed by stack_run),
+      // including when projectDir itself goes through a symlink (e.g. macOS /var -> /private/var).
+      const insideTo = path.join(projectDir, 'custom', 'starter');
+      const impOk = await capture([
+        'import', '--to', insideTo, '--dry-run', '--json', '--project', projectDir, '--', 'skill/starter',
+      ]);
+      assert.equal(impOk.code, 0, impOk.stdout);
+      const impJson = JSON.parse(impOk.stdout);
+      assert.equal(impJson.imported[0].path, 'custom/starter');
+
+      const linkedProj = path.join(tmpRoot, 'proj-link');
+      fs.symlinkSync(projectDir, linkedProj, 'dir');
+      const impSym = await capture([
+        'import', '--to', path.join(linkedProj, 'custom', 'starter'), '--dry-run', '--json', '--project', linkedProj, '--', 'skill/starter',
+      ]);
+      assert.equal(impSym.code, 0, impSym.stdout);
+      assert.equal(JSON.parse(impSym.stdout).imported[0].path, 'custom/starter');
+
+      // Absolute `--to` pointing at the project root gives a clear error
+      const impRoot = await capture([
+        'import', '--to', projectDir, '--dry-run', '--json', '--project', projectDir, '--', 'skill/starter',
+      ]);
+      assert.notEqual(impRoot.code, 0);
+      assert.match(impRoot.stdout, /project root/i);
+
+      // Absolute `--to` outside projectDir is still rejected
+      const outsideTo = path.join(tmpRoot, 'escaped');
+      const impBad = await capture([
+        'import', '--to', outsideTo, '--dry-run', '--json', '--project', projectDir, '--', 'skill/starter',
+      ]);
+      assert.notEqual(impBad.code, 0);
+      assert.match(impBad.stdout, /Unsafe path/);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
