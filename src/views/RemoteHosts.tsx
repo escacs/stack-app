@@ -9,12 +9,15 @@ import { For, Show, Suspense, createEffect, createMemo, createSignal, lazy, onMo
 import {
   errText,
   remoteListSshHosts,
+  remoteLinkT3Environment,
   remoteListT3Environments,
   remoteProbeHost,
   remoteSetupCli,
   remoteTest,
+  T3_ACCESS_MODES,
   type RemoteHostProbe,
   type RemoteTarget,
+  type T3AccessMode,
   type T3EnvironmentsReport,
 } from '../bridge';
 import {
@@ -39,6 +42,8 @@ import {
   remotesOf,
   sshFixHint,
   t3ConnectNote,
+  t3ConnectStateLine,
+  t3LinkDraftError,
   testOk,
   testSummary,
   type RemoteDraft,
@@ -52,6 +57,16 @@ import { pushToast } from '../toast';
 const RemoteScanDialog = lazy(() => import('./RemoteScanDialog').then((m) => ({ default: m.RemoteScanDialog })));
 
 const CLI_INSTALL_CMD = 'npm i -g @escacs/stack-cli';
+// T3's own sign-in. It needs a terminal to show its code (without one it
+// switches to --headless and prints a URL and code), so Stack shows it to copy.
+const T3_LOGIN_CMD = 't3 connect login';
+const T3_ACCESS_LABELS: Record<T3AccessMode, string> = {
+  'read-only': 'Read only',
+  'approval-required': 'Approval required',
+  'auto-accept-edits': 'Auto-accept edits',
+  auto: 'Auto',
+  'full-access': 'Full access',
+};
 
 type TestState = { busy: boolean; ok?: boolean; text?: string };
 type ProbeState = {
@@ -96,6 +111,13 @@ export function RemoteHosts() {
       remotes().some((r) => r.kind === 't3-connect'),
   );
   const t3Note = createMemo(() => t3ConnectNote(envs(), showT3()));
+  const t3StateLine = createMemo(() => (showT3() ? t3ConnectStateLine(envs()?.connect) : null));
+  const [linkOpen, setLinkOpen] = createSignal(false);
+  const [linkUrl, setLinkUrl] = createSignal('');
+  const [linkCode, setLinkCode] = createSignal('');
+  const [linkAccess, setLinkAccess] = createSignal<T3AccessMode>('approval-required');
+  const [linkErr, setLinkErr] = createSignal<string | null>(null);
+  const [linkBusy, setLinkBusy] = createSignal(false);
 
   const machineKey = (host: string, port?: number): string =>
     `${host.trim().toLowerCase()}:${port && port !== 22 ? port : 22}`;
@@ -142,6 +164,34 @@ export function RemoteHosts() {
       setEnvs({ t3Available: false, environments: [], error: errText(err), discoveredHosts: [] });
     } finally {
       setEnvBusy(false);
+    }
+  }
+
+  async function linkMachine(): Promise<void> {
+    const problem = t3LinkDraftError(linkUrl(), linkCode());
+    if (problem) {
+      setLinkErr(problem);
+      return;
+    }
+    setLinkBusy(true);
+    setLinkErr(null);
+    try {
+      const before = new Set((envs()?.environments ?? []).map((e) => e.environmentId));
+      const next = await remoteLinkT3Environment({
+        url: linkUrl().trim(),
+        pairingCode: linkCode().trim() || null,
+        access: linkAccess(),
+      });
+      setEnvs(next);
+      const added = next.environments.find((e) => !before.has(e.environmentId));
+      setLinkOpen(false);
+      setLinkUrl('');
+      setLinkCode('');
+      pushToast({ tone: 'success', title: 'Machine linked', description: added?.name ?? linkUrl().trim(), ttl: 3000 });
+    } catch (err) {
+      setLinkErr(errText(err));
+    } finally {
+      setLinkBusy(false);
     }
   }
 
@@ -389,6 +439,11 @@ export function RemoteHosts() {
         <div class="remote-head">
           <h3 class="settings__subhead">Machines</h3>
           <div class="settings__row-actions">
+            <Show when={showT3() && envs()?.t3Available && !linkOpen()}>
+              <Button size="sm" variant="ghost" onClick={() => setLinkOpen(true)}>
+                <Icon name="plus" size={13} /> Link a machine
+              </Button>
+            </Show>
             <Button size="sm" variant="ghost" disabled={envBusy()} onClick={() => void refreshEnvs()}>
               <Icon name="refresh" size={13} /> {envBusy() ? 'Refreshing…' : 'Refresh'}
             </Button>
@@ -620,6 +675,81 @@ export function RemoteHosts() {
         </Show>
         <Show when={t3Note()}>
           {(note) => <p class="dimtxt" role="status">{note()}</p>}
+        </Show>
+        <Show when={t3StateLine()}>
+          {(line) => <p class="dimtxt" role="status">{line()}</p>}
+        </Show>
+        <Show when={showT3() && envs()?.connect && !envs()!.connect!.authenticated}>
+          <div class="rscan__cmd">
+            <code class="mono">{T3_LOGIN_CMD}</code>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copyCommand(T3_LOGIN_CMD)}>
+              <Icon name={copiedCmd() === T3_LOGIN_CMD ? 'tick' : 'copy'} size={13} />
+              {copiedCmd() === T3_LOGIN_CMD ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+        </Show>
+        <Show when={linkOpen()}>
+          <form
+            class="remote-form"
+            aria-label="Link a T3 machine"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              void linkMachine();
+            }}
+          >
+            <label class="remote-form__field remote-form__field--wide">
+              <span>Address</span>
+              <input
+                type="text"
+                class="mono"
+                value={linkUrl()}
+                onInput={(ev) => {
+                  setLinkUrl(ev.currentTarget.value);
+                  setLinkErr(null);
+                }}
+                placeholder="https://mac-studio.tail0.ts.net:3773"
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </label>
+            <label class="remote-form__field">
+              <span>Pairing code (t3 pair there)</span>
+              <input
+                type="text"
+                class="mono"
+                value={linkCode()}
+                onInput={(ev) => {
+                  setLinkCode(ev.currentTarget.value);
+                  setLinkErr(null);
+                }}
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </label>
+            <label class="remote-form__field remote-form__field--narrow">
+              <span>Access</span>
+              <select value={linkAccess()} onChange={(ev) => setLinkAccess(ev.currentTarget.value as T3AccessMode)}>
+                <For each={T3_ACCESS_MODES}>{(m) => <option value={m}>{T3_ACCESS_LABELS[m]}</option>}</For>
+              </select>
+            </label>
+            <div class="remote-form__actions">
+              <Show when={linkErr()}>{(m) => <span class="settings__status-err" role="alert">{m()}</span>}</Show>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setLinkOpen(false);
+                  setLinkErr(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" variant="obsidian" disabled={linkBusy() || !linkUrl().trim()}>
+                {linkBusy() ? 'Linking…' : 'Link'}
+              </Button>
+            </div>
+          </form>
         </Show>
       </div>
 
