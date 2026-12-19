@@ -726,7 +726,7 @@ export function RemoteHosts() {
                 spellcheck={false}
               />
             </label>
-            <label class="remote-form__field remote-form__field--narrow">
+            <label class="remote-form__field">
               <span>Access</span>
               <select value={linkAccess()} onChange={(ev) => setLinkAccess(ev.currentTarget.value as T3AccessMode)}>
                 <For each={T3_ACCESS_MODES}>{(m) => <option value={m}>{T3_ACCESS_LABELS[m]}</option>}</For>
