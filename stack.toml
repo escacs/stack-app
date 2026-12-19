@@ -1,0 +1,67 @@
+# Escacs stack imports. Managed by `stack import/status/update/remove`; commit this file.
+stack = "https://github.com/escacs/stack.git"
+
+[entries."skills/agent-chain"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/agent-chain"
+links = [".claude/skills/agent-chain"]
+[entries."skills/agent-chain".files]
+"SKILL.md" = "4a765306480bccb252824cfb51ca0a1076e21ba4"
+"references/roles.md" = "cb648378076ca9ca44fd345611b4f5dead87efcd"
+
+[entries."skills/agent-lanes"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/agent-lanes"
+links = [".claude/skills/agent-lanes"]
+requires = ["skills/agent-chain"]
+[entries."skills/agent-lanes".files]
+"SKILL.md" = "289d8568a6408088ff6c4c0ccba681894686e1db"
+
+[entries."skills/harsh-review"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/harsh-review"
+links = [".claude/skills/harsh-review"]
+[entries."skills/harsh-review".files]
+"SKILL.md" = "580be7c7f2afefadf92adce7fb82a70d93488dc1"
+"references/blind-brief.md" = "f96d4c898f3f5240dd46e4baeb6da830aa9602ab"
+"references/missed-opportunities.md" = "199600940113bc3418127a8faf0b263a7029c813"
+"references/targets.md" = "39f0b175bbf83088c080dfc9d2436b070727d571"
+
+[entries."skills/housekeeping"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/housekeeping"
+links = [".claude/skills/housekeeping"]
+[entries."skills/housekeeping".files]
+"SKILL.md" = "d939b1962ff83e4da9afbdf27b5c8743b2995b0d"
+
+[entries."skills/issue-claims"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/issue-claims"
+links = [".claude/skills/issue-claims"]
+[entries."skills/issue-claims".files]
+"SKILL.md" = "92d70ee512397a3a3d8c604d43be63776a59deff"
+
+[entries."skills/mock-bridge-ui-verification"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/mock-bridge-ui-verification"
+links = [".claude/skills/mock-bridge-ui-verification"]
+[entries."skills/mock-bridge-ui-verification".files]
+"SKILL.md" = "9d9f3bf8903883e70385849bef36dd9ca6591cfb"
+"references/mock-bridge.md" = "f20f2f5dbf725c0f558cebf915710c7df400e79c"
+"scripts/serve-with-mock.sh" = "fa79f207a1df27ca0e92c04f5e93dceea934b7e5"
+
+[entries."skills/plan-file"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/plan-file"
+links = [".claude/skills/plan-file"]
+[entries."skills/plan-file".files]
+"SKILL.md" = "c65fdf23606ea1628e295cf772870efafcbff4b1"
+"references/plan-template.md" = "0f2869d8e6aeb7a51b37ee54acc9602e1b29b88a"
+
+[entries."skills/ponytail"]
+commit = "3e19cb128e717d700dbcc0cf3deb5b82ad2632c3"
+path = ".agents/skills/ponytail"
+links = [".claude/skills/ponytail"]
+[entries."skills/ponytail".files]
+"LICENSE" = "715d483338cea4365f0d91a27799cf61226d6bcf"
+"SKILL.md" = "32ac909b4c4f0e90e25685d96ac5461e2d487346"
