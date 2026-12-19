@@ -233,6 +233,21 @@ describe('mock remote projects', () => {
     expect(config.remotes.map((r: { label: string }) => r.label)).toEqual(['devbox', 'prod-vps']);
   });
 
+  it('reports T3 Connect sign-in state and links a machine by address and pairing code', async () => {
+    const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
+    const envs = await invoke('remote_list_t3_environments');
+    expect(envs.connect).toEqual({ authenticated: true, linked: true, revoked: false, reachability: 'reachable' });
+    const url = 'https://gpu-box.tail0.ts.net:3773';
+    const linked = await invoke('remote_link_t3_environment', { url, pairingCode: 'K7Q2-AB', access: 'approval-required' });
+    expect(linked.environments.find((e: { url: string | null }) => e.url === url)).toMatchObject({
+      name: 'gpu-box.tail0.ts.net',
+      access: 'approval-required',
+    });
+    await expect(invoke('remote_link_t3_environment', { url: 'gpu-box:3773' })).rejects.toMatch(/https:\/\//);
+    await expect(invoke('remote_link_t3_environment', { url, pairingCode: '--access' })).rejects.toMatch(/pairing code/);
+    await expect(invoke('remote_link_t3_environment', { url, access: 'root' })).rejects.toMatch(/access mode/);
+  });
+
   it('pushes an entry to the default destination and reports it in status', async () => {
     const invoke = (await loadBridge('populated')) as unknown as AnyInvoke;
     const target = { id: 'r', label: 'devbox', kind: 'ssh', host: 'devbox', projectPath: '~/code/folio/' };

@@ -860,6 +860,9 @@
     { environmentId: 'env-prod-vps', name: 'prod-vps', url: 'https://prod-vps.example.net:3773', reachable: true, access: 'full' },
   ];
   const MOCK_SSH_HOSTS = ['devbox', 'prod-vps'];
+  // `t3 connect status --json`, reduced to what Stack reads.
+  const MOCK_T3_CONNECT = { authenticated: true, linked: true, revoked: false, reachability: 'reachable' };
+  const MOCK_T3_ACCESS = ['read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access'];
   // What remote_list_t3_environments discovers on this machine: ssh config
   // aliases (with HostName/User/Port), then online Tailscale peers no alias
   // already reaches.
@@ -1803,6 +1806,32 @@
         error: null,
         discoveredHosts: structuredClone(MOCK_DISCOVERED_HOSTS),
         desktopCatalogDetected: false,
+        connect: structuredClone(MOCK_T3_CONNECT),
+      };
+    },
+    // Mirrors remote::remote_link_t3_environment: validate, "link", return the refreshed list.
+    remote_link_t3_environment: async ({ url, pairingCode = null, access = null } = {}) => {
+      await sleep(300);
+      const u = String(url ?? '').trim();
+      if (!/^https?:\/\/[^\s/?#@]+/i.test(u) || /\s/.test(u) || u.length > 2048) {
+        throw 'The address must start with https:// (or http:// on this machine or your LAN).';
+      }
+      const code = pairingCode == null ? '' : String(pairingCode).trim();
+      if (code && (code.length > 64 || code.startsWith('-') || !/^[A-Za-z0-9_-]+$/.test(code))) {
+        throw 'The pairing code should be the letters and digits t3 pair printed.';
+      }
+      if (access != null && !MOCK_T3_ACCESS.includes(access)) throw `Unknown access mode '${access}'.`;
+      if (!MOCK_T3_ENVS.some((e) => e.url === u)) {
+        const name = u.replace(/^https?:\/\//i, '').split(/[/:?#]/)[0];
+        MOCK_T3_ENVS.push({ environmentId: `env-${MOCK_T3_ENVS.length + 1}`, name, url: u, reachable: true, access: access ?? 'approval-required' });
+      }
+      return {
+        t3Available: true,
+        environments: structuredClone(MOCK_T3_ENVS),
+        error: null,
+        discoveredHosts: structuredClone(MOCK_DISCOVERED_HOSTS),
+        desktopCatalogDetected: false,
+        connect: structuredClone(MOCK_T3_CONNECT),
       };
     },
     remote_list_ssh_hosts: async () => [...MOCK_SSH_HOSTS],
