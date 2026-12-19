@@ -29,3 +29,24 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# >>> escacs stack
+# Managed by `stack gitignore`. Do not edit between these markers.
+/.agents/skills/agent-chain/
+/.agents/skills/agent-lanes/
+/.agents/skills/harsh-review/
+/.agents/skills/housekeeping/
+/.agents/skills/issue-claims/
+/.agents/skills/mock-bridge-ui-verification/
+/.agents/skills/plan-file/
+/.agents/skills/ponytail/
+/.claude/skills/agent-chain
+/.claude/skills/agent-lanes
+/.claude/skills/harsh-review
+/.claude/skills/housekeeping
+/.claude/skills/issue-claims
+/.claude/skills/mock-bridge-ui-verification
+/.claude/skills/plan-file
+/.claude/skills/ponytail
+/.stack/workers/
+# <<< escacs stack
