@@ -18,7 +18,7 @@ jobs:
   flatpak:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: check generated vendor sources exist
         run: |
@@ -49,7 +49,7 @@ jobs:
         run: |
           flatpak build-bundle repo stack-app.flatpak codes.escacs.stack --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: stack-app-flatpak
           path: stack-app.flatpak
